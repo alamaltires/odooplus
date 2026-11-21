@@ -77,7 +77,19 @@ type PurchaseOrderReportRow = {
     currentStock: number;
     averageMonthlySales: number;
     suggestedRestock: number;
+    /** Suggested restock ignoring the stock on the way. */
+    suggestedRestockBeforeIncoming: number;
     pendingFromBackorders: number;
+    /** Product attributes the report can be grouped by (empty string when unset). */
+    attributes: {
+        brand: string;
+        category: string;
+        origin: string;
+        tireOrigin: string;
+        rimSize: string;
+        aspectRatio: string;
+        tireWidth: string;
+    };
     /** Quantity on confirmed purchase orders that hasn't been received yet. */
     incomingQty: number;
     /** The purchase orders behind `incomingQty`, with each one's open quantity. */
@@ -7086,6 +7098,12 @@ export async function getPurchaseOrderReport(
         categoryId?: number | null;
         categoryModel?: "product.public.category" | "product.category";
         brandId?: number | null;
+        productIds?: number[];
+        originIds?: number[];
+        tireOriginValues?: string[];
+        rimIds?: number[];
+        widthValues?: string[];
+        ratioValues?: string[];
         startDate: string;
         endDate: string;
         stockDurationMonths: number;
@@ -7103,8 +7121,20 @@ export async function getPurchaseOrderReport(
     const hasBrand = Number.isFinite(brandId) && brandId > 0;
     const stockDurationMonths = Math.min(Math.max(Number(input.stockDurationMonths) || 1, 1), 12);
 
-    if (!hasCategory && !hasBrand) {
-        throw new Error("Select a category or a brand.");
+    const positiveIds = (values?: number[]) =>
+        Array.from(new Set((values ?? []).map(Number).filter((id) => Number.isFinite(id) && id > 0)));
+    const filterProductIds = positiveIds(input.productIds);
+    const originIds = positiveIds(input.originIds);
+    const rimIds = positiveIds(input.rimIds);
+    const tireOriginValues = (input.tireOriginValues ?? []).map(String).filter(Boolean);
+    const widthValues = (input.widthValues ?? []).map(String).filter(Boolean);
+    const ratioValues = (input.ratioValues ?? []).map(String).filter(Boolean);
+
+    if (
+        !hasCategory && !hasBrand && filterProductIds.length === 0 && originIds.length === 0 && rimIds.length === 0 &&
+        tireOriginValues.length === 0 && widthValues.length === 0 && ratioValues.length === 0
+    ) {
+        throw new Error("Select at least one filter (product, category, brand, origin, rim size, aspect ratio or width).");
     }
 
     const startDate = input.startDate;
@@ -7126,6 +7156,28 @@ export async function getPurchaseOrderReport(
     if (hasBrand) {
         templateDomain.push(["tire_brand", "=", brandId]);
     }
+    if (originIds.length > 0) {
+        templateDomain.push(["origin", "in", originIds]);
+    }
+    if (rimIds.length > 0) {
+        templateDomain.push(["rim_diameter", "in", rimIds]);
+    }
+
+    const dimensionFields = {
+        tireOrigin: await findTireDimensionField(credentials, uid, "tireOrigin"),
+        width: await findTireDimensionField(credentials, uid, "width"),
+        ratio: await findTireDimensionField(credentials, uid, "ratio"),
+    };
+    for (const [key, values, label] of [
+        ["tireOrigin", tireOriginValues, "tire origin"],
+        ["width", widthValues, "tire width"],
+        ["ratio", ratioValues, "aspect ratio"],
+    ] as const) {
+        if (values.length === 0) continue;
+        const field = dimensionFields[key];
+        if (!field) throw new Error(`The ${label} field was not found in Odoo.`);
+        templateDomain.push([field.name, "in", tireDimensionValues(field.type, values)]);
+    }
 
     const templateIds = await executeKw<number[]>(
         credentials,
@@ -7140,17 +7192,45 @@ export async function getPurchaseOrderReport(
         return { monthsInRange: monthsBetweenInclusive(startDate, endDate), rows: [] };
     }
 
-    const products = await executeKw<Array<{ id: number; display_name?: string; qty_available?: number }>>(
+    const productDomain: unknown[] = [["product_tmpl_id", "in", templateIds]];
+    if (filterProductIds.length > 0) {
+        productDomain.push(["id", "in", filterProductIds]);
+    }
+    const products = await executeKw<Array<{ id: number; display_name?: string; qty_available?: number; product_tmpl_id?: [number, string] | false }>>(
         credentials,
         uid,
         "product.product",
         "search_read",
-        [[["product_tmpl_id", "in", templateIds]]],
+        [productDomain],
         {
-            fields: ["id", "display_name", "qty_available"],
+            fields: ["id", "display_name", "qty_available", "product_tmpl_id"],
             limit: 5000,
         }
     );
+
+    // Attribute values used to group the report, read once per template.
+    const attributeFieldNames = ["tire_brand", "categ_id", "origin", "rim_diameter"];
+    for (const field of Object.values(dimensionFields)) if (field) attributeFieldNames.push(field.name);
+    const attributeTemplateIds = Array.from(
+        new Set(products.map((product) => getRelationalId(product.product_tmpl_id)).filter((id): id is number => !!id))
+    );
+    const attributeTemplates = attributeTemplateIds.length > 0
+        ? await readInBatches(credentials, uid, "product.template", attributeTemplateIds, ["id", ...Array.from(new Set(attributeFieldNames))])
+        : [];
+    const templateMeta = await getModelFieldsMeta(credentials, uid, "product.template");
+    const attributeText = (template: Record<string, unknown> | undefined, field: string | undefined) => {
+        if (!template || !field) return "";
+        const raw = template[field];
+        if (raw === false || raw === null || raw === undefined) return "";
+        if (Array.isArray(raw)) return getRelationalName(raw);
+        const selection = templateMeta[field]?.selection;
+        if (Array.isArray(selection)) {
+            const hit = selection.find(([value]) => value === raw);
+            if (hit) return String(hit[1]);
+        }
+        return String(raw);
+    };
+    const templateById = new Map(attributeTemplates.map((template) => [Number(template.id), template]));
 
     const productIds = products.map((product) => Number(product.id)).filter((id) => Number.isFinite(id));
     if (productIds.length === 0) {
@@ -7442,10 +7522,13 @@ export async function getPurchaseOrderReport(
             const soldInPeriod = Number((soldByProductId.get(productId) ?? 0).toFixed(2));
             const currentStock = Number(Number(product.qty_available ?? 0).toFixed(2));
             const averageMonthlySales = Number((soldInPeriod / monthsInRange).toFixed(2));
-            const suggestedRestock = Math.max(
-                0,
-                Number((averageMonthlySales * stockDurationMonths - currentStock).toFixed(2))
-            );
+            // Computed from the whole numbers the report displays, so the figures can be checked by hand.
+            const roundedAverage = Math.ceil(averageMonthlySales);
+            const roundedStock = Math.ceil(currentStock);
+            const suggestedRestockBeforeIncoming = Math.max(0, roundedAverage * stockDurationMonths - roundedStock);
+            // Stock already ordered and on its way counts toward the target.
+            const suggestedRestock = Math.max(0, roundedAverage * stockDurationMonths - roundedStock - Math.ceil(incomingQty));
+            const template = templateById.get(getRelationalId(product.product_tmpl_id) ?? 0);
 
             return {
                 productId,
@@ -7454,7 +7537,17 @@ export async function getPurchaseOrderReport(
                 currentStock,
                 averageMonthlySales,
                 suggestedRestock,
+                suggestedRestockBeforeIncoming,
                 pendingFromBackorders: 0,
+                attributes: {
+                    brand: attributeText(template, "tire_brand"),
+                    category: attributeText(template, "categ_id"),
+                    origin: attributeText(template, "origin"),
+                    tireOrigin: attributeText(template, dimensionFields.tireOrigin?.name),
+                    rimSize: attributeText(template, "rim_diameter"),
+                    aspectRatio: attributeText(template, dimensionFields.ratio?.name),
+                    tireWidth: attributeText(template, dimensionFields.width?.name),
+                },
                 incomingQty,
                 incomingOrders,
                 ...(() => {
@@ -10856,11 +10949,12 @@ export async function getProductOrigins(credentials: OdooCredentials): Promise<A
         .sort((left, right) => left.name.localeCompare(right.name));
 }
 
-export type TireDimensionKey = "width" | "ratio";
+export type TireDimensionKey = "width" | "ratio" | "tireOrigin";
 
 const TIRE_DIMENSION_LABELS: Record<TireDimensionKey, string[]> = {
     width: ["tire width", "section width", "width"],
     ratio: ["aspect ratio", "tire aspect ratio", "tire profile", "profile", "aspect"],
+    tireOrigin: ["tire origin", "tyre origin", "tire country of origin", "tire made in"],
 };
 
 /** The product template field holding the tire width / aspect ratio, found by its label or technical name. */
@@ -10872,7 +10966,8 @@ async function findTireDimensionField(credentials: OdooCredentials, uid: number,
         const hit = entries.find(([, fieldMeta]) => toDisplayString(fieldMeta?.string).trim().toLowerCase() === label);
         if (hit) return { name: hit[0], type: hit[1].type ?? "char" };
     }
-    const hit = entries.find(([name]) => (key === "width" ? /width/i : /aspect|profile|ratio/i).test(name) && !/website|image/i.test(name));
+    const namePattern = key === "width" ? /width/i : key === "tireOrigin" ? /tire_origin|tyre_origin/i : /aspect|profile|ratio/i;
+    const hit = entries.find(([name]) => namePattern.test(name) && !/website|image/i.test(name));
     return hit ? { name: hit[0], type: hit[1].type ?? "char" } : null;
 }
 

@@ -11,6 +11,12 @@ export async function POST(request: Request) {
             categoryId,
             categoryModel,
             brandId,
+            productIds,
+            originIds,
+            tireOriginValues,
+            rimIds,
+            widthValues,
+            ratioValues,
             startDate,
             endDate,
             stockDurationMonths,
@@ -20,6 +26,12 @@ export async function POST(request: Request) {
             categoryId?: number | null;
             categoryModel?: "product.public.category" | "product.category";
             brandId?: number | null;
+            productIds?: number[];
+            originIds?: number[];
+            tireOriginValues?: string[];
+            rimIds?: number[];
+            widthValues?: string[];
+            ratioValues?: string[];
             startDate: string;
             endDate: string;
             stockDurationMonths: number;
@@ -32,6 +44,12 @@ export async function POST(request: Request) {
                 categoryId,
                 categoryModel,
                 brandId,
+                productIds,
+                originIds,
+                tireOriginValues,
+                rimIds,
+                widthValues,
+                ratioValues,
                 startDate,
                 endDate,
                 stockDurationMonths,

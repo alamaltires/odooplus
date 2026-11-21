@@ -163,6 +163,12 @@ export function getPurchaseOrderReport(
         categoryId?: number | null;
         categoryModel?: "product.public.category" | "product.category";
         brandId?: number | null;
+        productIds?: number[];
+        originIds?: number[];
+        tireOriginValues?: string[];
+        rimIds?: number[];
+        widthValues?: string[];
+        ratioValues?: string[];
         startDate: string;
         endDate: string;
         stockDurationMonths: number;
@@ -179,7 +185,17 @@ export function getPurchaseOrderReport(
             currentStock: number;
             averageMonthlySales: number;
             suggestedRestock: number;
+            suggestedRestockBeforeIncoming: number;
             pendingFromBackorders: number;
+            attributes: {
+                brand: string;
+                category: string;
+                origin: string;
+                tireOrigin: string;
+                rimSize: string;
+                aspectRatio: string;
+                tireWidth: string;
+            };
             incomingQty: number;
             incomingOrders: Array<{ name: string; quantity: number; expectedDate: string }>;
             stockByLot: Array<{ lotName: string; quantity: number; warehouses: Array<{ name: string; quantity: number }> }>;
@@ -365,7 +381,7 @@ export function createSalesQuotation(input: {
     );
 }
 
-export function getTireDimensionOptions(key: "width" | "ratio") {
+export function getTireDimensionOptions(key: "width" | "ratio" | "tireOrigin") {
     return post<{ options: Array<{ value: string; label: string }> }>("/api/odoo/tire-dimensions", { key });
 }
 

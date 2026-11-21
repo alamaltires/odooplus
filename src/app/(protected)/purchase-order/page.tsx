@@ -1,12 +1,22 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, Fragment, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Download, FileSpreadsheet, Search } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { Select2 } from "@/components/select2";
 import { resolveExactNameMatch } from "@/lib/combobox-match";
-import { getProductBrands, getProductCategories, getPurchaseOrderReport } from "@/lib/client-odoo";
+import { LimitedMultiSelect } from "@/components/limited-multi-select";
+import type { Select2Option } from "@/components/select2";
+import {
+    getProductBrands,
+    getProductCategories,
+    getProductOrigins,
+    getProducts,
+    getPurchaseOrderReport,
+    getRimDiameters,
+    getTireDimensionOptions,
+} from "@/lib/client-odoo";
 import { writeWorkbook } from "@/lib/client-activity";
 
 type Category = {
@@ -27,7 +37,17 @@ type ReportRow = {
     currentStock: number;
     averageMonthlySales: number;
     suggestedRestock: number;
+    suggestedRestockBeforeIncoming: number;
     pendingFromBackorders: number;
+    attributes: {
+        brand: string;
+        category: string;
+        origin: string;
+        tireOrigin: string;
+        rimSize: string;
+        aspectRatio: string;
+        tireWidth: string;
+    };
     incomingQty: number;
     incomingOrders: Array<{ name: string; quantity: number; expectedDate: string }>;
     stockByLot: Array<{ lotName: string; quantity: number; warehouses: Array<{ name: string; quantity: number }> }>;
@@ -38,6 +58,9 @@ type ReportRow = {
 
 type DisplayReportRow = ReportRow & {
     restockDisplayValue: string;
+    restockBeforeIncomingDisplayValue: string;
+    roundedSuggestedRestockBeforeIncoming: number | null;
+    isOverStockBeforeIncoming: boolean;
     roundedSuggestedRestock: number | null;
     isOverStock: boolean;
     suggestedRestockWithPending: number;
@@ -53,6 +76,22 @@ type SortColumn =
 
 type SortDirection = "asc" | "desc";
 
+type GroupBy = "none" | keyof ReportRow["attributes"];
+
+const GROUP_BY_OPTIONS: Array<{ value: GroupBy; label: string }> = [
+    { value: "none", label: "No grouping" },
+    { value: "brand", label: "Brand" },
+    { value: "category", label: "Category" },
+    { value: "origin", label: "Origin" },
+    { value: "tireOrigin", label: "Tire Origin" },
+    { value: "rimSize", label: "Rim Size" },
+    { value: "aspectRatio", label: "Aspect Ratio" },
+    { value: "tireWidth", label: "Tire Width" },
+];
+
+const MAX_FILTER_SELECTIONS = 50;
+const MIN_PRODUCT_QUERY_LENGTH = 2;
+
 function todayISO() {
     return new Date().toISOString().slice(0, 10);
 }
@@ -60,10 +99,12 @@ function todayISO() {
 function formatSuggestedRestock(
     suggestedRestock: number,
     currentStock: number,
+    incomingQty: number,
     averageMonthlySales: number
 ) {
     if (suggestedRestock <= 0) {
-        const overStockAmount = Math.max(0, Math.ceil(currentStock - averageMonthlySales));
+        // Stock on the way counts as stock already covered.
+        const overStockAmount = Math.max(0, Math.ceil(currentStock + incomingQty - averageMonthlySales));
         return {
             restockDisplayValue: `Over stock by ${overStockAmount}`,
             roundedSuggestedRestock: null,
@@ -105,6 +146,26 @@ export default function PurchaseOrderPage() {
     const [brandQuery, setBrandQuery] = useState("");
     const [brandMenuOpen, setBrandMenuOpen] = useState(false);
     const [selectedBrand, setSelectedBrand] = useState<Brand | null>(null);
+
+    const [productQuery, setProductQuery] = useState("");
+    const [productMenuOpen, setProductMenuOpen] = useState(false);
+    const [productResults, setProductResults] = useState<Array<{ id: number; name: string }>>([]);
+    const [productLoading, setProductLoading] = useState(false);
+    const [selectedProducts, setSelectedProducts] = useState<Array<{ id: number; name: string }>>([]);
+
+    const [originOptions, setOriginOptions] = useState<Select2Option[]>([]);
+    const [tireOriginOptions, setTireOriginOptions] = useState<Select2Option[]>([]);
+    const [rimOptions, setRimOptions] = useState<Select2Option[]>([]);
+    const [ratioOptions, setRatioOptions] = useState<Select2Option[]>([]);
+    const [widthOptions, setWidthOptions] = useState<Select2Option[]>([]);
+    const [filterOptionsLoading, setFilterOptionsLoading] = useState(true);
+    const [selectedOrigins, setSelectedOrigins] = useState<string[]>([]);
+    const [selectedTireOrigins, setSelectedTireOrigins] = useState<string[]>([]);
+    const [selectedRims, setSelectedRims] = useState<string[]>([]);
+    const [selectedRatios, setSelectedRatios] = useState<string[]>([]);
+    const [selectedWidths, setSelectedWidths] = useState<string[]>([]);
+    const [groupBy, setGroupBy] = useState<GroupBy>("none");
+    const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
 
     const [startDate, setStartDate] = useState(() => {
         const now = new Date();
@@ -192,6 +253,64 @@ export default function PurchaseOrderPage() {
         void loadBrands();
     }, [user]);
 
+    useEffect(() => {
+        if (!user) {
+            return;
+        }
+
+        let cancelled = false;
+        const toOptions = (items: Array<{ id: number; name: string }>) =>
+            items.map((item) => ({ value: String(item.id), label: item.name }));
+
+        // A missing option list (e.g. a field that doesn't exist in Odoo) only empties that filter.
+        void Promise.all([
+            getProductOrigins().then((data) => toOptions(data.origins)).catch(() => []),
+            getRimDiameters().then((data) => toOptions(data.rimDiameters)).catch(() => []),
+            getTireDimensionOptions("tireOrigin").then((data) => data.options).catch(() => []),
+            getTireDimensionOptions("ratio").then((data) => data.options).catch(() => []),
+            getTireDimensionOptions("width").then((data) => data.options).catch(() => []),
+        ]).then(([origins, rims, tireOrigins, ratios, widths]) => {
+            if (cancelled) return;
+            setOriginOptions(origins);
+            setRimOptions(rims);
+            setTireOriginOptions(tireOrigins);
+            setRatioOptions(ratios);
+            setWidthOptions(widths);
+            setFilterOptionsLoading(false);
+        });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [user]);
+
+    useEffect(() => {
+        const trimmed = productQuery.trim();
+        if (trimmed.length < MIN_PRODUCT_QUERY_LENGTH) {
+            setProductResults([]);
+            return;
+        }
+
+        const debounceId = window.setTimeout(() => {
+            setProductLoading(true);
+            getProducts({ query: trimmed, limit: 30, offset: 0 })
+                .then((data) => setProductResults(data.products.map((product) => ({ id: product.id, name: product.name }))))
+                .catch(() => setProductResults([]))
+                .finally(() => setProductLoading(false));
+        }, 250);
+
+        return () => window.clearTimeout(debounceId);
+    }, [productQuery]);
+
+    const hasAnyFilter =
+        Boolean(selectedCategory || selectedBrand || categoryQuery.trim() || brandQuery.trim()) ||
+        selectedProducts.length > 0 ||
+        selectedOrigins.length > 0 ||
+        selectedTireOrigins.length > 0 ||
+        selectedRims.length > 0 ||
+        selectedRatios.length > 0 ||
+        selectedWidths.length > 0;
+
     const filteredCategories = useMemo(() => {
         if (!categoryQuery.trim()) {
             return categories;
@@ -212,11 +331,15 @@ export default function PurchaseOrderPage() {
 
     const displayRows = useMemo<DisplayReportRow[]>(() => {
         return rows.map((row) => {
-            const formatted = formatSuggestedRestock(row.suggestedRestock, row.currentStock, row.averageMonthlySales);
+            const formatted = formatSuggestedRestock(row.suggestedRestock, row.currentStock, row.incomingQty, row.averageMonthlySales);
             const baseRestock = formatted.roundedSuggestedRestock ?? 0;
+            const before = formatSuggestedRestock(row.suggestedRestockBeforeIncoming, row.currentStock, 0, row.averageMonthlySales);
             return {
                 ...row,
                 ...formatted,
+                restockBeforeIncomingDisplayValue: before.restockDisplayValue,
+                roundedSuggestedRestockBeforeIncoming: before.roundedSuggestedRestock,
+                isOverStockBeforeIncoming: before.isOverStock,
                 suggestedRestockWithPending: baseRestock + row.pendingFromBackorders,
             };
         });
@@ -234,15 +357,33 @@ export default function PurchaseOrderPage() {
                 return a.productName.localeCompare(b.productName);
             }
 
-            if (sortColumn === "suggestedRestock") {
-                return a.suggestedRestock - b.suggestedRestock;
-            }
 
             return a[sortColumn] - b[sortColumn];
         });
 
         return sortDirection === "asc" ? sortedRows : sortedRows.reverse();
     }, [filteredDisplayRows, sortColumn, sortDirection]);
+
+    const groupLabel = GROUP_BY_OPTIONS.find((option) => option.value === groupBy)?.label ?? "";
+
+    // Rows split into groups (one unnamed group when not grouping); each keeps the active sort.
+    const groupedRows = useMemo(() => {
+        if (groupBy === "none") {
+            return [{ key: "", rows: sortedFilteredDisplayRows }];
+        }
+
+        const byGroup = new Map<string, DisplayReportRow[]>();
+        for (const row of sortedFilteredDisplayRows) {
+            const key = row.attributes?.[groupBy]?.trim() || "Not set";
+            byGroup.set(key, [...(byGroup.get(key) ?? []), row]);
+        }
+
+        return Array.from(byGroup, ([key, groupRows]) => ({ key, rows: groupRows })).sort((a, b) => {
+            if (a.key === "Not set") return 1;
+            if (b.key === "Not set") return -1;
+            return a.key.localeCompare(b.key, undefined, { numeric: true });
+        });
+    }, [groupBy, sortedFilteredDisplayRows]);
 
     const exportFileName = useMemo(() => {
         const categoryName = selectedCategory?.name ?? categoryQuery;
@@ -262,7 +403,10 @@ export default function PurchaseOrderPage() {
         const resolvedCategory = selectedCategory ?? resolveExactNameMatch(categoryQuery, categories);
         const resolvedBrand = selectedBrand ?? resolveExactNameMatch(brandQuery, brands);
 
-        if (!resolvedCategory && !resolvedBrand) {
+        if (
+            !resolvedCategory && !resolvedBrand && selectedProducts.length === 0 && selectedOrigins.length === 0 &&
+            selectedTireOrigins.length === 0 && selectedRims.length === 0 && selectedRatios.length === 0 && selectedWidths.length === 0
+        ) {
             return;
         }
 
@@ -285,6 +429,12 @@ export default function PurchaseOrderPage() {
                 categoryId: resolvedCategory?.id,
                 categoryModel: resolvedCategory?.model,
                 brandId: resolvedBrand?.id,
+                productIds: selectedProducts.map((product) => product.id),
+                originIds: selectedOrigins.map(Number),
+                tireOriginValues: selectedTireOrigins,
+                rimIds: selectedRims.map(Number),
+                widthValues: selectedWidths,
+                ratioValues: selectedRatios,
                 startDate,
                 endDate,
                 stockDurationMonths,
@@ -316,7 +466,9 @@ export default function PurchaseOrderPage() {
 
         try {
             const XLSX = await import("xlsx");
-            const exportData = displayRows.map((row) => ({
+            const exportRows = groupedRows.flatMap((group) => group.rows);
+            const exportData = exportRows.map((row) => ({
+                ...(groupBy !== "none" ? { [groupLabel]: row.attributes?.[groupBy]?.trim() || "Not set" } : {}),
                 "Product Name": row.productName,
                 "Sold in Period": row.soldInPeriod,
                 "Current Stock": row.currentStock,
@@ -335,11 +487,13 @@ export default function PurchaseOrderPage() {
                     }
                     : {}),
                 "Average Monthly Sales": Math.ceil(row.averageMonthlySales),
-                "Suggested Restock": row.restockDisplayValue,
+                "Suggested Restock (without On the Way)": row.restockBeforeIncomingDisplayValue,
+                "Suggested Restock (with On the Way)": row.restockDisplayValue,
             }));
 
             const worksheet = XLSX.utils.json_to_sheet(exportData);
             worksheet["!cols"] = [
+                ...(groupBy !== "none" ? [{ wch: 22 }] : []),
                 { wch: 42 },
                 { wch: 16 },
                 { wch: 16 },
@@ -348,7 +502,8 @@ export default function PurchaseOrderPage() {
                 { wch: 36 },
                 ...(showExcludedColumn ? [{ wch: 18 }, { wch: 20 }, { wch: 44 }] : []),
                 { wch: 22 },
-                { wch: 20 },
+                { wch: 24 },
+                { wch: 24 },
             ];
 
             if (format === "csv") {
@@ -375,6 +530,14 @@ export default function PurchaseOrderPage() {
         } finally {
             setExportLoading(null);
         }
+    }
+
+    function toggleGroup(key: string) {
+        setCollapsedGroups((current) => {
+            const next = new Set(current);
+            if (!next.delete(key)) next.add(key);
+            return next;
+        });
     }
 
     function handleSort(column: SortColumn) {
@@ -518,6 +681,96 @@ export default function PurchaseOrderPage() {
                         ) : null}
                     </label>
 
+                    <div className="relative block">
+                        <span className="mb-2 block text-sm font-medium">Product</span>
+                        <div className="relative">
+                            <Search
+                                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
+                                aria-hidden="true"
+                            />
+                            <input
+                                value={productQuery}
+                                onChange={(event) => {
+                                    setProductQuery(event.target.value);
+                                    setProductMenuOpen(true);
+                                }}
+                                onFocus={() => setProductMenuOpen(true)}
+                                onBlur={() => {
+                                    window.setTimeout(() => setProductMenuOpen(false), 120);
+                                }}
+                                placeholder={`Search products (min ${MIN_PRODUCT_QUERY_LENGTH} characters)`}
+                                className="w-full rounded-xl border border-(--line) bg-white py-2 pl-10 pr-3"
+                            />
+                        </div>
+
+                        {productMenuOpen && productQuery.trim().length >= MIN_PRODUCT_QUERY_LENGTH ? (
+                            <ul className="absolute z-20 mt-2 max-h-64 w-full overflow-auto rounded-xl border border-(--line) bg-white p-1 shadow-lg">
+                                {productLoading ? (
+                                    <li className="px-3 py-2 text-sm text-(--ink-soft)">Searching...</li>
+                                ) : productResults.length === 0 ? (
+                                    <li className="px-3 py-2 text-sm text-(--ink-soft)">No products found.</li>
+                                ) : (
+                                    productResults.map((product) => (
+                                        <li key={product.id}>
+                                            <button
+                                                type="button"
+                                                onMouseDown={() => {
+                                                    setSelectedProducts((current) =>
+                                                        current.some((item) => item.id === product.id) ? current : [...current, product]
+                                                    );
+                                                    setProductQuery("");
+                                                    setProductMenuOpen(false);
+                                                }}
+                                                className="w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-(--chip)"
+                                            >
+                                                {product.name}
+                                            </button>
+                                        </li>
+                                    ))
+                                )}
+                            </ul>
+                        ) : null}
+
+                        {selectedProducts.length > 0 ? (
+                            <div className="mt-2 flex flex-wrap gap-2">
+                                {selectedProducts.map((product) => (
+                                    <span key={product.id} className="inline-flex items-center gap-1 rounded-full bg-(--chip) px-3 py-1 text-xs">
+                                        {product.name}
+                                        <button
+                                            type="button"
+                                            aria-label={`Remove ${product.name}`}
+                                            onClick={() => setSelectedProducts((current) => current.filter((item) => item.id !== product.id))}
+                                            className="text-(--ink-soft)"
+                                        >
+                                            ×
+                                        </button>
+                                    </span>
+                                ))}
+                            </div>
+                        ) : null}
+                    </div>
+
+                    {([
+                        ["Origin", originOptions, selectedOrigins, setSelectedOrigins],
+                        ["Tire Origin", tireOriginOptions, selectedTireOrigins, setSelectedTireOrigins],
+                        ["Rim Size", rimOptions, selectedRims, setSelectedRims],
+                        ["Aspect Ratio", ratioOptions, selectedRatios, setSelectedRatios],
+                        ["Tire Width", widthOptions, selectedWidths, setSelectedWidths],
+                    ] as const).map(([label, options, values, setValues]) => (
+                        <div key={label} className="block">
+                            <span className="mb-2 block text-sm font-medium">{label}</span>
+                            <LimitedMultiSelect
+                                values={values}
+                                onChange={setValues}
+                                options={options}
+                                max={MAX_FILTER_SELECTIONS}
+                                placeholder={`All ${label.toLowerCase()}s`}
+                                searchPlaceholder={`Search ${label.toLowerCase()}...`}
+                                loading={filterOptionsLoading}
+                            />
+                        </div>
+                    ))}
+
                     <div className="grid gap-4 sm:grid-cols-2">
                         <label className="block">
                             <span className="mb-2 block text-sm font-medium">Product Performance - Start Date</span>
@@ -573,7 +826,7 @@ export default function PurchaseOrderPage() {
                             reportLoading ||
                             categoriesLoading ||
                             brandsLoading ||
-                            (!selectedCategory && !selectedBrand && !categoryQuery.trim() && !brandQuery.trim())
+                            !hasAnyFilter
                         }
                         className="rounded-xl bg-(--brand) px-5 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                     >
@@ -587,9 +840,9 @@ export default function PurchaseOrderPage() {
                     ) : null}
                 </div>
 
-                {!selectedCategory && !selectedBrand && !categoryQuery.trim() && !brandQuery.trim() ? (
+                {!hasAnyFilter ? (
                     <p className="mt-4 text-xs text-(--ink-soft)">
-                        Select a category, a brand, or both to generate a report.
+                        Select at least one filter (product, category, brand, origin, rim size, aspect ratio or width) to generate a report.
                     </p>
                 ) : null}
 
@@ -602,9 +855,6 @@ export default function PurchaseOrderPage() {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                         <h2 className="font-display text-2xl">Suggested Restock</h2>
-                        <p className="mt-1 text-sm text-(--ink-soft)">
-                            Suggested restocks are rounded up. Zero or negative values are marked as over stock.
-                        </p>
                     </div>
 
                     {displayRows.length > 0 ? (
@@ -640,18 +890,51 @@ export default function PurchaseOrderPage() {
                 ) : null}
 
                 {displayRows.length > 0 ? (
-                    <div className="mt-4 relative">
-                        <Search
-                            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
-                            aria-hidden="true"
-                        />
-                        <input
-                            type="search"
-                            value={tableSearch}
-                            onChange={(e) => setTableSearch(e.target.value)}
-                            placeholder="Search products…"
-                            className="w-full rounded-xl border border-(--line) bg-white py-2 pl-10 pr-4 text-sm"
-                        />
+                    <div className="mt-4 flex flex-wrap items-center gap-3">
+                        <div className="relative min-w-60 flex-1">
+                            <Search
+                                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
+                                aria-hidden="true"
+                            />
+                            <input
+                                type="search"
+                                value={tableSearch}
+                                onChange={(e) => setTableSearch(e.target.value)}
+                                placeholder="Search products…"
+                                className="w-full rounded-xl border border-(--line) bg-white py-2 pl-10 pr-4 text-sm"
+                            />
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <span className="text-sm font-medium">Group by</span>
+                            <div className="w-48">
+                                <Select2
+                                    value={groupBy}
+                                    onChange={(next) => {
+                                        setGroupBy(next as GroupBy);
+                                        setCollapsedGroups(new Set());
+                                    }}
+                                    options={GROUP_BY_OPTIONS}
+                                />
+                            </div>
+                            {groupBy !== "none" ? (
+                                <div className="flex gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => setCollapsedGroups(new Set())}
+                                        className="rounded-xl border border-(--line) bg-white px-3 py-2 text-sm"
+                                    >
+                                        Expand all
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setCollapsedGroups(new Set(groupedRows.map((group) => group.key)))}
+                                        className="rounded-xl border border-(--line) bg-white px-3 py-2 text-sm"
+                                    >
+                                        Collapse all
+                                    </button>
+                                </div>
+                            ) : null}
+                        </div>
                     </div>
                 ) : null}
 
@@ -703,7 +986,36 @@ export default function PurchaseOrderPage() {
                                         </td>
                                     </tr>
                                 ) : null}
-                                {sortedFilteredDisplayRows.map((row) => (
+                                {groupedRows.map((group) => (
+                                    <Fragment key={group.key || "all"}>
+                                {groupBy !== "none" ? (
+                                    <tr className="bg-(--chip) font-semibold">
+                                        <td className="border border-(--line) px-4 py-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => toggleGroup(group.key)}
+                                                aria-expanded={!collapsedGroups.has(group.key)}
+                                                className="mr-2 inline-flex w-4 cursor-pointer justify-center"
+                                            >
+                                                {collapsedGroups.has(group.key) ? "▶" : "▼"}
+                                            </button>
+                                            {groupLabel}: {group.key}
+                                            <span className="ml-2 font-normal text-(--ink-soft)">{group.rows.length} product(s)</span>
+                                        </td>
+                                        <td className="border border-(--line) px-4 py-2">{Math.ceil(group.rows.reduce((sum, row) => sum + row.soldInPeriod, 0))}</td>
+                                        <td className="border border-(--line) px-4 py-2">{Math.ceil(group.rows.reduce((sum, row) => sum + row.currentStock, 0))}</td>
+                                        <td className="border border-(--line) px-4 py-2">{Math.ceil(group.rows.reduce((sum, row) => sum + row.incomingQty, 0))}</td>
+                                        {showExcludedColumn ? <td className="border border-(--line) px-4 py-2" /> : null}
+                                        <td className="border border-(--line) px-4 py-2">{Math.ceil(group.rows.reduce((sum, row) => sum + row.averageMonthlySales, 0))}</td>
+                                        <td className="border border-(--line) px-4 py-2">
+                                            {group.rows.reduce((sum, row) => sum + (row.roundedSuggestedRestock ?? 0), 0)}
+                                            <div className="mt-0.5 text-xs font-normal leading-tight text-(--ink-soft)">
+                                                ({group.rows.reduce((sum, row) => sum + (row.roundedSuggestedRestockBeforeIncoming ?? 0), 0)} without OTW)
+                                            </div>
+                                        </td>
+                                    </tr>
+                                ) : null}
+                                {(groupBy !== "none" && collapsedGroups.has(group.key) ? [] : group.rows).map((row) => (
                                     <tr key={row.productId}>
                                         <td className="border border-(--line) px-4 py-3">{row.productName}</td>
                                         <td className="border border-(--line) px-4 py-3">{Math.ceil(row.soldInPeriod)}</td>
@@ -772,8 +1084,13 @@ export default function PurchaseOrderPage() {
                                             className={`border border-(--line) px-4 py-3 font-medium ${row.isOverStock ? "text-red-600" : "text-green-600"}`}
                                         >
                                             {row.restockDisplayValue}
+                                            <div className="mt-0.5 text-xs font-normal leading-tight text-(--ink-soft)">
+                                                ({row.restockBeforeIncomingDisplayValue} without OTW)
+                                            </div>
                                         </td>
                                     </tr>
+                                ))}
+                                    </Fragment>
                                 ))}
                             </tbody>
                         </table>

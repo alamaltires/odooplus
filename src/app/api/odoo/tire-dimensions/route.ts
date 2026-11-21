@@ -7,7 +7,7 @@ export async function POST(request: Request) {
         const { credentials } = await getOdooCredentialsFromRequest(request);
         const companyIds = await getCompanyIdsFromRequest(request);
         const body = (await request.json()) as { key?: string };
-        const key = body.key === "ratio" ? "ratio" : "width";
+        const key = body.key === "ratio" || body.key === "tireOrigin" ? body.key : "width";
         const options = await runWithCompanyIds(companyIds, () => getTireDimensionOptions(credentials, key));
         return NextResponse.json({ options });
     } catch (error) {
