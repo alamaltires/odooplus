@@ -216,13 +216,19 @@ function latestActualEvent(tracking: ShipmentTracking | undefined): ShipmentEven
     return actual[0] ?? null;
 }
 
-type Eta = { date: Date | null; days: number | null; fromOdoo: boolean };
+/** `stopName` is set when the date is the last known stop's arrival, not the final destination's. */
+type Eta = { date: Date | null; days: number | null; fromOdoo: boolean; stopName?: string };
 
 function etaOf(group: BlGroup, tracking: ShipmentTracking | undefined): Eta {
     const fromCarrier = toDate(tracking?.destination?.arrival);
-    const date = fromCarrier ?? toDate(group.orders[0]?.expectedArrival);
+    // Some carriers publish no final port yet; their last announced stop is then a better guess than the PO date.
+    const lastStop = fromCarrier
+        ? undefined
+        : [...(tracking?.transshipments ?? [])].reverse().find((stop) => toDate(stop.arrival));
+    const fromStop = lastStop ? toDate(lastStop.arrival) : null;
+    const date = fromCarrier ?? fromStop ?? toDate(group.orders[0]?.expectedArrival);
     const days = date ? Math.ceil((date.getTime() - Date.now()) / DAY) : null;
-    return { date, days, fromOdoo: !fromCarrier };
+    return { date, days, fromOdoo: !fromCarrier && !fromStop, stopName: !fromCarrier && fromStop ? lastStop?.name : undefined };
 }
 
 function etaChip(days: number | null, stage: Stage) {
@@ -840,7 +846,13 @@ export default function PoTrackingPage() {
                                         <span className={`inline-block rounded-full px-3 py-1 text-sm font-semibold ${chip.className}`}>{chip.text}</span>
                                         <p className="mt-1.5 text-2xl font-semibold leading-none">{eta.date ? formatDate(eta.date.toISOString()) : "—"}</p>
                                         <p className="mt-1 text-xs text-(--ink-soft)">
-                                            {stage === "delivered" ? "arrived" : eta.fromOdoo ? "expected (from PO)" : "estimated arrival"}
+                                            {stage === "delivered"
+                                                ? "arrived"
+                                                : eta.fromOdoo
+                                                  ? "expected (from PO)"
+                                                  : eta.stopName
+                                                    ? `estimated, at ${eta.stopName.split(",")[0]} (transshipment)`
+                                                    : "estimated arrival"}
                                         </p>
                                         {telexByBl[group.blNumber] ? (
                                             <p className="mt-2 text-xs text-(--ink-soft)">
@@ -1149,7 +1161,13 @@ export default function PoTrackingPage() {
                     sealine: tracking?.carrierCode ?? "",
                     type: tracking?.referenceType === "BK" ? "BK" : "BL",
                     // Dates are sent exactly as the carrier / Odoo wrote them (no time-zone shift).
-                    eta: (tracking?.destination?.arrival || group.orders[0]?.expectedArrival || "").slice(0, 10) || null,
+                    // Same order as the page: final destination, then the last announced stop, then the PO.
+                    eta: (
+                        tracking?.destination?.arrival ||
+                        [...(tracking?.transshipments ?? [])].reverse().find((stop) => toDate(stop.arrival))?.arrival ||
+                        group.orders[0]?.expectedArrival ||
+                        ""
+                    ).slice(0, 10) || null,
                     etd: (tracking?.origin?.departure || "").slice(0, 10) || null,
                     brand: Array.from(new Set(group.orders.flatMap((order) => brands[order.id] ?? []))).sort((a, b) => a.localeCompare(b)).join(", "),
                     customer: Array.from(new Set(group.orders.map((order) => order.companyName).filter(Boolean))).join(", "),
