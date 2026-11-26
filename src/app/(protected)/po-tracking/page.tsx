@@ -421,9 +421,10 @@ export default function PoTrackingPage() {
                 if (!query) return true;
                 return (
                     group.blNumber.toLowerCase().includes(query) ||
+                    finalDestinationOf(tracking).toLowerCase().includes(query) ||
                     group.orders.some((order) => (brandsByOrder[order.id] ?? []).some((brand) => brand.toLowerCase().includes(query))) ||
                     group.orders.some((order) =>
-                        [order.name, order.vendorName, order.vendorRef].some((text) => text.toLowerCase().includes(query))
+                        [order.name, order.vendorName, order.vendorRef, order.deliverTo ?? ""].some((text) => text.toLowerCase().includes(query))
                     ) ||
                     group.containers.some(
                         (container) =>
@@ -1291,7 +1292,7 @@ export default function PoTrackingPage() {
                     <input
                         value={search}
                         onChange={(event) => setSearch(event.target.value)}
-                        placeholder="Search PO, vendor, brand, B/L, container or seal"
+                        placeholder="Search PO, vendor, brand, B/L, container, seal, final destination or deliver to"
                         className="w-full rounded-xl border border-(--line) bg-white py-2 pl-9 pr-3 text-sm"
                     />
                 </div>
