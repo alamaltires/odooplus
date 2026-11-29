@@ -3,7 +3,7 @@ import { createSalesQuotations, isCustomerInTagScope, runWithCompanyIds } from "
 import type { SalesQuotationLine } from "@/lib/server/odoo-client";
 import { recordActivity } from "@/lib/server/activity-log";
 import { getCompanyIdsFromRequest, getOdooCredentialsFromRequest } from "@/lib/server/auth-helpers";
-import { assertCustomerInScope, getCustomerTagScope, getOwnSalespersonScope } from "@/lib/server/salesperson-scope";
+import { assertCustomerInScope, getCustomerTagScope, getIncludeUnassigned, getOwnSalespersonScope } from "@/lib/server/salesperson-scope";
 
 export async function POST(request: Request) {
     try {
@@ -16,7 +16,7 @@ export async function POST(request: Request) {
         if (!Number.isFinite(customerId) || customerId <= 0) {
             throw new Error("Select a customer first.");
         }
-        await assertCustomerInScope(ownUserId, credentials, customerId);
+        await assertCustomerInScope(ownUserId, credentials, customerId, await getIncludeUnassigned(request));
         if (!(await isCustomerInTagScope(credentials, customerId, await getCustomerTagScope(request)))) {
             throw new Error("This customer is outside your customer tag permission.");
         }

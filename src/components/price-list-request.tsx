@@ -23,7 +23,7 @@ import { useAuth } from "@/lib/auth-context";
 import { writeWorkbook } from "@/lib/client-activity";
 
 type Option = { id: number | string; name: string };
-type FilterField = "brand" | "origin" | "category" | "oe" | "lot" | "location" | "searchName";
+type FilterField = "brand" | "origin" | "category" | "oe" | "lot" | "year" | "source" | "location" | "searchName";
 type FilterRow = { id: number; field: FilterField; mode: "is" | "isnot"; values: Array<number | string> };
 // Very long lists (lot numbers) only render the first matches; typing narrows them.
 const MAX_SHOWN = 200;
@@ -267,6 +267,10 @@ export function PriceListRequest() {
     const excludeOeValues = useMemo(() => collect("oe", "isnot"), [filterRows]); // eslint-disable-line react-hooks/exhaustive-deps
     const lotNames = useMemo(() => collect("lot", "is"), [filterRows]); // eslint-disable-line react-hooks/exhaustive-deps
     const excludeLotNames = useMemo(() => collect("lot", "isnot"), [filterRows]); // eslint-disable-line react-hooks/exhaustive-deps
+    const yearValues = useMemo(() => collect("year", "is"), [filterRows]); // eslint-disable-line react-hooks/exhaustive-deps
+    const excludeYearValues = useMemo(() => collect("year", "isnot"), [filterRows]); // eslint-disable-line react-hooks/exhaustive-deps
+    const sourceValues = useMemo(() => collect("source", "is"), [filterRows]); // eslint-disable-line react-hooks/exhaustive-deps
+    const excludeSourceValues = useMemo(() => collect("source", "isnot"), [filterRows]); // eslint-disable-line react-hooks/exhaustive-deps
     const locationIds = useMemo(() => collect("location", "is"), [filterRows]); // eslint-disable-line react-hooks/exhaustive-deps
     const excludeLocationIds = useMemo(() => collect("location", "isnot"), [filterRows]); // eslint-disable-line react-hooks/exhaustive-deps
     // Typed texts: blanks are ignored.
@@ -372,7 +376,7 @@ export function PriceListRequest() {
     useEffect(() => {
         if (!facets) return;
         const timer = window.setTimeout(() => {
-            const available: Record<Exclude<FilterField, "searchName" | "location">, Array<{ id: number | string }>> = {
+            const available: Record<Exclude<FilterField, "searchName" | "location" | "year" | "source">, Array<{ id: number | string }>> = {
                 brand: facets.brands,
                 origin: facets.origins,
                 category: facets.categories,
@@ -382,7 +386,7 @@ export function PriceListRequest() {
             setFilterRows((current) => {
                 let changed = false;
                 const next = current.map((row) => {
-                    if (row.mode !== "isnot" || row.field === "searchName" || row.field === "location") return row;
+                    if (row.mode !== "isnot" || row.field === "searchName" || row.field === "location" || row.field === "year" || row.field === "source") return row;
                     const ids = new Set(available[row.field].map((item) => item.id));
                     const values = row.values.filter((value) => ids.has(value));
                     if (values.length === row.values.length) return row;
@@ -405,14 +409,16 @@ export function PriceListRequest() {
         { value: "category", label: "Category" },
         ...(oeAvailable ? [{ value: "oe" as const, label: filterOptions?.oe?.label ?? "OE Specifications" }] : []),
         { value: "lot", label: "Lot" },
+        ...(!filterOptions || filterOptions.years ? [{ value: "year" as const, label: "Year" }] : []),
+        ...(!filterOptions || filterOptions.sources ? [{ value: "source" as const, label: "Source" }] : []),
         { value: "location", label: "Location" },
         { value: "searchName", label: "Search name" },
     ];
     const fieldLabel = (field: FilterField) => fieldChoices.find((choice) => choice.value === field)?.label ?? field;
     const baseOptions = (field: FilterField): Option[] =>
-        field === "brand" ? brands : field === "origin" ? origins : field === "category" ? filterOptions?.categories ?? [] : field === "oe" ? filterOptions?.oe?.options ?? [] : field === "lot" ? lotOptions : field === "location" ? filterOptions?.locations ?? [] : [];
+        field === "brand" ? brands : field === "origin" ? origins : field === "category" ? filterOptions?.categories ?? [] : field === "oe" ? filterOptions?.oe?.options ?? [] : field === "lot" ? lotOptions : field === "location" ? filterOptions?.locations ?? [] : field === "year" ? filterOptions?.years ?? [] : field === "source" ? filterOptions?.sources ?? [] : [];
     const rowOptions = (row: FilterRow): Option[] => {
-        if (row.mode === "is" || row.field === "searchName" || row.field === "location") return baseOptions(row.field);
+        if (row.mode === "is" || row.field === "searchName" || row.field === "location" || row.field === "year" || row.field === "source") return baseOptions(row.field);
         const items =
             row.field === "brand" ? facets?.brands : row.field === "origin" ? facets?.origins : row.field === "category" ? facets?.categories : row.field === "oe" ? facets?.oe ?? undefined : facets?.lots;
         return withCounts(items, baseOptions(row.field));
@@ -467,6 +473,10 @@ export function PriceListRequest() {
                 excludeLocationIds: numbers(excludeLocationIds),
                 searchNames,
                 excludeSearchNames,
+                yearValues,
+                excludeYearValues,
+                sourceValues,
+                excludeSourceValues,
                 pricelistIds,
                 inStockOnly: hideOutOfStock,
                 onlyPriced: hideUnpriced && !onlyUnpriced,
@@ -552,10 +562,23 @@ export function PriceListRequest() {
             return next;
         });
     };
-    const pageCount = pageSize === 0 ? 1 : Math.max(1, Math.ceil(shownRows.length / pageSize));
+    // What the pages are cut from: every row of every group, except that a collapsed group only keeps one
+    // entry (its header), so folded groups don't leave empty pages and all groups are reachable.
+    const listRows = useMemo(() => {
+        if (groupBy === "none" || collapsedGroups.size === 0) return shownRows;
+        const seen = new Set<string>();
+        return shownRows.filter((row) => {
+            const key = groupKeyOf(row);
+            if (!collapsedGroups.has(key)) return true;
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+        });
+    }, [shownRows, groupBy, collapsedGroups]); // eslint-disable-line react-hooks/exhaustive-deps
+    const pageCount = pageSize === 0 ? 1 : Math.max(1, Math.ceil(listRows.length / pageSize));
     const currentPage = Math.min(page, pageCount);
-    const pageRows = pageSize === 0 ? shownRows : shownRows.slice((currentPage - 1) * pageSize, currentPage * pageSize);
-    const firstShown = shownRows.length === 0 ? 0 : (currentPage - 1) * (pageSize === 0 ? 0 : pageSize) + 1;
+    const pageRows = pageSize === 0 ? listRows : listRows.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+    const firstShown = listRows.length === 0 ? 0 : (currentPage - 1) * (pageSize === 0 ? 0 : pageSize) + 1;
     const lastShown = firstShown === 0 ? 0 : firstShown - 1 + pageRows.length;
 
     // First, last, and a window of pages around the current one.
@@ -764,7 +787,7 @@ export function PriceListRequest() {
                         <div className="mt-2 space-y-2">
                             {filterRows.map((row) => {
                                 const limitedBy =
-                                    row.mode === "isnot" && row.field !== "category" && row.field !== "searchName" && filterRows.some((other) => other.field === row.field && other.mode === "is" && other.values.length > 0);
+                                    row.mode === "isnot" && row.field !== "category" && row.field !== "searchName" && row.field !== "year" && row.field !== "source" && filterRows.some((other) => other.field === row.field && other.mode === "is" && other.values.length > 0);
                                 return (
                                     <div key={row.id} className="rounded-xl border border-(--line) bg-white p-2.5">
                                         <div className="flex flex-wrap items-start gap-2">
@@ -1019,7 +1042,7 @@ export function PriceListRequest() {
                     {shownRows.length > 0 ? (
                         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
                             <p className="text-xs text-(--ink-soft)">
-                                Showing {firstShown.toLocaleString("en-US")}&ndash;{lastShown.toLocaleString("en-US")} of {shownRows.length.toLocaleString("en-US")}. The Excel file contains only the ticked products.
+                                Showing {firstShown.toLocaleString("en-US")}&ndash;{lastShown.toLocaleString("en-US")} of {listRows.length.toLocaleString("en-US")}{listRows.length !== shownRows.length ? ` lines (${shownRows.length.toLocaleString("en-US")} with the folded groups open)` : ""}. The Excel file contains only the ticked products.
                             </p>
                             <div className="flex flex-wrap items-center justify-end gap-3 text-xs">
                                 <label className="inline-flex items-center gap-2 text-(--ink-soft)">

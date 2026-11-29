@@ -1202,6 +1202,8 @@ export type PriceListFilterOptions = {
     locations: Array<{ id: number; name: string }>;
     oe: { label: string; options: Array<{ id: number | string; name: string }> } | null;
     lots: string[];
+    years: Array<{ id: number | string; name: string }> | null;
+    sources: Array<{ id: number | string; name: string }> | null;
 };
 
 export function getPriceListFilterOptions() {
@@ -1223,6 +1225,10 @@ export function getPriceListRequest(input: {
     excludeLocationIds?: number[];
     searchNames: string[];
     excludeSearchNames: string[];
+    yearValues?: Array<number | string>;
+    excludeYearValues?: Array<number | string>;
+    sourceValues?: Array<number | string>;
+    excludeSourceValues?: Array<number | string>;
     pricelistIds: number[];
     inStockOnly: boolean;
     onlyPriced: boolean;

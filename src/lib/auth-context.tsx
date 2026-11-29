@@ -14,6 +14,7 @@ import {
     signOut,
     User,
     signInWithEmailAndPassword,
+    signInWithCustomToken,
     createUserWithEmailAndPassword,
 } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
@@ -33,6 +34,12 @@ type AuthContextValue = {
      */
     enabledApps: string[] | null;
     loading: boolean;
+    /** Non-null while an admin is "logged in as" this user. */
+    impersonatedBy: string | null;
+    /** Admin only: switch this browser session to the given user. */
+    impersonate: (userId: string) => Promise<void>;
+    /** End impersonation and sign back in as the admin. */
+    stopImpersonating: () => Promise<void>;
     login: (email: string, password: string) => Promise<void>;
     register: (email: string, password: string) => Promise<void>;
     logout: () => Promise<void>;
@@ -45,11 +52,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const [role, setRole] = useState<UserRole>("user");
     const [enabledApps, setEnabledApps] = useState<string[] | null>(null);
     const [loading, setLoading] = useState(true);
+    const [impersonatedBy, setImpersonatedBy] = useState<string | null>(null);
 
     useEffect(() => {
         const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
             setLoading(true);
             setUser(nextUser);
+
+            try {
+                const tokenResult = nextUser ? await nextUser.getIdTokenResult() : null;
+                setImpersonatedBy(typeof tokenResult?.claims.impersonatedBy === "string" ? "admin" : null);
+            } catch {
+                setImpersonatedBy(null);
+            }
 
             if (!nextUser) {
                 setRole("user");
@@ -97,6 +112,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             role,
             enabledApps,
             loading,
+            impersonatedBy,
+            impersonate: async (userId) => {
+                const current = auth.currentUser;
+                if (!current) throw new Error("Not signed in.");
+                const response = await fetch(`/api/users/${userId}/impersonate`, {
+                    method: "POST",
+                    headers: { Authorization: `Bearer ${await current.getIdToken()}` },
+                });
+                const result = (await response.json()) as { token?: string; error?: string };
+                if (!response.ok || !result.token) throw new Error(result.error ?? "Failed to log in as user.");
+                await signInWithCustomToken(auth, result.token);
+            },
+            stopImpersonating: async () => {
+                const current = auth.currentUser;
+                if (!current) throw new Error("Not signed in.");
+                const response = await fetch("/api/impersonate/stop", {
+                    method: "POST",
+                    headers: { Authorization: `Bearer ${await current.getIdToken()}` },
+                });
+                const result = (await response.json()) as { token?: string; error?: string };
+                if (!response.ok || !result.token) throw new Error(result.error ?? "Failed to return to admin.");
+                await signInWithCustomToken(auth, result.token);
+            },
             // The app's own sign-in is deliberately independent of Odoo — see
             // "Your Odoo Login" in Settings, which each account configures
             // for itself instead of inheriting anything from this login.
@@ -113,7 +151,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 await signOut(auth);
             },
         }),
-        [user, role, enabledApps, loading]
+        [user, role, enabledApps, loading, impersonatedBy]
     );
 
     return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

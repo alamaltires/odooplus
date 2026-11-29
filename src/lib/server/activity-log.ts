@@ -1,5 +1,5 @@
 import { Timestamp } from "firebase-admin/firestore";
-import { getAdminDb } from "@/lib/server/firebase-admin";
+import { getAdminAuth, getAdminDb } from "@/lib/server/firebase-admin";
 
 /** Admin-only audit trail (`activity_log` in Firestore). Written only by the server; entries older than the retention are deleted. */
 export const ACTIVITY_RETENTION_DAYS = 60;
@@ -38,6 +38,19 @@ async function describeUser(userId: string) {
 export async function recordActivity(userId: string, request: Request, entry: ActivityEntry): Promise<void> {
     try {
         const user = await describeUser(userId);
+        // While an admin is "logged in as" this user, say so: the action is theirs, but the admin did it.
+        let impersonatedBy = "";
+        const bearer = request.headers.get("Authorization");
+        if (bearer?.startsWith("Bearer ")) {
+            try {
+                const decoded = await getAdminAuth().verifyIdToken(bearer.slice(7));
+                if (typeof decoded.impersonatedBy === "string") {
+                    impersonatedBy = (await describeUser(decoded.impersonatedBy)).email || decoded.impersonatedBy;
+                }
+            } catch {
+                // unverifiable token: log without the impersonation note
+            }
+        }
         const now = new Date();
         await getAdminDb().collection(COLLECTION).add({
             createdAt: Timestamp.fromDate(now),
@@ -49,7 +62,8 @@ export async function recordActivity(userId: string, request: Request, entry: Ac
             action: clip(entry.action, 120),
             category: entry.category,
             target: clip(entry.target, 200),
-            detail: clip(entry.detail, 400),
+            detail: clip(impersonatedBy ? `[by admin ${impersonatedBy}] ${entry.detail ?? ""}` : entry.detail, 400),
+            ...(impersonatedBy ? { impersonatedBy } : {}),
             ip: clip((request.headers.get("x-forwarded-for") ?? "").split(",")[0] || request.headers.get("x-real-ip") || "", 60),
             userAgent: clip(request.headers.get("user-agent") ?? "", 160),
         });

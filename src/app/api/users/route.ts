@@ -49,6 +49,7 @@ export async function GET(request: Request) {
                 customerTagsAll?: boolean;
                 customerTagIds?: number[];
                 allowedPricelistIds?: number[];
+                showAllDocuments?: boolean;
             } | undefined])
         );
 
@@ -107,6 +108,7 @@ export async function GET(request: Request) {
                               ? { all: false, ids: profile.customerTagIds as number[] }
                               : null,
                     allowedPricelistIds: Array.isArray(profile?.allowedPricelistIds) && profile.allowedPricelistIds.length > 0 ? profile.allowedPricelistIds : null,
+                    showAllDocuments: profile?.showAllDocuments === true,
                 };
             })
             .sort((left, right) => left.email.localeCompare(right.email));

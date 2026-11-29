@@ -4,7 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useCallback, useRef, useState } from "react";
-import { ClipboardList, HandCoins, LayoutDashboard, LogOut, Menu, PackageSearch, Percent, Pin, PinOff, Ship, ScanSearch, Settings, ShoppingBasket, Tag, Target, TrendingUp, UserSearch, Users, BookUser, X, type LucideIcon } from "lucide-react";
+import { ClipboardList, UserCheck, HandCoins, LayoutDashboard, LogOut, Menu, PackageSearch, Percent, Pin, PinOff, Ship, ScanSearch, Settings, ShoppingBasket, Tag, Target, TrendingUp, UserSearch, Users, BookUser, X, type LucideIcon } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { CompanySelector } from "@/components/company-selector";
 import { APP_DEFINITIONS, defaultAppHrefsForRole } from "@/lib/app-permissions";
@@ -39,7 +39,8 @@ const links: Array<{ href: string; label: string; icon: LucideIcon }> = APP_DEFI
 export function AppShell({ children }: { children: React.ReactNode }) {
     const pathname = usePathname();
     const router = useRouter();
-    const { user, role, enabledApps, loading, logout } = useAuth();
+    const { user, role, enabledApps, loading, logout, impersonatedBy, stopImpersonating } = useAuth();
+    const [returning, setReturning] = useState(false);
     const [mobileNavOpen, setMobileNavOpen] = useState(false);
     // Desktop rail: icons only, widens over the page while the mouse is on it and folds again after opening an app.
     const [expanded, setExpanded] = useState(false);
@@ -272,6 +273,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
     return (
         <div className="min-h-screen bg-(--bg) text-(--ink) lg:flex">
+            {impersonatedBy ? (
+                <div className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full bg-amber-500 px-4 py-2 text-sm font-medium text-white shadow-lg">
+                    <UserCheck className="h-4 w-4" aria-hidden="true" />
+                    <span>Viewing as {user?.email}</span>
+                    <button
+                        type="button"
+                        disabled={returning}
+                        onClick={() => {
+                            setReturning(true);
+                            void stopImpersonating()
+                                .then(() => router.push("/settings"))
+                                .catch(() => undefined)
+                                .finally(() => setReturning(false));
+                        }}
+                        className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-amber-700 hover:bg-amber-50 disabled:opacity-60"
+                    >
+                        {returning ? "Returning..." : "Return to admin"}
+                    </button>
+                </div>
+            ) : null}
             {/* Desktop rail: reserves a slim column; the sidebar widens OVER the page on hover so tables keep their space. */}
             <div className={`hidden lg:relative lg:z-40 lg:block lg:shrink-0 lg:transition-[width] lg:duration-300 ${pinned ? "lg:w-64" : "lg:w-18"}`}>
                 <aside

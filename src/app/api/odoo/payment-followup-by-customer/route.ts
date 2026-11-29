@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getPaymentFollowupForCustomer, runWithCompanyIds } from "@/lib/server/odoo-client";
 import { getCompanyIdsFromRequest, getOdooCredentialsFromRequest } from "@/lib/server/auth-helpers";
-import { assertCustomerInScope, getOwnSalespersonScope } from "@/lib/server/salesperson-scope";
+import { assertCustomerInScope, getIncludeUnassigned, getOwnSalespersonScope } from "@/lib/server/salesperson-scope";
 
 export async function POST(request: Request) {
     try {
@@ -14,7 +14,7 @@ export async function POST(request: Request) {
             dateBasis?: "due" | "invoice";
             agingSystem?: "day" | "month";
         };
-        await assertCustomerInScope(ownUserId, credentials, customerId);
+        await assertCustomerInScope(ownUserId, credentials, customerId, await getIncludeUnassigned(request));
 
         const report = await runWithCompanyIds(companyIds, () =>
             getPaymentFollowupForCustomer(credentials, { customerId, asOfDate, dateBasis, agingSystem })

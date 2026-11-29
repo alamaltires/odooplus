@@ -33,6 +33,16 @@ export async function getCustomerTagScope(request: Request): Promise<CustomerTag
 }
 
 /**
+ * Whether a salesperson-scoped user also sees customers/documents that have no salesperson assigned
+ * (Settings -> App Permissions), instead of only the ones assigned to their own account.
+ */
+export async function getIncludeUnassigned(request: Request): Promise<boolean> {
+    const userId = await getUserIdFromRequest(request);
+    const data = (await getAdminDb().collection("users").doc(userId).get()).data();
+    return data?.showAllDocuments === true;
+}
+
+/**
  * The Odoo user ids whose data this request may see, or null for no
  * restriction. A salesperson gets only themself; a sales manager with a
  * Sales Team assigned (Settings -> App Permissions) gets that team's members.
@@ -94,12 +104,13 @@ export async function resolveSalespersonId(
 export async function assertCustomerInScope(
     ownUserId: number | null,
     credentials: OdooCredentials,
-    customerId: number
+    customerId: number,
+    includeUnassigned = false
 ): Promise<void> {
     if (ownUserId === null) {
         return;
     }
-    if (!(await isCustomerAssignedToUser(credentials, Number(customerId), ownUserId))) {
+    if (!(await isCustomerAssignedToUser(credentials, Number(customerId), ownUserId, includeUnassigned))) {
         throw new Error("This customer is not assigned to your account.");
     }
 }

@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { getCustomers, runWithCompanyIds, type CustomerTagFilter } from "@/lib/server/odoo-client";
 import { getCompanyIdsFromRequest, getOdooCredentialsFromRequest } from "@/lib/server/auth-helpers";
-import { getCustomerTagScope, getOwnSalespersonScope } from "@/lib/server/salesperson-scope";
+import { getCustomerTagScope, getIncludeUnassigned, getOwnSalespersonScope } from "@/lib/server/salesperson-scope";
 
 export async function POST(request: Request) {
     try {
         const { credentials } = await getOdooCredentialsFromRequest(request);
         const ownUserId = await getOwnSalespersonScope(request, credentials);
+        const includeUnassigned = await getIncludeUnassigned(request);
         const permissionTags = await getCustomerTagScope(request);
         const companyIds = await getCompanyIdsFromRequest(request);
         const { list } = (await request.json().catch(() => ({}))) as { list?: "act" | "all" | "assigned" };
@@ -17,7 +18,7 @@ export async function POST(request: Request) {
         const tagFilter: CustomerTagFilter = list === "act" && permissionTags && "all" in permissionTags ? null : permissionTags;
 
         const customers = await runWithCompanyIds(companyIds, () =>
-            getCustomers(credentials, ownUserId, tagFilter, { onlyAssigned: list === "assigned" })
+            getCustomers(credentials, ownUserId, tagFilter, { onlyAssigned: list === "assigned", includeUnassigned })
         );
         return NextResponse.json({ customers });
     } catch (error) {

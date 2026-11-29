@@ -2,7 +2,8 @@
 
 import { FormEvent, ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { getAuth } from "firebase/auth";
-import { ChevronDown, History, KeyRound, Pencil, Plug, Shield, Trash2, UserRound, Users, X, type LucideIcon } from "lucide-react";
+import { ChevronDown, History, KeyRound, Pencil, Plug, Shield, Trash2, UserCheck, UserRound, Users, X, type LucideIcon } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { getOdooSettings, saveOdooSettings } from "@/lib/firestore-settings";
 import { getCustomerTags, getPricelists, getPoTrackingPasswordStatus, getSalesTeams, getSystemOdooSettings, savePoTrackingPassword, saveSystemOdooSettings } from "@/lib/client-odoo";
@@ -36,7 +37,7 @@ const ROLE_OPTIONS: Select2Option[] = [
     { value: "admin", label: "Admin" },
 ];
 
-type UserRow = { id: string; email: string; role: Role; createdAt: string | null; enabledApps: string[] | null; salesTeamId: number | null; customerTags: { all: boolean; ids: number[] } | null; allowedPricelistIds: number[] | null };
+type UserRow = { id: string; email: string; role: Role; createdAt: string | null; enabledApps: string[] | null; salesTeamId: number | null; customerTags: { all: boolean; ids: number[] } | null; allowedPricelistIds: number[] | null; showAllDocuments: boolean };
 type CustomerTag = { id: number; name: string };
 
 const initialState: OdooUserCredentials = {
@@ -57,7 +58,9 @@ const SETTINGS_TABS: Array<{ id: SettingsTab; label: string; icon: LucideIcon; a
 ];
 
 export default function SettingsPage() {
-    const { user, role } = useAuth();
+    const { user, role, impersonate } = useAuth();
+    const router = useRouter();
+    const [impersonatingId, setImpersonatingId] = useState<string | null>(null);
     // Admins land on Users; everyone else on their own Odoo login (the only tab they have).
     const [selectedTab, setTab] = useState<SettingsTab | null>(null);
     const tab: SettingsTab = selectedTab ?? (role === "admin" ? "users" : "login");
@@ -95,6 +98,7 @@ export default function SettingsPage() {
     const [tagsLoading, setTagsLoading] = useState(false);
     const [tagsError, setTagsError] = useState<string | null>(null);
     const [tagsAll, setTagsAll] = useState(false);
+    const [showAllDocuments, setShowAllDocuments] = useState(false);
     const [tagIds, setTagIds] = useState<number[]>([]);
     const [pricelistOptions, setPricelistOptions] = useState<CustomerTag[]>([]);
     const [pricelistsLoading, setPricelistsLoading] = useState(false);
@@ -279,6 +283,7 @@ export default function SettingsPage() {
         setPermissionsError(null);
         setPermissionsSalesTeamId(target.salesTeamId ? String(target.salesTeamId) : "");
         setTagsAll(target.customerTags?.all === true);
+        setShowAllDocuments(target.showAllDocuments);
         setTagIds(target.customerTags?.ids ?? []);
         setAllowedPricelistIds(target.allowedPricelistIds ?? []);
         setPricelistsLoading(true);
@@ -336,6 +341,7 @@ export default function SettingsPage() {
                     enabledApps,
                     customerTags: tagsAll ? { all: true } : tagIds.length > 0 ? { ids: tagIds } : null,
                     allowedPricelistIds: allowedPricelistIds.length > 0 ? allowedPricelistIds : null,
+                    showAllDocuments,
                     ...(permissionsUser.role === "sales_manager"
                         ? { salesTeamId: permissionsSalesTeamId ? Number(permissionsSalesTeamId) : null }
                         : {}),
@@ -663,6 +669,22 @@ export default function SettingsPage() {
                                             <div className="flex items-center gap-1.5">
                                                 <button
                                                     type="button"
+                                                    onClick={() => {
+                                                        setImpersonatingId(item.id);
+                                                        setUsersMessage(null);
+                                                        impersonate(item.id)
+                                                            .then(() => router.push("/dashboard"))
+                                                            .catch((error) => setUsersMessage(error instanceof Error ? error.message : "Failed to log in as user."))
+                                                            .finally(() => setImpersonatingId(null));
+                                                    }}
+                                                    disabled={item.id === user?.uid || item.role === "admin" || impersonatingId !== null}
+                                                    title={item.role === "admin" ? "Cannot log in as another admin" : "Log in as this user"}
+                                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-(--line) bg-white text-amber-600 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-40"
+                                                >
+                                                    <UserCheck className="h-4 w-4" aria-hidden="true" />
+                                                </button>
+                                                <button
+                                                    type="button"
                                                     onClick={() => openPermissions(item)}
                                                     title={item.role === "admin" ? "Customer tags (admins always have access to every app)" : "Manage app permissions"}
                                                     className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-(--line) bg-white text-(--brand) hover:bg-(--chip) disabled:cursor-not-allowed disabled:opacity-40"
@@ -725,6 +747,8 @@ export default function SettingsPage() {
                     tagsError={tagsError}
                     tagsAll={tagsAll}
                     onTagsAll={setTagsAll}
+                    showAllDocuments={showAllDocuments}
+                    onShowAllDocuments={setShowAllDocuments}
                     tagIds={tagIds}
                     onTagIds={setTagIds}
                     pricelists={pricelistOptions}
@@ -829,6 +853,8 @@ function PermissionsModal({
     tagsError,
     tagsAll,
     onTagsAll,
+    showAllDocuments,
+    onShowAllDocuments,
     tagIds,
     onTagIds,
     pricelists,
@@ -855,6 +881,8 @@ function PermissionsModal({
     tagsError: string | null;
     tagsAll: boolean;
     onTagsAll: (value: boolean) => void;
+    showAllDocuments: boolean;
+    onShowAllDocuments: (value: boolean) => void;
     tagIds: number[];
     onTagIds: (value: number[]) => void;
     pricelists: CustomerTag[];
@@ -916,6 +944,22 @@ function PermissionsModal({
                 selected={tagIds}
                 onSelected={onTagIds}
             />
+
+            <label className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 hover:bg-(--chip)">
+                <input
+                    type="checkbox"
+                    checked={showAllDocuments}
+                    onChange={(event) => onShowAllDocuments(event.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-(--line)"
+                />
+                <span className="text-sm">
+                    <span className="font-medium">Include unassigned customers&apos; documents</span>
+                    <span className="mt-0.5 block text-xs text-(--ink-soft)">
+                        For salesperson accounts. Off: only customers assigned to this user (and their orders, quotations and invoices).
+                        On: also customers with no assigned salesperson. Both are limited to the customer tags above.
+                    </span>
+                </span>
+            </label>
 
             <TagMultiSelect
                 label="Allowed pricelists"

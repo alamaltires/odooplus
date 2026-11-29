@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCustomerFollowupReport, getCustomers, runWithCompanyIds } from "@/lib/server/odoo-client";
 import { getCompanyIdsFromRequest, getOdooCredentialsFromRequest, getUserRoleFromRequest } from "@/lib/server/auth-helpers";
-import { getCustomerTagScope, getOwnSalespersonScope } from "@/lib/server/salesperson-scope";
+import { getCustomerTagScope, getIncludeUnassigned, getOwnSalespersonScope } from "@/lib/server/salesperson-scope";
 
 export async function POST(request: Request) {
     try {
@@ -20,7 +20,7 @@ export async function POST(request: Request) {
 
         const report = await runWithCompanyIds(companyIds, async () => {
             // Only customers this user may see are ever reported, whatever ids were sent.
-            const allowed = new Set((await getCustomers(credentials, ownUserId, tagFilter)).map((customer) => customer.id));
+            const allowed = new Set((await getCustomers(credentials, ownUserId, tagFilter, { includeUnassigned: await getIncludeUnassigned(request) })).map((customer) => customer.id));
             const allowedIds = (Array.isArray(customerIds) ? customerIds : []).map(Number).filter((id) => allowed.has(id));
             return getCustomerFollowupReport(credentials, {
                 customerIds: allowedIds,

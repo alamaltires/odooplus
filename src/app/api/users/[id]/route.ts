@@ -42,6 +42,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
             salesTeamId?: number | null;
             customerTags?: { all?: boolean; ids?: number[] } | null;
             allowedPricelistIds?: number[] | null;
+            showAllDocuments?: boolean;
         };
 
         const adminAuth = getAdminAuth();
@@ -108,6 +109,10 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
             firestoreUpdate.allowedPricelistIds = ids.length > 0 ? ids : FieldValue.delete();
         }
 
+        if (typeof body.showAllDocuments === "boolean") {
+            firestoreUpdate.showAllDocuments = body.showAllDocuments;
+        }
+
         await getAdminDb().collection("users").doc(id).set(firestoreUpdate, { merge: true });
 
         const changed = [
@@ -118,6 +123,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
             body.salesTeamId !== undefined && "sales team",
             body.customerTags !== undefined && "customer tags",
             body.allowedPricelistIds !== undefined && "allowed pricelists",
+            body.showAllDocuments !== undefined && `documents → ${body.showAllDocuments ? "all customers" : "assigned only"}`,
         ].filter(Boolean);
 
         const updatedDoc = await getAdminDb().collection("users").doc(id).get();
@@ -128,7 +134,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
             detail: changed.join(", "),
         });
         const data = updatedDoc.data() as
-            | { email?: string; role?: string; createdAt?: Timestamp; enabledApps?: string[]; salesTeamId?: number; customerTagsAll?: boolean; customerTagIds?: number[]; allowedPricelistIds?: number[] }
+            | { email?: string; role?: string; createdAt?: Timestamp; enabledApps?: string[]; salesTeamId?: number; customerTagsAll?: boolean; customerTagIds?: number[]; allowedPricelistIds?: number[]; showAllDocuments?: boolean }
             | undefined;
 
         return NextResponse.json({
@@ -145,6 +151,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
                       ? { all: false, ids: data.customerTagIds }
                       : null,
                 allowedPricelistIds: Array.isArray(data?.allowedPricelistIds) && data.allowedPricelistIds.length > 0 ? data.allowedPricelistIds : null,
+                showAllDocuments: data?.showAllDocuments === true,
             },
         });
     } catch (error) {

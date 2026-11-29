@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCustomerActivityReport, runWithCompanyIds } from "@/lib/server/odoo-client";
 import { getCompanyIdsFromRequest, getOdooCredentialsFromRequest, getUserRoleFromRequest } from "@/lib/server/auth-helpers";
-import { assertCustomerInScope, getOwnSalespersonScope } from "@/lib/server/salesperson-scope";
+import { assertCustomerInScope, getIncludeUnassigned, getOwnSalespersonScope } from "@/lib/server/salesperson-scope";
 
 export async function POST(request: Request) {
     try {
@@ -14,7 +14,7 @@ export async function POST(request: Request) {
             startDate: string;
             endDate: string;
         };
-        await assertCustomerInScope(ownUserId, credentials, customerId);
+        await assertCustomerInScope(ownUserId, credentials, customerId, await getIncludeUnassigned(request));
 
         const report = await runWithCompanyIds(companyIds, () =>
             getCustomerActivityReport(credentials, { customerId, startDate, endDate, includeCost: role !== "salesperson" })

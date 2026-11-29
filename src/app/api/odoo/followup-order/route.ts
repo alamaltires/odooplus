@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCustomers, getFollowupOrderDetails, runWithCompanyIds } from "@/lib/server/odoo-client";
 import { getCompanyIdsFromRequest, getOdooCredentialsFromRequest } from "@/lib/server/auth-helpers";
-import { getCustomerTagScope, getOwnSalespersonScope } from "@/lib/server/salesperson-scope";
+import { getCustomerTagScope, getIncludeUnassigned, getOwnSalespersonScope } from "@/lib/server/salesperson-scope";
 
 /** Lines and details of one sales order opened from the Customer Followup Report. */
 export async function POST(request: Request) {
@@ -13,7 +13,7 @@ export async function POST(request: Request) {
         const { orderId } = (await request.json().catch(() => ({}))) as { orderId?: number };
 
         const order = await runWithCompanyIds(companyIds, async () => {
-            const allowed = new Set((await getCustomers(credentials, ownUserId, tagFilter)).map((customer) => customer.id));
+            const allowed = new Set((await getCustomers(credentials, ownUserId, tagFilter, { includeUnassigned: await getIncludeUnassigned(request) })).map((customer) => customer.id));
             return getFollowupOrderDetails(credentials, Number(orderId), allowed);
         });
         return NextResponse.json({ order });

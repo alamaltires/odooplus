@@ -1712,7 +1712,8 @@ export async function getSalespeople(
 export async function isCustomerAssignedToUser(
     credentials: OdooCredentials,
     customerId: number,
-    userId: number
+    userId: number,
+    includeUnassigned = false
 ): Promise<boolean> {
     const uid = await authenticate(credentials);
     const ids = await executeKw<number[]>(
@@ -1722,7 +1723,7 @@ export async function isCustomerAssignedToUser(
         "search",
         [[
             ["id", "=", customerId],
-            ["user_id", "=", userId],
+            includeUnassigned ? ["user_id", "in", [userId, false]] : ["user_id", "=", userId],
         ]],
         { limit: 1, context: { active_test: false } }
     );
@@ -1782,7 +1783,8 @@ function getCustomerSummaries(
     credentials: OdooCredentials,
     assignedToUserId: number | null | undefined,
     tagFilter: CustomerTagFilter,
-    requireSalesperson = false
+    requireSalesperson = false,
+    includeUnassigned = false
 ): Promise<CustomerSummary[]> {
     const cacheKey = [
         credentials.url,
@@ -1792,11 +1794,12 @@ function getCustomerSummaries(
         assignedToUserId ?? "",
         JSON.stringify(tagFilter),
         requireSalesperson ? "assigned" : "",
+        includeUnassigned ? "+unassigned" : "",
     ].join("|");
     const hit = customerSummariesCache.get(cacheKey);
     if (hit && Date.now() - hit.at < CUSTOMER_SUMMARIES_TTL_MS) return hit.value;
 
-    const value = loadCustomerSummaries(credentials, assignedToUserId, tagFilter, requireSalesperson);
+    const value = loadCustomerSummaries(credentials, assignedToUserId, tagFilter, requireSalesperson, includeUnassigned);
     customerSummariesCache.set(cacheKey, { at: Date.now(), value });
     // Failures are never cached.
     value.catch(() => customerSummariesCache.delete(cacheKey));
@@ -1807,7 +1810,8 @@ async function loadCustomerSummaries(
     credentials: OdooCredentials,
     assignedToUserId: number | null | undefined,
     tagFilter: CustomerTagFilter,
-    requireSalesperson = false
+    requireSalesperson = false,
+    includeUnassigned = false
 ): Promise<CustomerSummary[]> {
     const uid = await authenticate(credentials);
     const partnerFields = [...(await getAvailablePartnerFields(credentials, uid)), "company_id", "category_id"];
@@ -1823,7 +1827,7 @@ async function loadCustomerSummaries(
                 : tagFilter && tagFilter.ids.length > 0
                   ? [["category_id", "in", tagFilter.ids]]
                   : [["category_id.name", "=", DEFAULT_CUSTOMER_TAG]]),
-            ...(assignedToUserId ? [["user_id", "=", assignedToUserId]] : requireSalesperson ? [["user_id", "!=", false]] : []),
+            ...(assignedToUserId ? [includeUnassigned ? ["user_id", "in", [assignedToUserId, false]] : ["user_id", "=", assignedToUserId]] : requireSalesperson ? [["user_id", "!=", false]] : []),
         ]],
         {
             fields: partnerFields,
@@ -1886,9 +1890,9 @@ export async function getCustomers(
     credentials: OdooCredentials,
     assignedToUserId?: number | null,
     tagFilter: CustomerTagFilter = null,
-    options: { onlyAssigned?: boolean } = {}
+    options: { onlyAssigned?: boolean; includeUnassigned?: boolean } = {}
 ): Promise<CustomerOption[]> {
-    const summaries = await getCustomerSummaries(credentials, assignedToUserId, tagFilter, options.onlyAssigned === true);
+    const summaries = await getCustomerSummaries(credentials, assignedToUserId, tagFilter, options.onlyAssigned === true, options.includeUnassigned === true);
     return summaries.map((summary) => ({
         id: summary.customerId,
         name: summary.customerName,
@@ -1900,9 +1904,10 @@ export async function getCustomers(
 export async function getMyContacts(
     credentials: OdooCredentials,
     assignedToUserId?: number | null,
-    tagFilter: CustomerTagFilter = null
+    tagFilter: CustomerTagFilter = null,
+    includeUnassigned = false
 ): Promise<CustomerSummary[]> {
-    const contacts = await getCustomerSummaries(credentials, assignedToUserId, tagFilter);
+    const contacts = await getCustomerSummaries(credentials, assignedToUserId, tagFilter, false, includeUnassigned);
     if (tagFilter && "all" in tagFilter) return contacts;
 
     // A customer is listed because one of its tags is allowed, but it may carry other tags too (e.g. WhatsApp):
@@ -13377,6 +13382,11 @@ export type PriceListInput = {
     /** Typed search-name texts: every word of a text must be contained (same matching as the Fast Orders search). */
     searchNames: string[];
     excludeSearchNames: string[];
+    /** "Year" (the lot year) and "Source": ids for a relation field, plain values for a selection / text field. */
+    yearValues?: Array<number | string>;
+    excludeYearValues?: Array<number | string>;
+    sourceValues?: Array<number | string>;
+    excludeSourceValues?: Array<number | string>;
     pricelistIds: number[];
     /** Adds the product cost to every row (purchaser / sales manager / admin only). */
     includeCost?: boolean;
@@ -13450,6 +13460,7 @@ async function resolveLotYearAndPattern(credentials: OdooCredentials, uid: numbe
     };
     return {
         lotYear: find(["lot year"]),
+        source: find(["source", "lot source", "stock source"]),
         realCostLot: find(["real cost lot"]),
         kind: find(["product kind", "kind"]),
         pattern: find(["pattern", "tire pattern", "tread pattern"], "tire.pattern"),
@@ -13491,7 +13502,46 @@ export type PriceListFilterOptions = {
     locations: Array<{ id: number; name: string }>;
     oe: { label: string; options: Array<{ id: number | string; name: string }> } | null;
     lots: string[];
+    /** The lot year / source values in stock, or null when Odoo has no such field. */
+    years: Array<{ id: number | string; name: string }> | null;
+    sources: Array<{ id: number | string; name: string }> | null;
 };
+
+const ATTRIBUTE_MODELS: Record<SalesStockSource, string> = { quant: "stock.quant", lot: "stock.lot", product: "product.product" };
+
+/** Every value a custom stock attribute (lot year, source) takes, as filter options. */
+async function attributeOptions(
+    credentials: OdooCredentials,
+    uid: number,
+    hit: FieldHit | null,
+    metas: Record<SalesStockSource, Record<string, OdooFieldMeta>>
+): Promise<Array<{ id: number | string; name: string }> | null> {
+    if (!hit) return null;
+    const meta = metas[hit.source][hit.field];
+    const rows = await executeKw<Array<Record<string, unknown>>>(
+        credentials,
+        uid,
+        ATTRIBUTE_MODELS[hit.source],
+        "read_group",
+        [[[hit.field, "!=", false]], [hit.field], [hit.field]],
+        { lazy: false, limit: 3000 }
+    ).catch(() => [] as Array<Record<string, unknown>>);
+    const options = new Map<string, { id: number | string; name: string }>();
+    for (const row of rows) {
+        const raw = row[hit.field];
+        if (raw === false || raw === null || raw === undefined) continue;
+        const option = Array.isArray(raw)
+            ? { id: Number(raw[0]), name: toDisplayString(raw[1]) }
+            : { id: raw as number | string, name: toDisplayString(normalizeFieldValue(raw, meta, "text")) };
+        if (option.name) options.set(String(option.id), option);
+    }
+    return Array.from(options.values()).sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true }));
+}
+
+/** Domain term for an include / exclude list on a custom stock attribute (it lives on the quant, its lot or the product). */
+function attributeTerm(hit: FieldHit, values: Array<number | string>, exclude: boolean): unknown[] {
+    return [hit.source === "lot" ? `lot_id.${hit.field}` : hit.field, exclude ? "not in" : "in", values];
+}
 
 export async function getPriceListFilterOptions(credentials: OdooCredentials): Promise<PriceListFilterOptions> {
     const uid = await authenticate(credentials);
@@ -13540,11 +13590,18 @@ export async function getPriceListFilterOptions(credentials: OdooCredentials): P
         limit: 2000,
     }).catch(() => [] as Array<Record<string, unknown>>);
 
+    const resolved = await resolveLotYearAndPattern(credentials, uid).catch(() => null);
+    const [years, sources] = resolved
+        ? await Promise.all([attributeOptions(credentials, uid, resolved.lotYear, resolved.metas), attributeOptions(credentials, uid, resolved.source, resolved.metas)])
+        : [null, null];
+
     return {
         categories: categories.map((category) => ({ id: Number(category.id), name: toDisplayString(category.complete_name) })).filter((category) => category.name),
         locations: locationRows.map((location) => ({ id: Number(location.id), name: toDisplayString(location.complete_name) })).filter((location) => location.name),
         oe,
         lots,
+        years,
+        sources,
     };
 }
 
@@ -13681,12 +13738,18 @@ export async function getPriceListRequest(credentials: OdooCredentials, input: P
     const excludeLotNames = names(input.excludeLotNames);
     const locationIds = ids(input.locationIds);
     const excludeLocationIds = ids(input.excludeLocationIds);
+    const plain = (values: unknown) => (Array.isArray(values) ? values.filter((value): value is number | string => typeof value === "number" || (typeof value === "string" && value !== "")) : []);
+    const yearValues = plain(input.yearValues);
+    const excludeYearValues = plain(input.excludeYearValues);
+    const sourceValues = plain(input.sourceValues);
+    const excludeSourceValues = plain(input.excludeSourceValues);
     const pricelistIds = ids(input.pricelistIds);
     if (pricelistIds.length === 0) throw new Error("Choose at least one pricelist.");
     const searchTexts = [...(Array.isArray(input.searchNames) ? input.searchNames : []), ...(Array.isArray(input.excludeSearchNames) ? input.excludeSearchNames : [])];
     const filterCount =
         brandIds.length + excludeBrandIds.length + originIds.length + excludeOriginIds.length + categoryIds.length + excludeCategoryIds.length +
-        oeValues.length + excludeOeValues.length + lotNames.length + excludeLotNames.length + locationIds.length + excludeLocationIds.length + searchTexts.filter((text) => String(text).trim()).length;
+        oeValues.length + excludeOeValues.length + lotNames.length + excludeLotNames.length + locationIds.length + excludeLocationIds.length +
+        yearValues.length + excludeYearValues.length + sourceValues.length + excludeSourceValues.length + searchTexts.filter((text) => String(text).trim()).length;
     if (filterCount === 0) throw new Error("Add at least one filter before building a price list.");
 
     const allLists = await getPricelistOptions(credentials);
@@ -13709,6 +13772,20 @@ export async function getPriceListRequest(credentials: OdooCredentials, input: P
     }
     if (input.inStockOnly) domain.push(["qty_available", ">", 0]);
 
+    // Year and Source are custom fields: on the product they narrow the product search, on the stock line / lot they narrow the stock.
+    const resolved = await resolveLotYearAndPattern(credentials, uid);
+    const stockAttributeTerms: unknown[] = [];
+    for (const [label, hit, include, exclude] of [
+        ["Year", resolved.lotYear, yearValues, excludeYearValues],
+        ["Source", resolved.source, sourceValues, excludeSourceValues],
+    ] as const) {
+        if (include.length === 0 && exclude.length === 0) continue;
+        if (!hit) throw new Error(`The ${label} field was not found in Odoo.`);
+        const target = hit.source === "product" ? domain : stockAttributeTerms;
+        if (include.length > 0) target.push(attributeTerm(hit, [...include], false));
+        if (exclude.length > 0) target.push(attributeTerm(hit, [...exclude], true));
+    }
+
     const matchedIds = await executeKw<number[]>(credentials, uid, "product.product", "search", [domain], {
         order: "id asc",
         limit: PRICE_LIST_MAX_PRODUCTS + 1,
@@ -13716,7 +13793,6 @@ export async function getPriceListRequest(credentials: OdooCredentials, input: P
     const truncated = matchedIds.length > PRICE_LIST_MAX_PRODUCTS;
     const productIds = matchedIds.slice(0, PRICE_LIST_MAX_PRODUCTS);
 
-    const resolved = await resolveLotYearAndPattern(credentials, uid);
     const productFields = ["name", "tire_brand", "origin", "product_tmpl_id", "categ_id", "rim_diameter", "x_studio_product_custom_sku", ...(input.includeCost ? ["standard_price"] : [])];
     const readHits = [resolved.lotYear, resolved.pattern, resolved.factoryCode, ...(input.includeCost ? [resolved.realCostLot, resolved.kind] : [])];
     for (const hit of readHits) if (hit?.source === "product") productFields.push(hit.field);
@@ -13755,6 +13831,7 @@ export async function getPriceListRequest(credentials: OdooCredentials, input: P
                 ...(excludeLotNames.length > 0 ? [["lot_id.name", "not in", excludeLotNames]] : []),
                 ...(locationIds.length > 0 ? [["location_id", "child_of", locationIds]] : []),
                 ...(excludeLocationIds.length > 0 ? ["!", ["location_id", "child_of", excludeLocationIds]] : []),
+                ...stockAttributeTerms,
             ],
             Array.from(new Set(quantFields))
         ).catch(() => [] as Array<Record<string, unknown>>);
@@ -13918,7 +13995,7 @@ export async function getPriceListRequest(credentials: OdooCredentials, input: P
         if (!product) continue;
         const templateId = templateIdByProduct.get(productId);
         // Choosing specific lots means only stock lots count: a product without them is left out.
-        const entries: Array<StockLot | null> = stockLotsByProduct.get(productId) ?? (input.inStockOnly || lotNames.length > 0 || locationIds.length > 0 ? [] : [null]);
+        const entries: Array<StockLot | null> = stockLotsByProduct.get(productId) ?? (input.inStockOnly || lotNames.length > 0 || locationIds.length > 0 || stockAttributeTerms.length > 0 ? [] : [null]);
         for (const entry of entries) {
             // "Hide out of stock" also hides what is on hand but fully reserved (nothing available to sell).
             if (input.inStockOnly && (entry?.available ?? 0) <= 0) continue;
@@ -13987,7 +14064,7 @@ const SELECTION_LABELS: Record<string, string> = {
 /** The signed-in user's own sales orders (`kind: "orders"`), quotations (`"quotations"`) or customer invoices (`kind: "invoices"`), newest first. */
 export async function getMyDocuments(
     credentials: OdooCredentials,
-    input: { kind: "orders" | "quotations" | "invoices"; status?: "all" | "quotation" | "confirmed" | "cancelled"; search?: string; limit?: number; offset?: number }
+    input: { kind: "orders" | "quotations" | "invoices"; status?: "all" | "quotation" | "confirmed" | "cancelled"; search?: string; limit?: number; offset?: number; includeUnassigned?: boolean; tagFilter?: CustomerTagFilter }
 ): Promise<{ rows: MyDocumentRow[]; totalCount: number }> {
     const uid = await authenticate(credentials);
     const limit = Number.isFinite(input.limit) ? Math.max(1, Math.min(200, Number(input.limit))) : 30;
@@ -13997,11 +14074,21 @@ export async function getMyDocuments(
 
     const domain: unknown[] = isOrders
         ? [
-              ["user_id", "=", uid],
+              // Own documents; with "show all" also the ones that have no salesperson (unassigned customers).
+              ["user_id", input.includeUnassigned ? "in" : "=", input.includeUnassigned ? [uid, false] : uid],
               // Quotations and orders share one list; `status` narrows it.
               ["state", "in", input.status === "quotation" ? ["draft", "sent"] : input.status === "confirmed" ? ["sale", "done"] : input.status === "cancelled" ? ["cancel"] : ["draft", "sent", "sale", "done", "cancel"]],
           ]
-        : [["invoice_user_id", "=", uid], ["move_type", "in", ["out_invoice", "out_refund"]], ["state", "=", "posted"]];
+        : [["invoice_user_id", input.includeUnassigned ? "in" : "=", input.includeUnassigned ? [uid, false] : uid], ["move_type", "in", ["out_invoice", "out_refund"]], ["state", "=", "posted"]];
+    // "Assigned only" also respects the user's customer-tag permission (nothing set = the default tag).
+    if (!(input.tagFilter && "all" in input.tagFilter)) {
+        const partnerPath = isOrders ? "partner_id.commercial_partner_id" : "commercial_partner_id";
+        domain.push(
+            input.tagFilter && input.tagFilter.ids.length > 0
+                ? [`${partnerPath}.category_id`, "in", input.tagFilter.ids]
+                : [`${partnerPath}.category_id.name`, "=", DEFAULT_CUSTOMER_TAG]
+        );
+    }
     if (search) {
         domain.push("|", ["name", "ilike", search], ["partner_id", "ilike", search]);
     }
@@ -14081,7 +14168,7 @@ export type MyOrderDetails = {
 export async function getMyOrderDetails(
     credentials: OdooCredentials,
     orderId: number,
-    options: { anySalesperson?: boolean } = {}
+    options: { anySalesperson?: boolean; includeUnassigned?: boolean; tagFilter?: CustomerTagFilter } = {}
 ): Promise<MyOrderDetails> {
     const uid = await authenticate(credentials);
     if (!Number.isFinite(orderId) || orderId <= 0) throw new Error("Invalid order.");
@@ -14092,7 +14179,7 @@ export async function getMyOrderDetails(
     ]);
     const only = (meta: Record<string, OdooFieldMeta>, names: string[]) => names.filter((name) => meta[name]);
 
-    const [order] = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "sale.order", "search_read", [[["id", "=", orderId], ...(options.anySalesperson ? [] : [["user_id", "=", uid]])]], {
+    const [order] = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "sale.order", "search_read", [[["id", "=", orderId], ...(options.anySalesperson ? [] : [options.includeUnassigned ? ["user_id", "in", [uid, false]] : ["user_id", "=", uid]])]], {
         fields: only(orderMeta, [
             "name", "state", "partner_id", "date_order", "validity_date", "user_id", "team_id", "client_order_ref", "payment_term_id",
             "pricelist_id", "company_id", "currency_id", "amount_untaxed", "amount_tax", "amount_total", "note",
@@ -14100,6 +14187,15 @@ export async function getMyOrderDetails(
         limit: 1,
     });
     if (!order) throw new Error("This order was not found, or it belongs to another salesperson.");
+    // The followup report checks its own customer scope, so only the "my documents" lists check tags here.
+    if (!options.anySalesperson && !(options.tagFilter && "all" in options.tagFilter)) {
+        const partnerId = getRelationalId(order.partner_id);
+        const [partner] = partnerId ? await readPartnersByIds(credentials, uid, [partnerId], ["id", "commercial_partner_id"]) : [];
+        const customerId = getRelationalId(partner?.commercial_partner_id) ?? partnerId;
+        if (!customerId || !(await isCustomerInTagScope(credentials, customerId, options.tagFilter ?? null))) {
+            throw new Error("This order belongs to a customer outside your customer tags.");
+        }
+    }
 
     const lines = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "sale.order.line", "search_read", [[["order_id", "=", orderId]]], {
         fields: only(lineMeta, [
