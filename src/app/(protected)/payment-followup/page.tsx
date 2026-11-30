@@ -808,7 +808,7 @@ function ChequesTable({ rows, currencyCode }: { rows: PaymentFollowupCustomerRow
     );
 }
 
-type AgingSortKey = PaymentFollowupAgingBucket | "customerName" | "total";
+type AgingSortKey = PaymentFollowupAgingBucket | "customerName" | "total" | "pdc";
 
 // The Odoo-style Aged Receivable matrix: one row per customer, one column
 // per aging bucket, a Total column, and a totals footer — the report's main
@@ -850,6 +850,8 @@ function AgingMatrix({
                     ? a.customerName.localeCompare(b.customerName)
                     : sortKey === "total"
                         ? a.totalInvoiceDue - b.totalInvoiceDue
+                        : sortKey === "pdc"
+                            ? a.totalPdcPending - b.totalPdcPending
                         : a.agingBuckets[sortKey] - b.agingBuckets[sortKey];
             return sortDirection === "asc" ? result : -result;
         });
@@ -863,11 +865,13 @@ function AgingMatrix({
             ...(showCustomerColumn ? { Customer: row.customerName } : {}),
             ...Object.fromEntries(columns.map((column) => [column.label, row.agingBuckets[column.key]])),
             Total: row.totalInvoiceDue,
+            "Pending PDC Cheques": row.totalPdcPending,
         }));
         rows.push({
             ...(showCustomerColumn ? { Customer: "Total" } : {}),
             ...Object.fromEntries(columns.map((column) => [column.label, totals.agingBuckets[column.key]])),
             Total: totals.totalInvoiceDue,
+            "Pending PDC Cheques": totals.totalPdcPending,
         });
         const worksheet = XLSX.utils.json_to_sheet(rows);
         const workbook = XLSX.utils.book_new();
@@ -906,6 +910,7 @@ function AgingMatrix({
                                 />
                             ))}
                             <SortableTh label="Total" sortKey="total" activeKey={sortKey} direction={sortDirection} onSort={handleSort} align="right" />
+                            <SortableTh label="Pending PDC Cheques" sortKey="pdc" activeKey={sortKey} direction={sortDirection} onSort={handleSort} align="right" />
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-(--line) bg-white">
@@ -932,6 +937,9 @@ function AgingMatrix({
                                 <td className="px-3 py-2 text-right font-semibold text-(--ink)">
                                     {formatCurrency(row.totalInvoiceDue, row.currencyCode || currencyCode)}
                                 </td>
+                                <td className={`px-3 py-2 text-right ${row.totalPdcPending !== 0 ? "font-medium text-violet-700" : "text-(--ink-soft)/40"}`}>
+                                    {row.totalPdcPending !== 0 ? formatCurrency(row.totalPdcPending, row.currencyCode || currencyCode) : "-"}
+                                </td>
                             </tr>
                         ))}
                     </tbody>
@@ -944,6 +952,7 @@ function AgingMatrix({
                                 </td>
                             ))}
                             <td className="sticky bottom-0 z-10 border-t-2 border-(--line) bg-(--chip) px-3 py-2.5 text-right">{formatCurrency(totals.totalInvoiceDue, currencyCode)}</td>
+                            <td className="sticky bottom-0 z-10 border-t-2 border-(--line) bg-(--chip) px-3 py-2.5 text-right">{formatCurrency(totals.totalPdcPending, currencyCode)}</td>
                         </tr>
                     </tfoot>
                 </table>
