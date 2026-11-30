@@ -40,6 +40,7 @@ import {
     getMyProductHistory,
 } from "@/lib/client-odoo";
 import { Select2, type Select2Option } from "@/components/select2";
+import { OrderModal } from "@/components/my-documents";
 
 const MIN_SEARCH_QUERY_LENGTH = 2;
 /** 0 = show every matching line on one page (capped at ALL_LIMIT). */
@@ -47,7 +48,8 @@ const PAGE_SIZES = [20, 30, 50, 100, 0];
 const ALL_LIMIT = 2000;
 const DEFAULT_PAGE_SIZE = 30;
 const PAGE_SIZE_STORAGE_KEY = "fast-orders:page-size";
-const CART_STORAGE_KEY = "odoopp:salesCart";
+const CART_STORAGE_KEY = "odoopp:salesCart"; // the old single cart, moved into cart 1 on first load
+const CARTS_STORAGE_KEY = "odoopp:salesCarts:v2";
 const VIEW_STORAGE_KEY = "odoopp:salesView:v2";
 
 type CartLine = {
@@ -62,6 +64,28 @@ type CartLine = {
     retailPrice: number | null;
     qty: number;
 };
+
+/** One of the user's carts. It is shown as its customer's name once one is chosen, otherwise as its number. */
+type Cart = {
+    id: string;
+    num: number;
+    customerId: string;
+    customerName: string;
+    /** Odoo's invoicing type for the order; carts saved before this existed have none. */
+    invoicingType?: "" | "cash" | "credit";
+    lines: CartLine[];
+};
+
+const cartLabel = (cart: Cart) => cart.customerName.trim() || String(cart.num);
+const newCartId = () => `cart-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+/** The smallest cart number not used yet (1, 2, 3...). */
+function nextCartNum(carts: Cart[]) {
+    const used = new Set(carts.map((cart) => cart.num));
+    let num = 1;
+    while (used.has(num)) num += 1;
+    return num;
+}
+const emptyCart = (carts: Cart[]): Cart => ({ id: newCartId(), num: nextCartNum(carts), customerId: "", customerName: "", invoicingType: "", lines: [] });
 
 type ViewMode = "cards" | "list";
 type GroupBy = "location" | "category" | "product" | "lot" | "company" | "brand";
@@ -365,28 +389,45 @@ export function SalesStockBrowser({
     // means "looked up, no image" so it isn't requested again.
     const [patternImages, setPatternImages] = useState<Record<number, string>>({});
 
-    const [cart, setCart] = useState<CartLine[]>([]);
+    const [carts, setCarts] = useState<Cart[]>([]);
     const [cartLoaded, setCartLoaded] = useState(false);
     const [cartOpen, setCartOpen] = useState(false);
+    // The cart new products go into. Not saved: with several carts the user is asked once per visit.
+    const [activeCartId, setActiveCartId] = useState<string | null>(null);
+    // The cart the side menu is showing (any cart can be looked at without making it the active one).
+    const [viewedCartId, setViewedCartId] = useState<string | null>(null);
+    // A product waiting for the user to choose which cart it goes into.
+    const [pendingAdd, setPendingAdd] = useState<{ row: SalesStockRow; qty: number } | null>(null);
     const [customers, setCustomers] = useState<Select2Option[]>([]);
     const [customersLoading, setCustomersLoading] = useState(false);
-    const [customerId, setCustomerId] = useState("");
     const [customerMissing, setCustomerMissing] = useState(false);
+    const [invoicingMissing, setInvoicingMissing] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [submitError, setSubmitError] = useState<string | null>(null);
+    const [createWarnings, setCreateWarnings] = useState<string[]>([]);
+    /** The just-created order shown in the details modal (with its Confirm button). */
+    const [openCreatedId, setOpenCreatedId] = useState<number | null>(null);
     const [created, setCreated] = useState<Array<{ id: number; name: string; companyName: string }> | null>(null);
 
     useEffect(() => {
         setView(readStorage<ViewMode>(VIEW_STORAGE_KEY, "list"));
         const savedSize = readStorage<number>(PAGE_SIZE_STORAGE_KEY, DEFAULT_PAGE_SIZE);
         if (PAGE_SIZES.includes(savedSize)) setPageSize(savedSize);
-        setCart(readStorage<CartLine[]>(CART_STORAGE_KEY, []));
+        let saved = readStorage<Cart[]>(CARTS_STORAGE_KEY, []).filter((cart) => cart && Array.isArray(cart.lines));
+        if (saved.length === 0) {
+            const legacy = readStorage<CartLine[]>(CART_STORAGE_KEY, []);
+            saved = [{ ...emptyCart([]), lines: Array.isArray(legacy) ? legacy : [] }];
+        }
+        setCarts(saved);
+        // A single cart is simply the active one; with several, the first add asks which.
+        setActiveCartId(saved.length === 1 ? saved[0].id : null);
+        setViewedCartId(saved[0].id);
         setCartLoaded(true);
     }, []);
 
     useEffect(() => {
-        if (cartLoaded) writeStorage(CART_STORAGE_KEY, cart);
-    }, [cart, cartLoaded]);
+        if (cartLoaded) writeStorage(CARTS_STORAGE_KEY, carts);
+    }, [carts, cartLoaded]);
 
 
     function changeView(next: ViewMode) {
@@ -593,44 +634,111 @@ export function SalesStockBrowser({
     })();
 
     // --- Cart ---
-    const cartByQuantId = useMemo(() => new Map(cart.map((line) => [line.quantId, line])), [cart]);
-    const cartCount = cart.reduce((sum, line) => sum + line.qty, 0);
-    const cartRetailTotal = cart.reduce((sum, line) => sum + (line.retailPrice ?? 0) * line.qty, 0);
+    const activeCart = carts.find((cart) => cart.id === activeCartId) ?? null;
+    const viewedCart = carts.find((cart) => cart.id === viewedCartId) ?? activeCart ?? carts[0] ?? null;
+    // The product rows show (and change) the active cart's quantities.
+    const cartByQuantId = useMemo(() => new Map((activeCart?.lines ?? []).map((line) => [line.quantId, line])), [activeCart]);
+    const viewedLines = viewedCart?.lines ?? [];
+    const viewedCount = viewedLines.reduce((sum, line) => sum + line.qty, 0);
+    const viewedRetailTotal = viewedLines.reduce((sum, line) => sum + (line.retailPrice ?? 0) * line.qty, 0);
+    const badgeCount = (activeCart ?? null) ? (activeCart?.lines ?? []).reduce((sum, line) => sum + line.qty, 0) : carts.reduce((sum, cart) => sum + cart.lines.reduce((inner, line) => inner + line.qty, 0), 0);
 
-    function setLineQty(row: SalesStockRow, qty: number) {
+    function updateCart(id: string, patch: Partial<Cart>) {
+        setCarts((current) => current.map((cart) => (cart.id === id ? { ...cart, ...patch } : cart)));
+    }
+
+    function addCart() {
+        const created = emptyCart(carts);
+        setCarts((current) => [...current, created]);
+        setActiveCartId(created.id);
+        setViewedCartId(created.id);
+        setCustomerMissing(false);
+        return created.id;
+    }
+
+    function deleteCart(id: string) {
+        const remaining = carts.filter((cart) => cart.id !== id);
+        if (remaining.length === 0) {
+            // The last cart is never removed, only emptied.
+            const fresh = emptyCart([]);
+            setCarts([fresh]);
+            setActiveCartId(fresh.id);
+            setViewedCartId(fresh.id);
+        } else {
+            setCarts(remaining);
+            if (activeCartId === id) setActiveCartId(remaining.length === 1 ? remaining[0].id : null);
+            if (viewedCartId === id) setViewedCartId(remaining[0].id);
+        }
+        setCustomerMissing(false);
+    }
+
+    function writeLineQty(cartId: string, row: SalesStockRow, qty: number) {
         const max = Math.max(0, Math.floor(row.availableQty));
         const next = Math.min(Math.max(0, Math.floor(qty)), max);
         setCreated(null);
-        setCart((current) => {
-            const without = current.filter((line) => line.quantId !== row.id);
-            if (next <= 0) return without;
-            const line: CartLine = {
-                quantId: row.id,
-                productId: row.productId,
-                productName: row.productName,
-                lotName: row.lotName,
-                location: row.location,
-                companyId: row.companyId,
-                companyName: row.companyName,
-                availableQty: row.availableQty,
-                retailPrice: row.retailPrice,
-                qty: next,
-            };
-            const index = current.findIndex((item) => item.quantId === row.id);
-            return index === -1 ? [...without, line] : current.map((item) => (item.quantId === row.id ? line : item));
-        });
+        setCarts((current) =>
+            current.map((cart) => {
+                if (cart.id !== cartId) return cart;
+                const without = cart.lines.filter((line) => line.quantId !== row.id);
+                if (next <= 0) return { ...cart, lines: without };
+                const line: CartLine = {
+                    quantId: row.id,
+                    productId: row.productId,
+                    productName: row.productName,
+                    lotName: row.lotName,
+                    location: row.location,
+                    companyId: row.companyId,
+                    companyName: row.companyName,
+                    availableQty: row.availableQty,
+                    retailPrice: row.retailPrice,
+                    qty: next,
+                };
+                const exists = cart.lines.some((item) => item.quantId === row.id);
+                return { ...cart, lines: exists ? cart.lines.map((item) => (item.quantId === row.id ? line : item)) : [...cart.lines, line] };
+            })
+        );
+    }
+
+    function setLineQty(row: SalesStockRow, qty: number) {
+        if (activeCart) {
+            writeLineQty(activeCart.id, row, qty);
+        } else if (carts.length === 1) {
+            setActiveCartId(carts[0].id);
+            writeLineQty(carts[0].id, row, qty);
+        } else {
+            // Several carts and none chosen yet: ask once, then the product goes into the chosen cart.
+            setPendingAdd({ row, qty });
+        }
+    }
+
+    function chooseActiveCart(id: string) {
+        setActiveCartId(id);
+        setViewedCartId(id);
+        if (pendingAdd) {
+            writeLineQty(id, pendingAdd.row, pendingAdd.qty);
+            setPendingAdd(null);
+        }
+    }
+
+    function chooseNewCart() {
+        const id = addCart();
+        if (pendingAdd) {
+            writeLineQty(id, pendingAdd.row, pendingAdd.qty);
+            setPendingAdd(null);
+        }
     }
 
     function setCartLineQty(quantId: number, qty: number) {
-        setCart((current) =>
-            current
+        if (!viewedCart) return;
+        updateCart(viewedCart.id, {
+            lines: viewedCart.lines
                 .map((line) =>
                     line.quantId === quantId
                         ? { ...line, qty: Math.min(Math.max(0, Math.floor(qty)), Math.max(0, Math.floor(line.availableQty))) }
                         : line
                 )
-                .filter((line) => line.qty > 0)
-        );
+                .filter((line) => line.qty > 0),
+        });
     }
 
     useEffect(() => {
@@ -644,25 +752,37 @@ export function SalesStockBrowser({
 
     async function handleCreateQuotation() {
         setSubmitError(null);
-        if (!customerId) {
+        if (!viewedCart) return;
+        if (!viewedCart.customerId) {
             setCustomerMissing(true);
+            return;
+        }
+        if (!viewedCart.invoicingType) {
+            setInvoicingMissing(true);
             return;
         }
         setSubmitting(true);
         try {
             const result = await createSalesQuotation({
-                customerId: Number(customerId),
-                lines: cart.map((line) => ({
+                customerId: Number(viewedCart.customerId),
+                invoicingType: viewedCart.invoicingType,
+                lines: viewedCart.lines.map((line) => ({
                     productId: line.productId,
                     quantity: line.qty,
                     companyId: line.companyId,
+                    quantId: line.quantId,
+                    lotName: line.lotName,
                     description: line.lotName ? `${line.productName}\nLot: ${line.lotName}` : undefined,
                 })),
             });
             setCreated(result.quotations);
-            setCart([]);
+            setCreateWarnings(result.warnings ?? []);
+            setOpenCreatedId(result.quotations[0]?.id ?? null);
+            setCartOpen(false);
+            // The cart has been sent to Odoo: it is removed (the last one is just emptied).
+            deleteCart(viewedCart.id);
         } catch (createError) {
-            setSubmitError(createError instanceof Error ? createError.message : "Failed to create quotation.");
+            setSubmitError(createError instanceof Error ? createError.message : "Failed to create the sales order.");
         } finally {
             setSubmitting(false);
         }
@@ -1075,9 +1195,10 @@ export function SalesStockBrowser({
                 >
                     <ShoppingCart className="h-4 w-4" aria-hidden="true" />
                     Cart
-                    {cart.length > 0 ? (
-                        <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-(--brand)">{cartCount}</span>
+                    {badgeCount > 0 ? (
+                        <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-(--brand)">{badgeCount}</span>
                     ) : null}
+                    {carts.length > 1 ? <span className="text-xs opacity-80">{carts.length} carts</span> : null}
                 </button>
             </div>
 
@@ -1086,11 +1207,29 @@ export function SalesStockBrowser({
                     <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-(--accent)" aria-hidden="true" />
                     <div>
                         <p className="font-medium">
-                            Quotation{created.length === 1 ? "" : "s"} created in Odoo:{" "}
+                            Sales order{created.length === 1 ? "" : "s"} created in Odoo:{" "}
                             {created.map((order) => (order.companyName ? `${order.name} (${order.companyName})` : order.name)).join(", ")}
                         </p>
+                        {createWarnings.length > 0 ? (
+                            <ul className="mt-1 list-disc pl-5 text-xs text-amber-700">
+                                {createWarnings.map((warning, index) => (
+                                    <li key={index}>{warning}</li>
+                                ))}
+                            </ul>
+                        ) : null}
                     </div>
                 </div>
+            ) : null}
+
+            {created && openCreatedId !== null ? (
+                <OrderModal
+                    key={openCreatedId}
+                    order={created.find((item) => item.id === openCreatedId) ?? { id: openCreatedId, name: "" }}
+                    others={created}
+                    onSwitch={setOpenCreatedId}
+                    canConfirm
+                    onClose={() => setOpenCreatedId(null)}
+                />
             ) : null}
 
             {error ? <p className="text-sm text-red-600">{error}</p> : null}
@@ -1552,7 +1691,7 @@ export function SalesStockBrowser({
                 </div>
             ) : null}
 
-            {cartOpen ? (
+            {cartOpen && viewedCart ? (
                 <div className="fixed inset-0 z-40 flex justify-end bg-black/30" onClick={() => setCartOpen(false)}>
                     <aside
                         className="flex h-full w-full max-w-md flex-col bg-(--card) shadow-xl"
@@ -1560,41 +1699,135 @@ export function SalesStockBrowser({
                         aria-label="Cart"
                     >
                         <div className="flex items-center justify-between border-b border-(--line) px-5 py-4">
-                            <h2 className="font-display text-xl">Cart</h2>
+                            <h2 className="font-display text-xl">Carts</h2>
                             <button type="button" onClick={() => setCartOpen(false)} className="rounded-full p-1.5 text-(--ink-soft) hover:bg-(--chip)" aria-label="Close cart">
                                 <X className="h-4 w-4" aria-hidden="true" />
                             </button>
                         </div>
 
-                        {cart.length > 0 ? (
-                            <div className="border-b border-(--line) bg-(--chip)/40 px-5 py-3">
-                                <label className="block">
-                                    <span className="mb-1 flex items-center gap-1 text-sm font-semibold">
-                                        Customer <span className="text-(--brand)" aria-hidden="true">*</span>
-                                        <span className="text-xs font-normal text-(--ink-soft)">required</span>
-                                    </span>
-                                    <div className={`rounded-xl ${customerMissing && !customerId ? "ring-2 ring-red-500" : ""}`}>
-                                        <Select2
-                                            value={customerId}
-                                            onChange={(value) => {
-                                                setCustomerId(value);
+                        <div className="border-b border-(--line) px-5 py-3">
+                            <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Your carts">
+                                {carts.map((item) => {
+                                    const count = item.lines.reduce((sum, line) => sum + line.qty, 0);
+                                    const viewing = item.id === viewedCart.id;
+                                    const isActive = item.id === activeCartId;
+                                    return (
+                                        <button
+                                            key={item.id}
+                                            type="button"
+                                            role="tab"
+                                            aria-selected={viewing}
+                                            onClick={() => {
+                                                setViewedCartId(item.id);
                                                 setCustomerMissing(false);
+                                                setSubmitError(null);
                                             }}
-                                            options={customers}
-                                            loading={customersLoading}
-                                            placeholder="Select a customer"
-                                        />
-                                    </div>
-                                    {customerMissing && !customerId ? <span className="mt-1 block text-xs text-red-600">Choose the customer before creating the quotation.</span> : null}
-                                </label>
+                                            className={`inline-flex max-w-44 items-center gap-1.5 rounded-full border px-3 py-1 text-sm ${viewing ? "border-(--brand) bg-(--brand) text-white" : "border-(--line) bg-white hover:bg-(--chip)"}`}
+                                            title={isActive ? `${cartLabel(item)} (active)` : cartLabel(item)}
+                                        >
+                                            <span className={`h-2 w-2 shrink-0 rounded-full ${isActive ? "bg-(--accent) ring-2 ring-white/70" : "bg-transparent"}`} aria-hidden="true" />
+                                            <span className="truncate">{cartLabel(item)}</span>
+                                            {count > 0 ? <span className={`rounded-full px-1.5 text-xs font-semibold ${viewing ? "bg-white text-(--brand)" : "bg-(--chip)"}`}>{count}</span> : null}
+                                        </button>
+                                    );
+                                })}
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        addCart();
+                                        setSubmitError(null);
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-full border border-dashed border-(--line) bg-white px-3 py-1 text-sm font-medium text-(--brand) hover:bg-(--chip)"
+                                >
+                                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                                    New cart
+                                </button>
                             </div>
-                        ) : null}
+                            <div className="mt-2.5 flex items-center justify-between gap-2 text-xs">
+                                {viewedCart.id === activeCartId ? (
+                                    <span className="inline-flex items-center gap-1 font-medium text-(--accent)">
+                                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> Active: new products are added here
+                                    </span>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        onClick={() => setActiveCartId(viewedCart.id)}
+                                        className="rounded-lg border border-(--accent) px-2.5 py-1 font-medium text-(--accent) hover:bg-[rgba(74,184,72,0.1)]"
+                                    >
+                                        Set as active cart
+                                    </button>
+                                )}
+                                {carts.length > 1 ? (
+                                    <button type="button" onClick={() => deleteCart(viewedCart.id)} disabled={submitting} className="text-(--ink-soft) hover:text-red-600">
+                                        Delete cart
+                                    </button>
+                                ) : null}
+                            </div>
+                        </div>
+
+                        <div className="border-b border-(--line) bg-(--chip)/40 px-5 py-3">
+                            <label className="block">
+                                <span className="mb-1 flex items-center gap-1 text-sm font-semibold">
+                                    Customer <span className="text-(--brand)" aria-hidden="true">*</span>
+                                    <span className="text-xs font-normal text-(--ink-soft)">required &middot; names this cart</span>
+                                </span>
+                                <div className={`rounded-xl ${customerMissing && !viewedCart.customerId ? "ring-2 ring-red-500" : ""}`}>
+                                    <Select2
+                                        value={viewedCart.customerId}
+                                        onChange={(value) => {
+                                            updateCart(viewedCart.id, {
+                                                customerId: value,
+                                                customerName: customers.find((option) => option.value === value)?.label ?? "",
+                                            });
+                                            setCustomerMissing(false);
+                                        }}
+                                        options={customers}
+                                        loading={customersLoading}
+                                        placeholder="Select a customer"
+                                    />
+                                </div>
+                                {customerMissing && !viewedCart.customerId ? <span className="mt-1 block text-xs text-red-600">Choose the customer before creating the sales order.</span> : null}
+                            </label>
+
+                            <div className="mt-3">
+                                <span className="mb-1 flex items-center gap-1 text-sm font-semibold">
+                                    Invoicing type <span className="text-(--brand)" aria-hidden="true">*</span>
+                                </span>
+                                <div
+                                    role="radiogroup"
+                                    aria-label="Invoicing type"
+                                    className={`grid grid-cols-2 gap-2 rounded-xl ${invoicingMissing && !viewedCart.invoicingType ? "ring-2 ring-red-500" : ""}`}
+                                >
+                                    {(["cash", "credit"] as const).map((type) => {
+                                        const on = viewedCart.invoicingType === type;
+                                        return (
+                                            <button
+                                                key={type}
+                                                type="button"
+                                                role="radio"
+                                                aria-checked={on}
+                                                onClick={() => {
+                                                    updateCart(viewedCart.id, { invoicingType: type });
+                                                    setInvoicingMissing(false);
+                                                }}
+                                                className={`rounded-xl border px-3 py-2 text-sm font-medium transition ${on ? "border-(--brand) bg-(--brand) text-white" : "border-(--line) bg-white text-(--ink) hover:bg-(--chip)"}`}
+                                            >
+                                                {type === "cash" ? "Cash" : "Credit"}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                                {invoicingMissing && !viewedCart.invoicingType ? <span className="mt-1 block text-xs text-red-600">Choose Cash or Credit before creating the sales order.</span> : null}
+                            </div>
+                        </div>
 
                         <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
-                            {cart.length === 0 ? (
-                                <p className="text-sm text-(--ink-soft)">Your cart is empty. Add products from the search results.</p>
+                            {viewedLines.length === 0 ? (
+                                <p className="text-sm text-(--ink-soft)">
+                                    This cart is empty.{viewedCart.id === activeCartId ? " Add products from the search results." : " Make it the active cart to add products to it."}
+                                </p>
                             ) : (
-                                cart.map((line) => (
+                                viewedLines.map((line) => (
                                     <div key={line.quantId} className="rounded-xl border border-(--line) bg-white p-3">
                                         <div className="flex items-start justify-between gap-2">
                                             <p className="text-sm font-medium leading-snug">{line.productName}</p>
@@ -1636,12 +1869,12 @@ export function SalesStockBrowser({
                             )}
                         </div>
 
-                        {cart.length > 0 ? (
+                        {viewedLines.length > 0 ? (
                             <div className="space-y-3 border-t border-(--line) px-5 py-4">
                                 <div className="flex items-center justify-between text-sm">
-                                    <span className="text-(--ink-soft)">{cartCount} item{cartCount === 1 ? "" : "s"}</span>
-                                    {cartRetailTotal > 0 ? (
-                                        <span className="font-medium">Est. at retail: {formatMoney(cartRetailTotal)}</span>
+                                    <span className="text-(--ink-soft)">{viewedCount} item{viewedCount === 1 ? "" : "s"}</span>
+                                    {viewedRetailTotal > 0 ? (
+                                        <span className="font-medium">Est. at retail: {formatMoney(viewedRetailTotal)}</span>
                                     ) : null}
                                 </div>
                                 {submitError ? <p className="text-sm text-red-600">{submitError}</p> : null}
@@ -1652,11 +1885,11 @@ export function SalesStockBrowser({
                                         disabled={submitting}
                                         className="flex-1 rounded-xl bg-(--brand) px-4 py-2.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                                     >
-                                        {submitting ? "Creating..." : "Create Quotation in Odoo"}
+                                        {submitting ? "Creating..." : "Create Sales Order"}
                                     </button>
                                     <button
                                         type="button"
-                                        onClick={() => setCart([])}
+                                        onClick={() => updateCart(viewedCart.id, { lines: [] })}
                                         disabled={submitting}
                                         className="rounded-xl border border-(--line) bg-white px-3 py-2.5 text-sm text-(--ink-soft)"
                                     >
@@ -1664,11 +1897,48 @@ export function SalesStockBrowser({
                                     </button>
                                 </div>
                                 <p className="text-xs text-(--ink-soft)">
-                                    Lines from different companies become separate quotations. Prices come from the customer&rsquo;s pricelist in Odoo.
+                                    Lines from different companies become separate sales orders. Prices come from the customer&rsquo;s pricelist in Odoo. The cart is cleared once the order is created.
                                 </p>
                             </div>
+                        ) : submitError ? (
+                            <p className="border-t border-(--line) px-5 py-3 text-sm text-red-600">{submitError}</p>
                         ) : null}
                     </aside>
+                </div>
+            ) : null}
+
+            {pendingAdd ? (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setPendingAdd(null)}>
+                    <div className="w-full max-w-sm rounded-2xl bg-(--card) p-5 shadow-xl" onClick={(event) => event.stopPropagation()} role="dialog" aria-label="Choose the active cart">
+                        <h2 className="font-display text-lg">Which cart?</h2>
+                        <p className="mt-1 text-sm text-(--ink-soft)">
+                            You have {carts.length} carts. Pick the one to add to: <span className="font-medium text-(--ink)">{pendingAdd.row.productName}</span> and the next products go into it. You can switch any time from the cart menu.
+                        </p>
+                        <div className="mt-3 max-h-64 space-y-1.5 overflow-y-auto">
+                            {carts.map((item) => {
+                                const count = item.lines.reduce((sum, line) => sum + line.qty, 0);
+                                return (
+                                    <button
+                                        key={item.id}
+                                        type="button"
+                                        onClick={() => chooseActiveCart(item.id)}
+                                        className="flex w-full items-center justify-between rounded-xl border border-(--line) bg-white px-3 py-2 text-left text-sm hover:bg-(--chip)"
+                                    >
+                                        <span className="truncate font-medium">{cartLabel(item)}</span>
+                                        <span className="shrink-0 text-xs text-(--ink-soft)">{count} item{count === 1 ? "" : "s"}</span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                        <div className="mt-3 flex items-center justify-between">
+                            <button type="button" onClick={chooseNewCart} className="inline-flex items-center gap-1 text-sm font-medium text-(--brand)">
+                                <Plus className="h-3.5 w-3.5" aria-hidden="true" /> New cart
+                            </button>
+                            <button type="button" onClick={() => setPendingAdd(null)} className="rounded-xl px-3 py-1.5 text-sm text-(--ink-soft) hover:bg-(--chip)">
+                                Cancel
+                            </button>
+                        </div>
+                    </div>
                 </div>
             ) : null}
             {historyRow ? <ProductHistoryModal row={historyRow} onClose={() => setHistoryRow(null)} /> : null}

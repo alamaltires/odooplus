@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useCallback, useRef, useState } from "react";
 import { ClipboardList, UserCheck, HandCoins, LayoutDashboard, LogOut, Menu, PackageSearch, Percent, Pin, PinOff, Ship, ScanSearch, Settings, ShoppingBasket, Tag, Target, TrendingUp, UserSearch, Users, BookUser, X, type LucideIcon } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
+import { useSandboxMode } from "@/lib/sandbox-mode";
 import { CompanySelector } from "@/components/company-selector";
 import { APP_DEFINITIONS, defaultAppHrefsForRole } from "@/lib/app-permissions";
 import { logActivity } from "@/lib/client-activity";
@@ -40,6 +41,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const pathname = usePathname();
     const router = useRouter();
     const { user, role, enabledApps, loading, logout, impersonatedBy, stopImpersonating } = useAuth();
+    const sandboxOn = useSandboxMode();
     const [returning, setReturning] = useState(false);
     const [mobileNavOpen, setMobileNavOpen] = useState(false);
     // Desktop rail: icons only, widens over the page while the mouse is on it and folds again after opening an app.
@@ -273,6 +275,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
     return (
         <div className="min-h-screen bg-(--bg) text-(--ink) lg:flex">
+            {sandboxOn ? (
+                <div className="fixed left-1/2 top-2 z-50 -translate-x-1/2 rounded-full bg-violet-600 px-4 py-1 text-xs font-semibold uppercase tracking-wide text-white shadow-lg">
+                    Sandbox Odoo
+                </div>
+            ) : null}
             {impersonatedBy ? (
                 <div className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full bg-amber-500 px-4 py-2 text-sm font-medium text-white shadow-lg">
                     <UserCheck className="h-4 w-4" aria-hidden="true" />

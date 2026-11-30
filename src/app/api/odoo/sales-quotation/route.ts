@@ -10,7 +10,7 @@ export async function POST(request: Request) {
         const { userId, credentials } = await getOdooCredentialsFromRequest(request);
         const ownUserId = await getOwnSalespersonScope(request, credentials);
         const companyIds = await getCompanyIdsFromRequest(request);
-        const body = (await request.json()) as { customerId?: number; lines?: SalesQuotationLine[] };
+        const body = (await request.json()) as { customerId?: number; invoicingType?: string; lines?: SalesQuotationLine[] };
 
         const customerId = Number(body.customerId);
         if (!Number.isFinite(customerId) || customerId <= 0) {
@@ -21,9 +21,10 @@ export async function POST(request: Request) {
             throw new Error("This customer is outside your customer tag permission.");
         }
 
-        const quotations = await runWithCompanyIds(companyIds, () =>
+        const { orders: quotations, warnings } = await runWithCompanyIds(companyIds, () =>
             createSalesQuotations(credentials, {
                 customerId,
+                invoicingType: body.invoicingType === "cash" || body.invoicingType === "credit" ? body.invoicingType : undefined,
                 lines: Array.isArray(body.lines)
                     ? body.lines.map((line) => ({
                           productId: Number(line.productId),
@@ -31,6 +32,8 @@ export async function POST(request: Request) {
                           description: typeof line.description === "string" ? line.description : undefined,
                           companyId: line.companyId ? Number(line.companyId) : null,
                           priceUnit: line.priceUnit === undefined || line.priceUnit === null ? undefined : Number(line.priceUnit),
+                          quantId: line.quantId ? Number(line.quantId) : undefined,
+                          lotName: typeof line.lotName === "string" ? line.lotName : undefined,
                       }))
                     : [],
             })
@@ -42,7 +45,7 @@ export async function POST(request: Request) {
             target: quotations.map((quotation) => quotation.name).join(", "),
             detail: `customerId: ${customerId}, ${Array.isArray(body.lines) ? body.lines.length : 0} line(s)`,
         });
-        return NextResponse.json({ quotations });
+        return NextResponse.json({ quotations, warnings });
     } catch (error) {
         return NextResponse.json(
             { error: error instanceof Error ? error.message : "Failed to create quotation" },

@@ -8,6 +8,8 @@ export type Select2Option = {
     label: string;
     description?: string;
     disabled?: boolean;
+    /** Optional group heading; options sharing a group should be adjacent. */
+    group?: string;
 };
 
 // Rendering every option as a DOM node is what makes a native `<select>`
@@ -187,6 +189,11 @@ export function Select2({
                         ) : (
                             visibleOptions.map((option, index) => (
                                 <li key={option.value}>
+                                    {option.group && option.group !== visibleOptions[index - 1]?.group ? (
+                                        <p className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-(--ink-soft)">
+                                            {option.group}
+                                        </p>
+                                    ) : null}
                                     <button
                                         type="button"
                                         role="option"

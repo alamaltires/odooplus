@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { recordActivity } from "@/lib/server/activity-log";
-import { getOdooSystemSettings, getUserIdFromRequest, getUserRoleFromRequest, saveOdooSystemSettings } from "@/lib/server/auth-helpers";
+import { getOdooSandboxSettings, getOdooSystemSettings, getUserIdFromRequest, getUserRoleFromRequest, saveOdooSandboxSettings, saveOdooSystemSettings } from "@/lib/server/auth-helpers";
 
 export async function GET(request: Request) {
     try {
@@ -9,8 +9,8 @@ export async function GET(request: Request) {
             return NextResponse.json({ error: "Forbidden" }, { status: 403 });
         }
 
-        const settings = await getOdooSystemSettings();
-        return NextResponse.json({ settings });
+        const [settings, sandbox] = await Promise.all([getOdooSystemSettings(), getOdooSandboxSettings()]);
+        return NextResponse.json({ settings, sandbox });
     } catch (error) {
         return NextResponse.json(
             { error: error instanceof Error ? error.message : "Failed to load system settings" },
@@ -27,7 +27,8 @@ export async function POST(request: Request) {
         }
 
         const actorId = await getUserIdFromRequest(request);
-        const body = (await request.json()) as { url?: string; db?: string };
+        const body = (await request.json()) as { url?: string; db?: string; target?: string };
+        const isSandbox = body.target === "sandbox";
 
         const url = String(body.url ?? "").trim();
         const dbName = String(body.db ?? "").trim();
@@ -37,6 +38,12 @@ export async function POST(request: Request) {
         }
         if (!dbName) {
             throw new Error("Database is required.");
+        }
+
+        if (isSandbox) {
+            await saveOdooSandboxSettings({ url, db: dbName, updatedBy: actorId });
+            await recordActivity(actorId, request, { action: "Changed the sandbox Odoo URL / database", category: "settings", detail: `${url} · ${dbName}` });
+            return NextResponse.json({ settings: { url, db: dbName } });
         }
 
         await saveOdooSystemSettings({ url, db: dbName, updatedBy: actorId });

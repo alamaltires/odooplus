@@ -68,6 +68,8 @@ type ProductCategory = {
 type BrandOption = {
     id: number;
     name: string;
+    /** Brand type (the tire.brand "type" field), when the model has one. */
+    type?: string;
 };
 
 type PurchaseOrderReportRow = {
@@ -2964,18 +2966,90 @@ export type SalesQuotationLine = {
     companyId: number | null;
     /** Fixed unit price; when absent Odoo prices the line from the customer's pricelist. */
     priceUnit?: number;
+    /** The stock row (stock.quant) the line was picked from: gives the line its lot, warehouse and route. */
+    quantId?: number;
+    /** Name of the picked lot (e.g. "M-2026"), a fallback when the stock row can't be read. */
+    lotName?: string;
 };
+
+type QuantSource = { lotId: number | null; lotName: string; locationName: string; warehouseId: number | null; warehouseName: string; warehouseCode: string };
+
+/** Lot, stock location and warehouse of the picked stock rows, keyed by stock.quant id. */
+async function readQuantSources(credentials: OdooCredentials, uid: number, quantIds: number[]): Promise<Map<number, QuantSource>> {
+    const result = new Map<number, QuantSource>();
+    const ids = Array.from(new Set(quantIds.filter((id) => Number.isFinite(id) && id > 0)));
+    if (ids.length === 0) return result;
+    const quants = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "stock.quant", "read", [ids], { fields: ["lot_id", "location_id"] });
+    const locationIds = Array.from(new Set(quants.map((quant) => getRelationalId(quant.location_id)).filter((id): id is number => Boolean(id))));
+    const locations = locationIds.length
+        ? await executeKw<Array<Record<string, unknown>>>(credentials, uid, "stock.location", "read", [locationIds], { fields: ["complete_name", "warehouse_id"] }).catch(() => [])
+        : [];
+    const locationById = new Map(locations.map((location) => [Number(location.id), location]));
+    const warehouseIds = Array.from(new Set(locations.map((location) => getRelationalId(location.warehouse_id)).filter((id): id is number => Boolean(id))));
+    const warehouses = warehouseIds.length
+        ? await executeKw<Array<Record<string, unknown>>>(credentials, uid, "stock.warehouse", "read", [warehouseIds], { fields: ["name", "code"] }).catch(() => [])
+        : [];
+    const warehouseById = new Map(warehouses.map((warehouse) => [Number(warehouse.id), warehouse]));
+    for (const quant of quants) {
+        const location = locationById.get(getRelationalId(quant.location_id) ?? 0);
+        const warehouseId = getRelationalId(location?.warehouse_id);
+        const warehouse = warehouseId ? warehouseById.get(warehouseId) : undefined;
+        result.set(Number(quant.id), {
+            lotId: getRelationalId(quant.lot_id),
+            lotName: getRelationalName(quant.lot_id),
+            locationName: toDisplayString(location?.complete_name) || getRelationalName(quant.location_id),
+            warehouseId,
+            warehouseName: toDisplayString(warehouse?.name),
+            warehouseCode: toDisplayString(warehouse?.code),
+        });
+    }
+    return result;
+}
+
+/**
+ * The sale route that matches the stock location a line is picked from: among the routes selectable
+ * on sales lines, the ones tied to that warehouse, preferring a name that mentions the warehouse /
+ * location and then a delivery route.
+ */
+async function findSaleRoute(credentials: OdooCredentials, uid: number, routeModel: string, source: QuantSource): Promise<{ id: number; name: string } | null> {
+    const meta = await getModelFieldsMeta(credentials, uid, routeModel).catch(() => ({} as Record<string, OdooFieldMeta>));
+    const domain: unknown[] = [];
+    if (meta.sale_selectable) domain.push(["sale_selectable", "=", true]);
+    const routes = await executeKw<Array<{ id: number; name?: string; warehouse_ids?: number[] }>>(
+        credentials, uid, routeModel, "search_read", [domain], { fields: meta.warehouse_ids ? ["name", "warehouse_ids"] : ["name"], order: "sequence asc, id asc" }
+    ).catch(() => []);
+    if (routes.length === 0) return null;
+
+    const norm = (text: string) => text.toLowerCase();
+    const locationTokens = source.locationName.split("/").map((part) => norm(part.trim())).filter((part) => part.length > 1 && part !== "stock");
+    const warehouseTokens = [source.warehouseName, source.warehouseCode].map((part) => norm(part)).filter((part) => part.length > 1);
+    const score = (route: { name?: string; warehouse_ids?: number[] }) => {
+        const name = norm(String(route.name ?? ""));
+        let value = 0;
+        if (source.warehouseId && route.warehouse_ids?.includes(source.warehouseId)) value += 4;
+        if (warehouseTokens.some((token) => name.includes(token))) value += 8;
+        if (locationTokens.some((token) => name.includes(token))) value += 6;
+        if (/deliver/.test(name)) value += 1;
+        return value;
+    };
+    const best = [...routes].sort((a, b) => score(b) - score(a))[0];
+    return score(best) > 0 ? { id: Number(best.id), name: String(best.name ?? "") } : null;
+}
+
+const errorLine = (error: unknown) => (error instanceof Error ? error.message.split("\n").filter(Boolean).slice(0, 2).join(" ") : "failed");
 
 /**
  * Creates one draft quotation (`sale.order`) per company present in the cart —
  * an Odoo sale order belongs to a single company, so a cart spanning several
- * companies can't be a single order.
+ * companies can't be a single order. The lot, route and invoicing type are written separately after
+ * the records exist, so a field that is missing or refused never stops the order — it comes back as a warning.
  */
 export async function createSalesQuotations(
     credentials: OdooCredentials,
-    input: { customerId: number; lines: SalesQuotationLine[] }
-): Promise<Array<{ id: number; name: string; companyName: string }>> {
+    input: { customerId: number; invoicingType?: "cash" | "credit"; lines: SalesQuotationLine[] }
+): Promise<{ orders: Array<{ id: number; name: string; companyName: string }>; warnings: string[] }> {
     const uid = await authenticate(credentials);
+    const warnings: string[] = [];
 
     const lines = input.lines.filter((line) => line.productId > 0 && Number.isFinite(line.quantity) && line.quantity > 0);
     if (lines.length === 0) {
@@ -2988,6 +3062,39 @@ export async function createSalesQuotations(
         linesByCompany.set(key, [...(linesByCompany.get(key) ?? []), line]);
     }
 
+    let sources = new Map<number, QuantSource>();
+    try {
+        sources = await readQuantSources(credentials, uid, lines.map((line) => Number(line.quantId)));
+    } catch (error) {
+        warnings.push(`Could not read the stock rows (lot / location): ${errorLine(error)}`);
+    }
+    const lineMeta = await getModelFieldsMeta(credentials, uid, "sale.order.line").catch(() => ({} as Record<string, OdooFieldMeta>));
+    const orderMeta = await getModelFieldsMeta(credentials, uid, "sale.order").catch(() => ({} as Record<string, OdooFieldMeta>));
+
+    // Field names are fixed (lot_id, route_id, invoicing_type); the lot model comes from the field's own definition.
+    const lotRelation = String(lineMeta.lot_id?.relation || "stock.lot");
+    const routeModel = String(lineMeta.route_id?.relation || "stock.route");
+    const routeCache = new Map<string, { id: number; name: string } | null>();
+    const lotCache = new Map<string, number | null>();
+
+    // Invoicing type: the value Odoo expects for "cash" / "credit" (selection key, or a linked record).
+    let invoicingValue: unknown;
+    if (input.invoicingType) {
+        const meta = orderMeta.invoicing_type;
+        const wanted = input.invoicingType;
+        if (meta?.type === "selection") {
+            invoicingValue = (meta.selection ?? []).find(([key, label]) => String(key).toLowerCase() === wanted || String(label).toLowerCase() === wanted)?.[0]
+                ?? (meta.selection ?? []).find(([key, label]) => `${key} ${label}`.toLowerCase().includes(wanted))?.[0];
+        } else if (meta?.type === "many2one" && meta.relation) {
+            const found = await executeKw<Array<[number, string]>>(credentials, uid, meta.relation, "name_search", [wanted], { limit: 1 }).catch(() => []);
+            invoicingValue = found[0]?.[0];
+        } else {
+            invoicingValue = wanted;
+        }
+        if (!meta) warnings.push("The order has no invoicing_type field in this Odoo (it will be tried anyway).");
+        else if (!invoicingValue) warnings.push(`No "${wanted}" value found for invoicing_type.`);
+    }
+
     const created: Array<{ id: number; name: string; companyName: string }> = [];
     for (const [companyId, companyLines] of linesByCompany) {
         const context = companyId > 0 ? { allowed_company_ids: [companyId], force_company: companyId } : {};
@@ -2998,8 +3105,17 @@ export async function createSalesQuotations(
         };
 
         const orderId = await executeKw<number>(credentials, uid, "sale.order", "create", [orderValues], { context });
+        if (input.invoicingType && invoicingValue) {
+            try {
+                await executeKw<boolean>(credentials, uid, "sale.order", "write", [[orderId], { invoicing_type: invoicingValue }], { context });
+            } catch (error) {
+                warnings.push(`Could not set invoicing_type: ${errorLine(error)}`);
+            }
+        }
+
         for (const line of companyLines) {
-            await executeKw<number>(
+            const source = sources.get(Number(line.quantId));
+            const lineId = await executeKw<number>(
                 credentials,
                 uid,
                 "sale.order.line",
@@ -3013,6 +3129,43 @@ export async function createSalesQuotations(
                 }],
                 { context }
             );
+            const label = line.lotName || String(line.productId);
+
+            // Lot: the picked stock row's lot; otherwise looked up by name for this product.
+            let lotId = source?.lotId ?? null;
+            const lotName = (source?.lotName || line.lotName || "").trim();
+            if (!lotId && lotName) {
+                const key = `${line.productId}|${lotName}`;
+                if (!lotCache.has(key)) {
+                    const found = await executeKw<Array<{ id: number }>>(credentials, uid, lotRelation, "search_read", [[["name", "=", lotName], ["product_id", "=", line.productId]]], { fields: ["id"], limit: 1 }).catch(() => []);
+                    lotCache.set(key, found[0]?.id ?? null);
+                }
+                lotId = lotCache.get(key) ?? null;
+            }
+            // Route that matches the stock location.
+            let route: { id: number; name: string } | null = null;
+            if (source) {
+                const key = `${source.warehouseId}|${source.locationName}`;
+                if (!routeCache.has(key)) {
+                    routeCache.set(key, await findSaleRoute(credentials, uid, routeModel, source).catch(() => null));
+                }
+                route = routeCache.get(key) ?? null;
+                if (!route) warnings.push(`No sale route matches the stock location "${source.locationName}".`);
+            }
+
+            const wanted: Array<[string, unknown]> = [];
+            if (lotId) wanted.push(["lot_id", lotId]);
+            else warnings.push(`No lot found in Odoo for "${label}".`);
+            if (route) wanted.push(["route_id", route.id]);
+            for (const [field, value] of wanted) {
+                try {
+                    await executeKw<boolean>(credentials, uid, "sale.order.line", "write", [[lineId], { [field]: value }], { context });
+                    const [saved] = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "sale.order.line", "read", [[lineId]], { fields: [field], context });
+                    if (!saved?.[field]) warnings.push(`${field} on "${label}" was written but Odoo cleared it again.`);
+                } catch (error) {
+                    warnings.push(`Could not set ${field} on "${label}": ${errorLine(error)}`);
+                }
+            }
         }
 
         const [order] = await executeKw<Array<Record<string, unknown>>>(
@@ -3030,7 +3183,7 @@ export async function createSalesQuotations(
         });
     }
 
-    return created;
+    return { orders: created, warnings };
 }
 
 export async function getProductCategoriesByProductIds(
@@ -7076,23 +7229,52 @@ export async function getProductCategories(credentials: OdooCredentials): Promis
 export async function getBrands(credentials: OdooCredentials): Promise<BrandOption[]> {
     const uid = await authenticate(credentials);
 
-    const brands = await executeKw<Array<{ id: number; name: string }>>(
+    // The brand "type" is a custom field; find it by name/label and tolerate its absence.
+    let typeField: string | null = null;
+    let typeMeta: OdooFieldMeta | null = null;
+    try {
+        const meta = await getModelFieldsMeta(credentials, uid, "tire.brand");
+        const entries = Object.entries(meta);
+        const found =
+            entries.find(([name]) => name === "type") ??
+            entries.find(([name]) => name === "brand_type") ??
+            entries.find(([, m]) => String(m.string ?? "").trim().toLowerCase() === "type") ??
+            entries.find(([, m]) => String(m.string ?? "").trim().toLowerCase() === "brand type");
+        if (found && ["selection", "many2one", "char"].includes(String(found[1].type))) {
+            typeField = found[0];
+            typeMeta = found[1];
+        }
+    } catch {
+        typeField = null;
+    }
+
+    const brands = await executeKw<Array<Record<string, unknown>>>(
         credentials,
         uid,
         "tire.brand",
         "search_read",
         [[]],
         {
-            fields: ["id", "name"],
+            fields: typeField ? ["id", "name", typeField] : ["id", "name"],
             order: "name asc",
             limit: 2000,
         }
     );
 
+    const selectionLabels = new Map<string, string>((typeMeta?.selection ?? []).map(([key, label]) => [String(key), String(label)]));
+    const typeOf = (brand: Record<string, unknown>): string | undefined => {
+        if (!typeField) return undefined;
+        const raw = brand[typeField];
+        if (Array.isArray(raw)) return String(raw[1] ?? "").trim() || undefined;
+        if (typeof raw === "string" && raw) return selectionLabels.get(raw) ?? raw;
+        return undefined;
+    };
+
     return brands
         .map((brand) => ({
             id: Number(brand.id),
             name: String(brand.name ?? ""),
+            type: typeOf(brand),
         }))
         .filter((brand) => brand.id > 0 && brand.name);
 }
@@ -14054,6 +14236,8 @@ export type MyDocumentRow = {
     isCredit: boolean;
     /** Odoo's own state code (draft, sent, sale, done, cancel, posted), for colour coding. */
     stateCode: string;
+    /** Orders only: whether the order is locked (Odoo's `locked` flag, or the legacy "done" state). */
+    locked: boolean;
 };
 
 const SELECTION_LABELS: Record<string, string> = {
@@ -14094,8 +14278,9 @@ export async function getMyDocuments(
     }
 
     const model = isOrders ? "sale.order" : "account.move";
+    const hasLockedField = isOrders ? Boolean((await getModelFieldsMeta(credentials, uid, "sale.order")).locked) : false;
     const fields = isOrders
-        ? ["name", "partner_id", "date_order", "amount_total", "state", "company_id", "currency_id"]
+        ? ["name", "partner_id", "date_order", "amount_total", "state", "company_id", "currency_id", ...(hasLockedField ? ["locked"] : [])]
         : ["name", "partner_id", "invoice_date", "invoice_date_due", "amount_total", "amount_residual", "state", "payment_state", "move_type", "company_id", "currency_id"];
 
     const [totalCount, records] = await Promise.all([
@@ -14125,9 +14310,150 @@ export async function getMyDocuments(
             companyName: getRelationalName(record.company_id),
             isCredit: record.move_type === "out_refund",
             stateCode: state,
+            locked: isOrders && (record.locked === true || state === "done"),
         };
     });
     return { rows, totalCount };
+}
+
+/** Confirms one of the signed-in user's own quotations (Odoo's "Confirm" button) and returns the updated order. */
+export async function confirmMyOrder(
+    credentials: OdooCredentials,
+    orderId: number,
+    options: { includeUnassigned?: boolean; tagFilter?: CustomerTagFilter } = {}
+): Promise<MyOrderDetails> {
+    // Same ownership / customer-tag checks as viewing the order.
+    const before = await getMyOrderDetails(credentials, orderId, options);
+    if (before.stateCode !== "draft" && before.stateCode !== "sent") {
+        throw new Error(`${before.name} is already ${before.state.toLowerCase()} and can't be confirmed.`);
+    }
+    const uid = await authenticate(credentials);
+    const [order] = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "sale.order", "read", [[orderId]], { fields: ["company_id"] });
+    const companyId = getRelationalId(order?.company_id);
+    const context = companyId ? { allowed_company_ids: [companyId], force_company: companyId } : {};
+    await executeKw<unknown>(credentials, uid, "sale.order", "action_confirm", [[orderId]], { context });
+    return getMyOrderDetails(credentials, orderId, options);
+}
+
+export type MyInvoiceDetails = {
+    id: number;
+    name: string;
+    state: string;
+    paymentState: string;
+    isCredit: boolean;
+    customer: string;
+    date: string;
+    dueDate: string;
+    salesperson: string;
+    team: string;
+    reference: string;
+    origin: string;
+    paymentTerms: string;
+    companyName: string;
+    currencyCode: string;
+    amountUntaxed: number;
+    amountTax: number;
+    amountTotal: number;
+    amountResidual: number;
+    note: string;
+    lines: Array<{
+        id: number;
+        kind: "product" | "section" | "note";
+        productName: string;
+        description: string;
+        quantity: number;
+        priceUnit: number;
+        discount: number;
+        subtotal: number;
+        total: number;
+    }>;
+};
+
+/** One of the signed-in user's own posted customer invoices / credit notes, with its lines. */
+export async function getMyInvoiceDetails(
+    credentials: OdooCredentials,
+    invoiceId: number,
+    options: { includeUnassigned?: boolean; tagFilter?: CustomerTagFilter } = {}
+): Promise<MyInvoiceDetails> {
+    const uid = await authenticate(credentials);
+    if (!Number.isFinite(invoiceId) || invoiceId <= 0) throw new Error("Invalid invoice.");
+
+    const [moveMeta, lineMeta] = await Promise.all([
+        getModelFieldsMeta(credentials, uid, "account.move"),
+        getModelFieldsMeta(credentials, uid, "account.move.line"),
+    ]);
+    const only = (meta: Record<string, OdooFieldMeta>, names: string[]) => names.filter((name) => meta[name]);
+
+    const [invoice] = await executeKw<Array<Record<string, unknown>>>(
+        credentials, uid, "account.move", "search_read",
+        [[["id", "=", invoiceId], ["move_type", "in", ["out_invoice", "out_refund"]], ["invoice_user_id", options.includeUnassigned ? "in" : "=", options.includeUnassigned ? [uid, false] : uid]]],
+        {
+            fields: only(moveMeta, [
+                "name", "state", "payment_state", "move_type", "partner_id", "invoice_date", "invoice_date_due", "invoice_user_id", "team_id",
+                "ref", "invoice_origin", "invoice_payment_term_id", "company_id", "currency_id", "amount_untaxed", "amount_tax", "amount_total",
+                "amount_residual", "narration",
+            ]),
+            limit: 1,
+        }
+    );
+    if (!invoice) throw new Error("This invoice was not found, or it belongs to another salesperson.");
+    if (!(options.tagFilter && "all" in options.tagFilter)) {
+        const partnerId = getRelationalId(invoice.partner_id);
+        const [partner] = partnerId ? await readPartnersByIds(credentials, uid, [partnerId], ["id", "commercial_partner_id"]) : [];
+        const customerId = getRelationalId(partner?.commercial_partner_id) ?? partnerId;
+        if (!customerId || !(await isCustomerInTagScope(credentials, customerId, options.tagFilter ?? null))) {
+            throw new Error("This invoice belongs to a customer outside your customer tags.");
+        }
+    }
+
+    // Product / section / note rows only — not the receivable and tax journal lines.
+    const lines = await executeKw<Array<Record<string, unknown>>>(
+        credentials, uid, "account.move.line", "search_read",
+        [[["move_id", "=", invoiceId], ["display_type", "in", ["product", "line_section", "line_note"]]]],
+        {
+            fields: only(lineMeta, ["display_type", "product_id", "name", "quantity", "price_unit", "discount", "price_subtotal", "price_total", "sequence"]),
+            order: "sequence asc, id asc",
+        }
+    );
+
+    const state = toDisplayString(invoice.state);
+    const paymentState = toDisplayString(invoice.payment_state);
+    return {
+        id: invoiceId,
+        name: toDisplayString(invoice.name),
+        state: SELECTION_LABELS[state] ?? state,
+        paymentState: SELECTION_LABELS[paymentState] ?? paymentState,
+        isCredit: invoice.move_type === "out_refund",
+        customer: getRelationalName(invoice.partner_id),
+        date: normalizeOdooDate(invoice.invoice_date),
+        dueDate: normalizeOdooDate(invoice.invoice_date_due),
+        salesperson: getRelationalName(invoice.invoice_user_id),
+        team: getRelationalName(invoice.team_id),
+        reference: toDisplayString(invoice.ref),
+        origin: toDisplayString(invoice.invoice_origin),
+        paymentTerms: getRelationalName(invoice.invoice_payment_term_id),
+        companyName: getRelationalName(invoice.company_id),
+        currencyCode: getRelationalName(invoice.currency_id),
+        amountUntaxed: Number(invoice.amount_untaxed ?? 0),
+        amountTax: Number(invoice.amount_tax ?? 0),
+        amountTotal: Number(invoice.amount_total ?? 0),
+        amountResidual: Number(invoice.amount_residual ?? 0),
+        note: toDisplayString(invoice.narration).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(),
+        lines: lines.map((line) => {
+            const displayType = toDisplayString(line.display_type);
+            return {
+                id: Number(line.id),
+                kind: displayType === "line_section" ? "section" : displayType === "line_note" ? "note" : "product",
+                productName: getRelationalName(line.product_id),
+                description: toDisplayString(line.name),
+                quantity: Number(line.quantity ?? 0),
+                priceUnit: Number(line.price_unit ?? 0),
+                discount: Number(line.discount ?? 0),
+                subtotal: Number(line.price_subtotal ?? 0),
+                total: Number(line.price_total ?? 0),
+            };
+        }),
+    };
 }
 
 export type MyOrderDetails = {
@@ -14138,6 +14464,7 @@ export type MyOrderDetails = {
     customer: string;
     date: string;
     validUntil: string;
+    locked: boolean;
     salesperson: string;
     team: string;
     customerRef: string;
@@ -14181,7 +14508,7 @@ export async function getMyOrderDetails(
 
     const [order] = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "sale.order", "search_read", [[["id", "=", orderId], ...(options.anySalesperson ? [] : [options.includeUnassigned ? ["user_id", "in", [uid, false]] : ["user_id", "=", uid]])]], {
         fields: only(orderMeta, [
-            "name", "state", "partner_id", "date_order", "validity_date", "user_id", "team_id", "client_order_ref", "payment_term_id",
+            "name", "state", "locked", "partner_id", "date_order", "validity_date", "user_id", "team_id", "client_order_ref", "payment_term_id",
             "pricelist_id", "company_id", "currency_id", "amount_untaxed", "amount_tax", "amount_total", "note",
         ]),
         limit: 1,
@@ -14213,6 +14540,7 @@ export async function getMyOrderDetails(
         customer: getRelationalName(order.partner_id),
         date: normalizeOdooDate(order.date_order),
         validUntil: normalizeOdooDate(order.validity_date),
+        locked: order.locked === true || state === "done",
         salesperson: getRelationalName(order.user_id),
         team: getRelationalName(order.team_id),
         customerRef: toDisplayString(order.client_order_ref),

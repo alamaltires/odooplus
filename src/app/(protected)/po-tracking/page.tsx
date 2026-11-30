@@ -1,5 +1,6 @@
 "use client";
 
+import { useAuth } from "@/lib/auth-context";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import {
@@ -241,7 +242,15 @@ function etaChip(days: number | null, stage: Stage) {
     return { text: `In ${days} days`, className: "bg-sky-100 text-sky-800" };
 }
 
+/** A received PO delivered straight to the customer (Odoo "Deliver to" = Dropship) keeps its Update button. */
+function isDropshipGroup(group: { orders: Array<{ deliverTo?: string | null }> }) {
+    return group.orders.some((order) => /drop\s*-?\s*ship/i.test(order.deliverTo ?? ""));
+}
+
 export default function PoTrackingPage() {
+    const { role } = useAuth();
+    // Prices in the PO modal are for purchasing and admins only.
+    const canSeePrices = role === "purchase" || role === "admin";
     const [orders, setOrders] = useState<PoTrackingOrder[]>([]);
     const [ordersLoading, setOrdersLoading] = useState(true);
     const [ordersError, setOrdersError] = useState<string | null>(null);
@@ -957,7 +966,7 @@ export default function PoTrackingPage() {
                                                 Show on the Map
                                             </button>
                                         ) : null}
-                                        {(stage === "arrived" || stage === "delivered") && !atPort ? null : (
+                                        {(stage === "arrived" || stage === "delivered") && !atPort && !(received && isDropshipGroup(group)) ? null : (
                                             <button
                                                 type="button"
                                                 onClick={() => void updateOne(group.blNumber)}
@@ -1128,7 +1137,7 @@ export default function PoTrackingPage() {
     const bulkTargets =
         view === "map"
             ? shownOnMap.filter((item) => item.stage !== "delivered").map((item) => item.blNumber)
-            : visible.filter(({ stage, tracking, received, atPort }) => !((received && !atPort) || (tracking && stage === "delivered"))).map(({ group }) => group.blNumber);
+            : visible.filter(({ group, stage, tracking, received, atPort }) => !((received && !atPort && !isDropshipGroup(group)) || (tracking && stage === "delivered" && !isDropshipGroup(group)))).map(({ group }) => group.blNumber);
 
     // The Excel export covers what the current view is showing (all pages, or the ticked map shipments).
     async function exportToExcel() {
@@ -1694,14 +1703,14 @@ export default function PoTrackingPage() {
                                                             <th className="px-3 py-2">Product</th>
                                                             <th className="px-3 py-2 text-right">Ordered</th>
                                                             <th className="px-3 py-2 text-right">Received</th>
-                                                            <th className="px-3 py-2 text-right">Unit price{po.currencyCode ? ` (${po.currencyCode})` : ""}</th>
-                                                            <th className="px-3 py-2 text-right">Subtotal{po.currencyCode ? ` (${po.currencyCode})` : ""}</th>
+                                                            {canSeePrices ? <th className="px-3 py-2 text-right">Unit price{po.currencyCode ? ` (${po.currencyCode})` : ""}</th> : null}
+                                                            {canSeePrices ? <th className="px-3 py-2 text-right">Subtotal{po.currencyCode ? ` (${po.currencyCode})` : ""}</th> : null}
                                                         </tr>
                                                     </thead>
                                                     <tbody>
                                                         {po.lines.length === 0 ? (
                                                             <tr>
-                                                                <td colSpan={5} className="px-3 py-6 text-center text-(--ink-soft)">This order has no product lines.</td>
+                                                                <td colSpan={canSeePrices ? 5 : 3} className="px-3 py-6 text-center text-(--ink-soft)">This order has no product lines.</td>
                                                             </tr>
                                                         ) : (
                                                             po.lines.map((line) => (
@@ -1709,19 +1718,19 @@ export default function PoTrackingPage() {
                                                                     <td className="px-3 py-2 font-medium">{line.productName || line.description}</td>
                                                                     <td className="whitespace-nowrap px-3 py-2 text-right">{qty(line.quantity)} {line.uom}</td>
                                                                     <td className={`whitespace-nowrap px-3 py-2 text-right ${line.received >= line.quantity ? "text-emerald-700" : line.received > 0 ? "text-amber-700" : "text-(--ink-soft)"}`}>{qty(line.received)}</td>
-                                                                    <td className="whitespace-nowrap px-3 py-2 text-right">{line.unitPrice.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                                                                    <td className="whitespace-nowrap px-3 py-2 text-right font-medium">{line.subtotal.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                                                                    {canSeePrices ? <td className="whitespace-nowrap px-3 py-2 text-right">{line.unitPrice.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td> : null}
+                                                                    {canSeePrices ? <td className="whitespace-nowrap px-3 py-2 text-right font-medium">{line.subtotal.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td> : null}
                                                                 </tr>
                                                             ))
                                                         )}
                                                     </tbody>
                                                 </table>
                                             </div>
-                                            <dl className="ml-auto w-full max-w-xs space-y-1 text-sm">
+                                            {canSeePrices ? <dl className="ml-auto w-full max-w-xs space-y-1 text-sm">
                                                 <div className="flex justify-between"><dt className="text-(--ink-soft)">Untaxed</dt><dd>{money(po.amountUntaxed)}</dd></div>
                                                 <div className="flex justify-between"><dt className="text-(--ink-soft)">Tax</dt><dd>{money(po.amountTax)}</dd></div>
                                                 <div className="flex justify-between border-t border-(--line) pt-1 text-base font-semibold"><dt>Total</dt><dd>{money(po.amountTotal)}</dd></div>
-                                            </dl>
+                                            </dl> : null}
                                         </div>
                                     );
                                 })()

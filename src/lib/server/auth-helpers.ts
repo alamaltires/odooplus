@@ -21,6 +21,25 @@ async function getUserIdFromAuthHeader(request: Request): Promise<string> {
     }
 }
 
+/** True when this request asked for the sandbox Odoo (header set by the browser's sandbox switch). */
+function wantsSandbox(request: Request): boolean {
+    return request.headers.get("X-Odoo-Env") === "sandbox";
+}
+
+/**
+ * Sandbox is limited to admins, or an admin who is logged in as another user (that session's token
+ * carries `impersonatedBy`, set only by the admin-only impersonate route).
+ */
+async function assertSandboxAllowed(request: Request, userId: string): Promise<void> {
+    const idToken = (request.headers.get("Authorization") ?? "").slice(7);
+    const decoded = await getAdminAuth().verifyIdToken(idToken);
+    if (typeof decoded.impersonatedBy === "string") return;
+    const role = String((await getAdminDb().collection("users").doc(userId).get()).data()?.role ?? "").toLowerCase();
+    if (role !== "admin") {
+        throw new Error("Sandbox mode is only available to admins.");
+    }
+}
+
 export async function getUserIdFromRequest(request: Request): Promise<string> {
     return getUserIdFromAuthHeader(request);
 }
@@ -65,6 +84,19 @@ export async function getOdooSystemSettings(): Promise<{ url: string; db: string
     }
 
     return { url: data.url, db: data.db };
+}
+
+/** The sandbox Odoo (URL + database), or null when none has been configured. */
+export async function getOdooSandboxSettings(): Promise<{ url: string; db: string } | null> {
+    const data = (await getAdminDb().collection("system").doc("odoo-sandbox").get()).data() as { url?: string; db?: string } | undefined;
+    return data?.url && data?.db ? { url: data.url, db: data.db } : null;
+}
+
+export async function saveOdooSandboxSettings(input: { url: string; db: string; updatedBy: string }): Promise<void> {
+    await getAdminDb().collection("system").doc("odoo-sandbox").set(
+        { url: input.url, db: input.db, updatedBy: input.updatedBy, updatedAt: new Date().toISOString() },
+        { merge: true }
+    );
 }
 
 export async function saveOdooSystemSettings(input: { url: string; db: string; updatedBy: string }): Promise<void> {
@@ -193,18 +225,25 @@ export async function getOdooCredentialsFromRequest(
 ): Promise<{ userId: string; credentials: OdooCredentials }> {
     const userId = await getUserIdFromAuthHeader(request);
     await logEndpointUse(userId, request);
-    const cached = credentialsCache.get(userId);
+    const sandbox = wantsSandbox(request);
+    if (sandbox) await assertSandboxAllowed(request, userId);
+    const cacheKey = sandbox ? `${userId}|sandbox` : userId;
+    const cached = credentialsCache.get(cacheKey);
     if (cached && Date.now() - cached.at < CREDENTIALS_CACHE_TTL_MS) {
         return { userId, credentials: cached.credentials };
     }
 
     const [snapshot, systemSettings] = await Promise.all([
         getAdminDb().collection("users").doc(userId).collection("integrations").doc("odoo").get(),
-        getOdooSystemSettings(),
+        sandbox ? getOdooSandboxSettings() : getOdooSystemSettings(),
     ]);
 
     if (!systemSettings) {
-        throw new Error("Odoo URL and Database are not configured yet. Ask an admin to set them up in Settings.");
+        throw new Error(
+            sandbox
+                ? "The sandbox Odoo is not configured yet. Set its URL and database in Settings > Odoo Connection."
+                : "Odoo URL and Database are not configured yet. Ask an admin to set them up in Settings."
+        );
     }
 
     const data = snapshot.data() as { credentials?: Partial<OdooUserCredentials> } | undefined;
@@ -220,7 +259,7 @@ export async function getOdooCredentialsFromRequest(
         username: userCredentials.username,
         password: userCredentials.password,
     };
-    credentialsCache.set(userId, { at: Date.now(), credentials });
+    credentialsCache.set(cacheKey, { at: Date.now(), credentials });
     return { userId, credentials };
 }
 

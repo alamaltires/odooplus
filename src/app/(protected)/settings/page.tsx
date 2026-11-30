@@ -6,8 +6,9 @@ import { ChevronDown, History, KeyRound, Pencil, Plug, Shield, Trash2, UserCheck
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { getOdooSettings, saveOdooSettings } from "@/lib/firestore-settings";
-import { getCustomerTags, getPricelists, getPoTrackingPasswordStatus, getSalesTeams, getSystemOdooSettings, savePoTrackingPassword, saveSystemOdooSettings } from "@/lib/client-odoo";
+import { getCustomerTags, getPricelists, getPoTrackingPasswordStatus, getSalesTeams, getSystemOdooSettings, savePoTrackingPassword, saveSandboxOdooSettings, saveSystemOdooSettings } from "@/lib/client-odoo";
 import { OdooUserCredentials } from "@/types/odoo";
+import { setSandboxMode, useSandboxMode } from "@/lib/sandbox-mode";
 import { APP_DEFINITIONS, defaultAppHrefsForRole } from "@/lib/app-permissions";
 import { Select2, type Select2Option } from "@/components/select2";
 import { ActivityLogSection } from "@/components/activity-log-section";
@@ -75,6 +76,11 @@ export default function SettingsPage() {
     const [systemLoading, setSystemLoading] = useState(false);
     const [systemSaving, setSystemSaving] = useState(false);
     const [systemMessage, setSystemMessage] = useState<string | null>(null);
+    const [sandboxValues, setSandboxValues] = useState({ url: "", db: "" });
+    const [sandboxSaved, setSandboxSaved] = useState(false);
+    const [sandboxSaving, setSandboxSaving] = useState(false);
+    const [sandboxMessage, setSandboxMessage] = useState<string | null>(null);
+    const sandboxOn = useSandboxMode();
 
     const [poPassword, setPoPassword] = useState("");
     const [poPasswordSet, setPoPasswordSet] = useState(false);
@@ -177,6 +183,10 @@ export default function SettingsPage() {
             getSystemOdooSettings()
                 .then((data) => {
                     if (data.settings) setSystemValues(data.settings);
+                    if (data.sandbox) {
+                        setSandboxValues(data.sandbox);
+                        setSandboxSaved(true);
+                    }
                 })
                 .catch((error) => setSystemMessage(error instanceof Error ? error.message : "Failed to load system settings."))
                 .finally(() => setSystemLoading(false));
@@ -229,6 +239,27 @@ export default function SettingsPage() {
         } finally {
             setSystemSaving(false);
         }
+    }
+
+    async function handleSandboxSubmit(event: FormEvent) {
+        event.preventDefault();
+        setSandboxSaving(true);
+        setSandboxMessage(null);
+        try {
+            await saveSandboxOdooSettings(sandboxValues);
+            setSandboxSaved(true);
+            setSandboxMessage("Sandbox connection saved.");
+        } catch (error) {
+            setSandboxMessage(error instanceof Error ? error.message : "Failed to save the sandbox settings.");
+        } finally {
+            setSandboxSaving(false);
+        }
+    }
+
+    function toggleSandbox(on: boolean) {
+        setSandboxMode(on);
+        // Reload so nothing loaded from the other system stays on screen.
+        window.location.assign("/settings");
     }
 
     async function handlePoPassword(clear: boolean) {
@@ -498,6 +529,67 @@ export default function SettingsPage() {
 
                     {systemMessage ? <p className="mt-4 text-sm text-(--ink-soft)">{systemMessage}</p> : null}
 
+                </article>
+            ) : null}
+
+            {role === "admin" && tab === "connection" ? (
+                <article className="mt-6 rounded-3xl border border-violet-200 bg-(--card) p-6">
+                    <h2 className="font-display text-2xl">Sandbox Odoo</h2>
+                    <p className="mt-1 text-sm text-(--ink-soft)">
+                        A test Odoo (for example an odoo.sh staging branch) you can switch to for testing. It is a switch
+                        in <strong>this browser only</strong> — other users keep working on the live system, and it only
+                        works for admins. Accounts sign in to the sandbox with the same Odoo username and password they
+                        already saved, and you can also use it while logged in as another user.
+                    </p>
+
+                    <form onSubmit={handleSandboxSubmit} className="mt-4 grid gap-4 sm:grid-cols-2">
+                        <label className="sm:col-span-2">
+                            <span className="mb-1 block text-sm text-(--ink-soft)">Sandbox Odoo URL</span>
+                            <input
+                                value={sandboxValues.url}
+                                onChange={(event) => setSandboxValues((prev) => ({ ...prev, url: event.target.value }))}
+                                placeholder="https://your-staging-instance.odoo.com"
+                                required
+                                className="w-full rounded-xl border border-(--line) bg-white px-4 py-2.5"
+                            />
+                        </label>
+                        <label className="sm:col-span-2">
+                            <span className="mb-1 block text-sm text-(--ink-soft)">Sandbox Database</span>
+                            <input
+                                value={sandboxValues.db}
+                                onChange={(event) => setSandboxValues((prev) => ({ ...prev, db: event.target.value }))}
+                                required
+                                className="w-full rounded-xl border border-(--line) bg-white px-4 py-2.5"
+                            />
+                        </label>
+                        <button
+                            type="submit"
+                            disabled={sandboxSaving}
+                            className="sm:col-span-2 rounded-xl border border-violet-300 bg-violet-50 px-4 py-2.5 font-medium text-violet-800 disabled:cursor-not-allowed disabled:opacity-70"
+                        >
+                            {sandboxSaving ? "Saving..." : "Save Sandbox Settings"}
+                        </button>
+                    </form>
+                    {sandboxMessage ? <p className="mt-3 text-sm text-(--ink-soft)">{sandboxMessage}</p> : null}
+
+                    <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-violet-50 px-4 py-3">
+                        <div>
+                            <p className="text-sm font-medium">
+                                This browser is using: {sandboxOn ? "the Sandbox Odoo" : "the live Odoo"}
+                            </p>
+                            <p className="text-xs text-(--ink-soft)">
+                                {sandboxSaved ? "Switching reloads the page." : "Save the sandbox URL and database first."}
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            disabled={!sandboxSaved}
+                            onClick={() => toggleSandbox(!sandboxOn)}
+                            className={`rounded-xl px-4 py-2.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-60 ${sandboxOn ? "bg-slate-700" : "bg-violet-600"}`}
+                        >
+                            {sandboxOn ? "Switch back to live" : "Use sandbox in this browser"}
+                        </button>
+                    </div>
                 </article>
             ) : null}
 

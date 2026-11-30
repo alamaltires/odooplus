@@ -19,6 +19,9 @@ import {
 } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { auth } from "@/lib/firebase";
+import { installSandboxFetch, isSandboxMode, setSandboxMode } from "@/lib/sandbox-mode";
+
+installSandboxFetch();
 import { db } from "@/lib/firebase";
 
 export type UserRole = "admin" | "purchase" | "salesperson" | "sales_manager" | "accountant" | "manager" | "store" | "user";
@@ -59,9 +62,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             setLoading(true);
             setUser(nextUser);
 
+            let isImpersonating = false;
             try {
                 const tokenResult = nextUser ? await nextUser.getIdTokenResult() : null;
-                setImpersonatedBy(typeof tokenResult?.claims.impersonatedBy === "string" ? "admin" : null);
+                isImpersonating = typeof tokenResult?.claims.impersonatedBy === "string";
+                setImpersonatedBy(isImpersonating ? "admin" : null);
             } catch {
                 setImpersonatedBy(null);
             }
@@ -89,6 +94,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                     setRole(nextRole);
                 } else {
                     setRole("user");
+                }
+
+                // Sandbox is admin-only: a stale switch left in this browser must not break another account.
+                if (isSandboxMode() && nextRole !== "admin" && !isImpersonating) {
+                    setSandboxMode(false);
                 }
 
                 const rawEnabledApps = snapshot.data()?.enabledApps;
@@ -148,6 +158,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             logout: async () => {
                 // Before signing out: the log call needs the still-valid session.
                 await logActivity({ action: "Signed out", category: "account" });
+                setSandboxMode(false);
                 await signOut(auth);
             },
         }),

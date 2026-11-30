@@ -154,6 +154,7 @@ export function getProductBrands() {
         brands: Array<{
             id: number;
             name: string;
+            type?: string;
         }>;
     }>("/api/odoo/product-brands", {});
 }
@@ -288,12 +289,16 @@ export async function getSystemOdooSettings() {
         headers: { Authorization: `Bearer ${token}` },
     });
 
-    const data = (await response.json()) as { settings: { url: string; db: string } | null; error?: string };
+    const data = (await response.json()) as { settings: { url: string; db: string } | null; sandbox?: { url: string; db: string } | null; error?: string };
     if (!response.ok || data.error) {
         throw new Error(data.error ?? "Failed to load system settings");
     }
 
     return data;
+}
+
+export function saveSandboxOdooSettings(input: { url: string; db: string }) {
+    return post<{ settings: { url: string; db: string } }>("/api/system-settings", { ...input, target: "sandbox" });
 }
 
 export function saveSystemOdooSettings(input: { url: string; db: string }) {
@@ -373,9 +378,10 @@ export function getPatternImages(ids: number[]) {
 
 export function createSalesQuotation(input: {
     customerId: number;
-    lines: Array<{ productId: number; quantity: number; description?: string; companyId: number | null; priceUnit?: number }>;
+    invoicingType?: "cash" | "credit";
+    lines: Array<{ productId: number; quantity: number; description?: string; companyId: number | null; priceUnit?: number; quantId?: number; lotName?: string }>;
 }) {
-    return post<{ quotations: Array<{ id: number; name: string; companyName: string }> }>(
+    return post<{ quotations: Array<{ id: number; name: string; companyName: string }>; warnings?: string[] }>(
         "/api/odoo/sales-quotation",
         input
     );
@@ -1271,6 +1277,7 @@ export type MyDocumentRow = {
     companyName: string;
     isCredit: boolean;
     stateCode: string;
+    locked: boolean;
 };
 
 export function getMyDocuments(input: { kind: "orders" | "quotations" | "invoices"; status?: "all" | "quotation" | "confirmed" | "cancelled"; search?: string; limit?: number; offset?: number }) {
@@ -1303,6 +1310,7 @@ export type MyOrderDetails = {
     customer: string;
     date: string;
     validUntil: string;
+    locked: boolean;
     salesperson: string;
     team: string;
     customerRef: string;
@@ -1332,6 +1340,48 @@ export type MyOrderDetails = {
 /** Any order of a customer the user may see (Customer Followup Report), not only the user's own. */
 export function getFollowupOrderDetails(orderId: number) {
     return post<{ order: MyOrderDetails }>("/api/odoo/followup-order", { orderId });
+}
+
+export type MyInvoiceDetails = {
+    id: number;
+    name: string;
+    state: string;
+    paymentState: string;
+    isCredit: boolean;
+    customer: string;
+    date: string;
+    dueDate: string;
+    salesperson: string;
+    team: string;
+    reference: string;
+    origin: string;
+    paymentTerms: string;
+    companyName: string;
+    currencyCode: string;
+    amountUntaxed: number;
+    amountTax: number;
+    amountTotal: number;
+    amountResidual: number;
+    note: string;
+    lines: Array<{
+        id: number;
+        kind: "product" | "section" | "note";
+        productName: string;
+        description: string;
+        quantity: number;
+        priceUnit: number;
+        discount: number;
+        subtotal: number;
+        total: number;
+    }>;
+};
+
+export function getMyInvoiceDetails(invoiceId: number) {
+    return post<{ invoice: MyInvoiceDetails }>("/api/odoo/my-invoice", { invoiceId });
+}
+
+export function confirmMyOrder(orderId: number) {
+    return post<{ order: MyOrderDetails }>("/api/odoo/my-order-confirm", { orderId });
 }
 
 export function getMyOrderDetails(orderId: number) {

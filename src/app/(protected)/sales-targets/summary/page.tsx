@@ -51,6 +51,18 @@ function achievementTone(achievedAmount: number, targetAmount: number) {
     return { className: "text-red-600", Icon: ArrowDown, label: "Behind target" };
 }
 
+function percentTone(percent: number) {
+    return percent >= 100 ? "text-emerald-600" : percent >= 50 ? "text-amber-600" : "text-red-600";
+}
+
+function PercentBadge({ percent }: { percent: number }) {
+    return (
+        <span className={`rounded-full bg-(--card) px-2 py-0.5 text-xs font-semibold tabular-nums ${percentTone(percent)}`}>
+            {percent.toFixed(1)}%
+        </span>
+    );
+}
+
 function monthLabel(monthValue: number) {
     return months.find((month) => month.value === monthValue)?.label ?? String(monthValue);
 }
@@ -214,7 +226,8 @@ export default function SalesTargetsSummaryPage() {
         for (const group of monthGroups) {
             for (const person of group.salespeople) {
                 const personKey = `${group.key}|${person.salespersonId}`;
-                if (!expandedKeys.has(personKey) || requestedRef.current.has(personKey)) {
+                const monthOpen = isSearching || expandedKeys.has(group.key);
+                if (!(monthOpen || expandedKeys.has(personKey)) || requestedRef.current.has(personKey)) {
                     continue;
                 }
                 requestedRef.current.add(personKey);
@@ -262,7 +275,7 @@ export default function SalesTargetsSummaryPage() {
                     });
             }
         }
-    }, [expandedKeys, monthGroups]);
+    }, [expandedKeys, monthGroups, isSearching]);
 
     function toggleGroup(key: string) {
         setExpandedKeys((previous) => {
@@ -359,6 +372,19 @@ export default function SalesTargetsSummaryPage() {
                 <div className="mt-4 space-y-3">
                     {monthGroups.map((group) => {
                         const isOpen = isSearching || expandedKeys.has(group.key);
+                        // Month achieved % is only known once every salesperson in it has loaded.
+                        const personAchieved = group.salespeople.map((person) => {
+                            const state = achieved[`${group.key}|${person.salespersonId}`];
+                            return state?.status === "ready"
+                                ? Object.values(state.byRowId).reduce((sum, value) => sum + value, 0)
+                                : null;
+                        });
+                        const monthAchieved = personAchieved.every((value) => value !== null)
+                            ? (() => {
+                                  const total = (personAchieved as number[]).reduce((sum, value) => sum + value, 0);
+                                  return { achieved: total, percent: group.total > 0 ? (total / group.total) * 100 : 0 };
+                              })()
+                            : null;
                         return (
                             <div key={group.key} className="overflow-hidden rounded-2xl border border-(--line)">
                                 <button
@@ -374,9 +400,19 @@ export default function SalesTargetsSummaryPage() {
                                         />
                                         {monthLabel(group.month)} {group.year}
                                     </span>
-                                    <span className="text-sm text-(--ink-soft)">
-                                        {group.rows.length} target{group.rows.length === 1 ? "" : "s"} ·{" "}
-                                        <span className="font-medium text-(--ink)">{formatCurrency(group.total)}</span>
+                                    <span className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 text-sm text-(--ink-soft)">
+                                        <span>
+                                            {group.rows.length} target{group.rows.length === 1 ? "" : "s"} ·{" "}
+                                            <span className="font-medium text-(--ink)">{formatCurrency(group.total)}</span>
+                                        </span>
+                                        {monthAchieved ? (
+                                            <>
+                                                <span>· achieved <span className="font-medium text-(--ink)">{formatCurrency(monthAchieved.achieved)}</span></span>
+                                                <PercentBadge percent={monthAchieved.percent} />
+                                            </>
+                                        ) : isOpen ? (
+                                            <span className="text-xs">calculating achieved…</span>
+                                        ) : null}
                                     </span>
                                 </button>
                                 {isOpen ? (
@@ -385,6 +421,10 @@ export default function SalesTargetsSummaryPage() {
                                             const personKey = `${group.key}|${person.salespersonId}`;
                                             const personOpen = isSearching || expandedKeys.has(personKey);
                                             const achievedState = achieved[personKey];
+                                            const personAchievedTotal =
+                                                achievedState?.status === "ready"
+                                                    ? Object.values(achievedState.byRowId).reduce((sum, value) => sum + value, 0)
+                                                    : 0;
                                             return (
                                                 <div key={personKey}>
                                                     <button
@@ -407,9 +447,12 @@ export default function SalesTargetsSummaryPage() {
                                                                 <>
                                                                     {" · achieved "}
                                                                     <span className="font-medium text-(--ink)">
-                                                                        {formatCurrency(Object.values(achievedState.byRowId).reduce((sum, value) => sum + value, 0))}
-                                                                    </span>
+                                                                        {formatCurrency(personAchievedTotal)}
+                                                                    </span>{" "}
+                                                                    <PercentBadge percent={person.total > 0 ? (personAchievedTotal / person.total) * 100 : 0} />
                                                                 </>
+                                                            ) : achievedState?.status === "loading" ? (
+                                                                " · loading…"
                                                             ) : null}
                                                         </span>
                                                     </button>

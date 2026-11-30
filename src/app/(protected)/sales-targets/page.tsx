@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Fragment, FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Banknote, ChevronDown, Gauge, ListTree, Mail, Package, Plus, Target, Trash2 } from "lucide-react";
+import { Banknote, ChevronDown, Gauge, History, ListTree, Mail, Package, Plus, Receipt, Target, Trash2, Wallet } from "lucide-react";
 import {
     getAllSalesTargets,
     getSalesTarget,
@@ -79,6 +79,7 @@ type PersistedReportState = {
 type Brand = {
     id: number;
     name: string;
+    type?: string;
 };
 
 type TargetEntryInput = {
@@ -136,6 +137,14 @@ function formatThousands(rawValue: string): string {
     return decimalPart !== undefined ? `${groupedInteger}.${decimalPart}` : groupedInteger;
 }
 
+/** Progress colour by how far along the target is: red → amber → green → emerald once reached. */
+function progressGradient(percent: number) {
+    if (percent >= 100) return "#059669";
+    if (percent >= 75) return "#16a34a";
+    if (percent >= 50) return "#d97706";
+    return "#dc2626";
+}
+
 function ProgressBar({
     total,
     target,
@@ -145,46 +154,86 @@ function ProgressBar({
     target: number;
     currencyCode: string;
 }) {
-    const progress = target > 0 ? Math.min((total / target) * 100, 100) : 0;
+    const rawPercent = target > 0 ? (total / target) * 100 : 0;
+    const progress = Math.min(rawPercent, 100);
     const exceeded = Math.max(0, total - target);
+    const tone = rawPercent >= 100 ? "text-emerald-600" : rawPercent >= 50 ? "text-amber-600" : "text-red-600";
 
     return (
-        <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="space-y-4">
+            <div className="flex flex-wrap items-end justify-between gap-4">
                 <div>
-                    <p className="text-sm text-(--ink-soft)">Target Progress</p>
-                    <p className="mt-1 font-display text-3xl">{formatCurrency(total, currencyCode)}</p>
+                    <p className="text-xs font-medium uppercase tracking-wide text-(--ink-soft)">Achieved</p>
+                    <p className="mt-1 font-display text-4xl sm:text-5xl">{formatCurrency(total, currencyCode)}</p>
+                    <p className="mt-1 text-sm text-(--ink-soft)">of {formatCurrency(target, currencyCode)} target</p>
                 </div>
                 <div className="text-right">
-                    <p className="text-sm text-(--ink-soft)">Target</p>
-                    <p className="mt-1 text-lg font-medium">{formatCurrency(target, currencyCode)}</p>
+                    <p className={`font-display text-5xl sm:text-6xl tabular-nums ${tone}`}>{rawPercent.toFixed(1)}%</p>
                     {exceeded > 0 ? (
-                        <p className="mt-1 text-sm font-medium text-(--accent)">+{formatCurrency(exceeded, currencyCode)} exceeded</p>
-                    ) : null}
+                        <p className="mt-1 text-sm font-medium text-emerald-600">+{formatCurrency(exceeded, currencyCode)} exceeded</p>
+                    ) : (
+                        <p className="mt-1 text-sm text-(--ink-soft)">{formatCurrency(Math.max(0, target - total), currencyCode)} remaining</p>
+                    )}
                 </div>
             </div>
 
-            <div className="h-4 overflow-hidden rounded-full bg-(--chip)">
+            <div className="relative h-6 overflow-hidden rounded-full bg-slate-200 ring-1 ring-inset ring-slate-300">
                 <div
-                    className="h-full rounded-full transition-[width] duration-700 ease-out"
+                    className="flex h-full items-center justify-end rounded-full pr-2 transition-[width] duration-700 ease-out"
                     style={{
-                        width: `${progress}%`,
-                        background: "linear-gradient(90deg, var(--accent), var(--brand))",
+                        width: `${Math.max(progress, progress > 0 ? 8 : 0)}%`,
+                        background: progressGradient(rawPercent),
                     }}
-                />
-            </div>
-
-            <div className="flex items-center justify-between text-sm text-(--ink-soft)">
-                <span>{progress.toFixed(1)}% achieved</span>
-                <span>{formatCurrency(Math.max(0, target - total), currencyCode)} remaining</span>
+                >
+                    {progress >= 8 ? <span className="text-xs font-bold text-white drop-shadow-sm">{rawPercent.toFixed(0)}%</span> : null}
+                </div>
             </div>
         </div>
+    );
+}
+
+function StatCard({
+    label,
+    value,
+    sub,
+    Icon,
+    progress,
+    valueClassName,
+}: {
+    label: string;
+    value: string;
+    sub?: string;
+    Icon: typeof Gauge;
+    progress?: number;
+    valueClassName?: string;
+}) {
+    return (
+        <article className="rounded-2xl border border-(--line) bg-(--card) p-4 shadow-[0_8px_20px_rgba(8,23,41,0.05)]">
+            <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-medium uppercase tracking-wide text-(--ink-soft)">{label}</p>
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-(--chip) text-(--brand)">
+                    <Icon className="h-4 w-4" aria-hidden="true" />
+                </span>
+            </div>
+            <p className={`mt-2 font-display text-2xl tabular-nums ${valueClassName ?? ""}`}>{value}</p>
+            {progress !== undefined ? (
+                <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-200">
+                    <div
+                        className="h-full rounded-full transition-[width] duration-700 ease-out"
+                        style={{ width: `${Math.min(100, progress)}%`, background: progressGradient(progress) }}
+                    />
+                </div>
+            ) : null}
+            {sub ? <p className="mt-2 text-xs text-(--ink-soft)">{sub}</p> : null}
+        </article>
     );
 }
 
 export default function SalesTargetsPage() {
     const { user, role } = useAuth();
     const hideProfit = role === "salesperson";
+    // Setting, editing and copying targets is limited to management roles.
+    const canManageTargets = role === "admin" || role === "sales_manager" || role === "manager";
     const hasLoadedSalespeopleRef = useRef(false);
     const hasRestoredReportStateRef = useRef(false);
 
@@ -227,6 +276,14 @@ export default function SalesTargetsPage() {
     const [generalBreakdownOpen, setGeneralBreakdownOpen] = useState(false);
     const [expandedBreakdownBrandIds, setExpandedBreakdownBrandIds] = useState<Set<number>>(new Set());
     const [message, setMessage] = useState<string | null>(null);
+    const [prevMonth, setPrevMonth] = useState<{
+        status: "idle" | "loading" | "error" | "ready";
+        error?: string;
+        year: number;
+        month: number;
+        report?: OdooSalespersonMonthlyInvoices;
+        target?: SalesTargetRecord | null;
+    }>({ status: "idle", year: 0, month: 0 });
 
     function toggleBreakdownBrand(brandId: number) {
         setExpandedBreakdownBrandIds((previous) => {
@@ -660,6 +717,65 @@ export default function SalesTargetsPage() {
         return { rows, total: generalRow.achieved, totalGrossProfit: categorizedGrossProfitTotal };
     }, [brandNameById, creditNotesApplied, report, targetProgressRows, targetedBrandIds]);
 
+    const brandOptions = useMemo(() => {
+        const anyTyped = brands.some((brand) => brand.type);
+        return [...brands]
+            .sort((a, b) => {
+                const typeA = a.type ?? "\uffff";
+                const typeB = b.type ?? "\uffff";
+                return typeA.localeCompare(typeB) || a.name.localeCompare(b.name);
+            })
+            .map((brand) => ({ brand, group: brand.type || (anyTyped ? "Other" : undefined) }));
+    }, [brands]);
+
+    const prevBreakdown = useMemo(() => {
+        if (prevMonth.status !== "ready" || !prevMonth.report) {
+            return null;
+        }
+        const prevReport = prevMonth.report;
+        const prevTargets = prevMonth.target?.targets ?? [];
+        const totalTarget = prevTargets.reduce((sum, item) => sum + Number(item.targetAmount || 0), 0);
+        const soldByBrand = new Map<number, number>();
+        for (const brandTotal of prevReport.brandTotals) {
+            soldByBrand.set(brandTotal.brandId, (soldByBrand.get(brandTotal.brandId) ?? 0) + Number(brandTotal.totalInvoiced || 0));
+        }
+        const targetedIds = new Set(prevTargets.filter((item) => !item.isGeneral && typeof item.brandId === "number").map((item) => item.brandId as number));
+        let targetedSold = 0;
+        for (const id of targetedIds) targetedSold += soldByBrand.get(id) ?? 0;
+
+        const targetRows = prevTargets.map((item) => {
+            const achieved = item.isGeneral
+                ? Math.max(0, Number(prevReport.totalInvoiced || 0) - targetedSold)
+                : soldByBrand.get(Number(item.brandId)) ?? 0;
+            return {
+                key: item.isGeneral ? "general" : String(item.brandId),
+                name: item.brandName,
+                target: Number(item.targetAmount || 0),
+                achieved,
+            };
+        });
+        const topBrands = Array.from(soldByBrand.entries())
+            .filter(([, amount]) => amount > 0)
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 5)
+            .map(([id, amount]) => ({ id, name: brandNameById.get(id) ?? `Brand #${id}`, amount }));
+        const sold = Number(prevReport.totalInvoiced || 0);
+        const prevQtyTarget = Number(prevMonth.target?.volumeTarget ?? 0);
+        const prevCashPercent = Number(prevMonth.target?.cashPercent ?? 0);
+        return {
+            sold,
+            totalTarget,
+            percent: totalTarget > 0 ? (sold / totalTarget) * 100 : null,
+            qtySold: Number(prevReport.totalQuantity ?? 0),
+            qtyTarget: prevQtyTarget,
+            cashCollected: Number(prevReport.paidInvoiced ?? 0),
+            cashTarget: Number(((totalTarget * prevCashPercent) / 100).toFixed(2)),
+            invoiceCount: prevReport.invoiceCount,
+            targetRows,
+            topBrands,
+        };
+    }, [brandNameById, prevMonth]);
+
     async function loadSavedTarget(salespersonId: number, year: number, month: number) {
         if (!user) {
             return null;
@@ -708,7 +824,7 @@ export default function SalesTargetsPage() {
     }
 
     async function handleSaveTarget() {
-        if (!user || !report) {
+        if (!user || !report || !canManageTargets) {
             return;
         }
 
@@ -806,7 +922,29 @@ export default function SalesTargetsPage() {
     }
 
     async function openTargetEditor() {
+        if (!canManageTargets || !report) return;
         await ensureBrandsLoaded();
+
+        // Load the previous month for this salesperson, shown beside the editor.
+        const prevMonthNumber = report.month === 1 ? 12 : report.month - 1;
+        const prevYearNumber = report.month === 1 ? report.year - 1 : report.year;
+        setPrevMonth({ status: "loading", year: prevYearNumber, month: prevMonthNumber });
+        const salespersonId = report.salesperson.id;
+        void Promise.all([
+            getSalespersonMonthlyInvoices({ salespersonId, year: prevYearNumber, month: prevMonthNumber, includeCreditNotes: false }),
+            getSalesTarget(salespersonId, prevYearNumber, prevMonthNumber),
+        ])
+            .then(([prevReport, prevTarget]) =>
+                setPrevMonth({ status: "ready", year: prevYearNumber, month: prevMonthNumber, report: normalizeReport(prevReport), target: prevTarget })
+            )
+            .catch((loadError) =>
+                setPrevMonth({
+                    status: "error",
+                    year: prevYearNumber,
+                    month: prevMonthNumber,
+                    error: loadError instanceof Error ? loadError.message : "Failed to load the previous month.",
+                })
+            );
 
         const existingEntries = savedTargets.map((item) => ({
             brandValue: item.isGeneral ? GENERAL_BRAND_VALUE : String(item.brandId),
@@ -857,7 +995,7 @@ export default function SalesTargetsPage() {
 
     // Copy this month's targets (brand targets, cash % and volume target) to other salespeople.
     async function openCopyModal() {
-        if (!report) return;
+        if (!report || !canManageTargets) return;
         setCopySearch("");
         setCopySelected(new Set());
         setCopyYear(String(report.year));
@@ -873,7 +1011,7 @@ export default function SalesTargetsPage() {
     }
 
     async function handleCopyTargets() {
-        if (!report || copySelected.size === 0 || copyMonths.size === 0) return;
+        if (!report || !canManageTargets || copySelected.size === 0 || copyMonths.size === 0) return;
         setCopying(true);
         setCopyError(null);
         try {
@@ -1108,99 +1246,85 @@ export default function SalesTargetsPage() {
 
             {report ? (
                 <div className="mt-6 space-y-6">
-                    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                        <article className="rounded-2xl border border-(--line) bg-(--card) p-5 shadow-[0_8px_20px_rgba(8,23,41,0.05)]">
-                            <p className="text-sm text-(--ink-soft)">Salesperson</p>
-                            <p className="mt-3 font-display text-3xl">{report.salesperson.name}</p>
-                            <p className="mt-2 text-sm text-(--ink-soft)">
-                                {months.find((month) => month.value === report.month)?.label} {report.year}
-                            </p>
-                        </article>
-
-                        <article className="rounded-2xl border border-(--line) bg-(--card) p-5 shadow-[0_8px_20px_rgba(8,23,41,0.05)]">
-                            <p className="text-sm text-(--ink-soft)">Posted Invoice Total ({currencyCode})</p>
-                            <p className="mt-3 font-display text-3xl">{formatCurrency(report.totalInvoiced, currencyCode)}</p>
-                            <p className="mt-2 text-sm text-(--ink-soft)">
-                                {report.invoiceCount} invoices posted in the selected month, converted to {currencyCode} at the configured rate.
-                            </p>
-                        </article>
-
-                        {creditNotesApplied ? (
-                            <article className="rounded-2xl border border-(--line) bg-(--card) p-5 shadow-[0_8px_20px_rgba(8,23,41,0.05)]">
-                                <p className="text-sm text-(--ink-soft)">Credit Notes</p>
-                                <p className="mt-3 font-display text-3xl text-red-500">-{formatCurrency(report.creditNoteTotal ?? 0, currencyCode)}</p>
-                                <p className="mt-2 text-sm text-(--ink-soft)">Credit notes (refunds) issued in the selected month.</p>
-                            </article>
-                        ) : null}
-
-                        {creditNotesApplied ? (
-                            <article className="rounded-2xl border-2 border-(--brand) bg-(--card) p-5 shadow-[0_8px_20px_rgba(8,23,41,0.05)]">
-                                <p className="text-sm text-(--ink-soft)">Effective Sales</p>
-                                <p className="mt-3 font-display text-3xl">{formatCurrency(effectiveSales, currencyCode)}</p>
-                                <p className="mt-2 text-sm text-(--ink-soft)">Total invoiced minus credit notes.</p>
-                            </article>
-                        ) : null}
-
-                        <article className="rounded-2xl border border-(--line) bg-(--card) p-5 shadow-[0_8px_20px_rgba(8,23,41,0.05)]">
-                            <div className="flex items-start justify-between gap-4">
-                                <div>
-                                    <p className="text-sm text-(--ink-soft)">Target Status</p>
-                                    <p className="mt-3 font-display text-3xl">{savedTargets.length > 0 ? formatCurrency(totalTargetAmount, currencyCode) : "Not Set"}</p>
-                                    <p className="mt-2 text-sm text-(--ink-soft)">
-                                        {savedTargets.length > 0
-                                            ? `${savedTargets.length} brand target${savedTargets.length > 1 ? "s" : ""} saved for this period.`
-                                            : "No target saved for the selected period."}
-                                    </p>
-                                </div>
-                                <Gauge className="h-6 w-6 text-(--brand)" aria-hidden="true" />
+                    <article className="rounded-2xl border border-(--line) bg-(--card) p-5 shadow-[0_8px_20px_rgba(8,23,41,0.05)] sm:p-6">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                                <p className="text-xs font-medium uppercase tracking-wide text-(--ink-soft)">Performance Against Target</p>
+                                <h2 className="mt-1 font-display text-2xl sm:text-3xl">{report.salesperson.name}</h2>
+                                <p className="mt-0.5 text-sm text-(--ink-soft)">
+                                    {months.find((month) => month.value === report.month)?.label} {report.year}
+                                    {savedTargets.length > 0
+                                        ? ` · ${savedTargets.length} brand target${savedTargets.length > 1 ? "s" : ""}`
+                                        : ""}
+                                </p>
                             </div>
-                        </article>
-                        {totalTargetQty > 0 ? (
-                            <article className="rounded-2xl border border-(--line) bg-(--card) p-5 shadow-[0_8px_20px_rgba(8,23,41,0.05)]">
-                                <div className="flex items-start justify-between gap-4">
-                                    <div>
-                                        <p className="text-sm text-(--ink-soft)">Volume Target (pcs)</p>
-                                        <p className="mt-3 font-display text-3xl">{formatQty(soldQty)}</p>
-                                        <p className="text-sm text-(--ink-soft)">sold of {formatQty(totalTargetQty)}</p>
-                                    </div>
-                                    <Package className="h-6 w-6 text-(--brand)" aria-hidden="true" />
+                            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-(--chip) text-(--brand)">
+                                <Target className="h-5 w-5" aria-hidden="true" />
+                            </span>
+                        </div>
+                        <div className="mt-5">
+                            {savedTargets.length > 0 ? (
+                                <ProgressBar
+                                    total={creditNotesApplied ? effectiveSales : report.totalInvoiced}
+                                    target={totalTargetAmount}
+                                    currencyCode={currencyCode}
+                                />
+                            ) : (
+                                <div>
+                                    <p className="font-display text-4xl">{formatCurrency(creditNotesApplied ? effectiveSales : report.totalInvoiced, currencyCode)}</p>
+                                    <p className="mt-1 text-sm text-(--ink-soft)">Invoiced this period. No target saved for the selected period.</p>
                                 </div>
-                                <div className="mt-3 h-2 overflow-hidden rounded-full bg-(--chip)">
-                                    <div
-                                        className={`h-full rounded-full transition-[width] duration-700 ease-out ${soldQty >= totalTargetQty ? "bg-emerald-500" : "bg-sky-500"}`}
-                                        style={{ width: `${Math.min(100, (soldQty / totalTargetQty) * 100)}%` }}
-                                    />
-                                </div>
-                                <p className="mt-2 text-sm text-(--ink-soft)">
-                                    {((soldQty / totalTargetQty) * 100).toFixed(1)}% achieved ·{" "}
-                                    {soldQty >= totalTargetQty ? "target reached" : `${formatQty(totalTargetQty - soldQty)} pcs remaining`}
-                                </p>
-                            </article>
-                        ) : null}
+                            )}
+                        </div>
+                    </article>
 
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                        <StatCard
+                            label={`Posted Invoices (${currencyCode})`}
+                            value={formatCurrency(report.totalInvoiced, currencyCode)}
+                            sub={`${report.invoiceCount} invoices posted, converted to ${currencyCode}.`}
+                            Icon={Receipt}
+                        />
+                        {creditNotesApplied ? (
+                            <StatCard
+                                label="Credit Notes"
+                                value={`-${formatCurrency(report.creditNoteTotal ?? 0, currencyCode)}`}
+                                sub="Refunds issued this month."
+                                Icon={Wallet}
+                                valueClassName="text-red-500"
+                            />
+                        ) : null}
+                        {creditNotesApplied ? (
+                            <StatCard
+                                label="Effective Sales"
+                                value={formatCurrency(effectiveSales, currencyCode)}
+                                sub="Invoiced minus credit notes."
+                                Icon={Gauge}
+                            />
+                        ) : null}
+                        <StatCard
+                            label="Target"
+                            value={savedTargets.length > 0 ? formatCurrency(totalTargetAmount, currencyCode) : "Not Set"}
+                            sub={savedTargets.length > 0 ? "Sum of all brand targets." : "No target saved."}
+                            Icon={Target}
+                        />
+                        {totalTargetQty > 0 ? (
+                            <StatCard
+                                label="Volume (pcs)"
+                                value={`${formatQty(soldQty)} / ${formatQty(totalTargetQty)}`}
+                                progress={(soldQty / totalTargetQty) * 100}
+                                sub={`${((soldQty / totalTargetQty) * 100).toFixed(1)}% · ${soldQty >= totalTargetQty ? "target reached" : `${formatQty(totalTargetQty - soldQty)} pcs remaining`}`}
+                                Icon={Package}
+                            />
+                        ) : null}
                         {cashTarget > 0 ? (
-                            <article className="rounded-2xl border border-(--line) bg-(--card) p-5 shadow-[0_8px_20px_rgba(8,23,41,0.05)]">
-                                <div className="flex items-start justify-between gap-4">
-                                    <div>
-                                        <p className="text-sm text-(--ink-soft)">Cash Target ({savedCashPercent}% of the target)</p>
-                                        <p className="mt-3 font-display text-3xl">{formatCurrency(cashCollected, currencyCode)}</p>
-                                        <p className="text-sm text-(--ink-soft)">collected of {formatCurrency(cashTarget, currencyCode)}</p>
-                                    </div>
-                                    <Banknote className="h-6 w-6 text-(--brand)" aria-hidden="true" />
-                                </div>
-                                <div className="mt-3 h-2 overflow-hidden rounded-full bg-(--chip)">
-                                    <div
-                                        className={`h-full rounded-full transition-[width] duration-700 ease-out ${cashCollected >= cashTarget ? "bg-emerald-500" : "bg-(--brand)"}`}
-                                        style={{ width: `${Math.min(100, (cashCollected / cashTarget) * 100)}%` }}
-                                    />
-                                </div>
-                                <p className="mt-2 text-sm text-(--ink-soft)">
-                                    {((cashCollected / cashTarget) * 100).toFixed(1)}% achieved ·{" "}
-                                    {cashCollected >= cashTarget
-                                        ? "target reached"
-                                        : `${formatCurrency(cashTarget - cashCollected, currencyCode)} remaining`}
-                                </p>
-                            </article>
+                            <StatCard
+                                label={`Cash (${savedCashPercent}% of target)`}
+                                value={`${formatCurrency(cashCollected, currencyCode)}`}
+                                progress={(cashCollected / cashTarget) * 100}
+                                sub={`${((cashCollected / cashTarget) * 100).toFixed(1)}% of ${formatCurrency(cashTarget, currencyCode)} · ${cashCollected >= cashTarget ? "target reached" : `${formatCurrency(cashTarget - cashCollected, currencyCode)} remaining`}`}
+                                Icon={Banknote}
+                            />
                         ) : null}
                     </div>
 
@@ -1260,6 +1384,7 @@ export default function SalesTargetsPage() {
                             </div>
 
                             <div className="flex flex-wrap items-center gap-3">
+                                {canManageTargets ? (
                                 <button
                                     type="button"
                                     onClick={() => void openTargetEditor()}
@@ -1267,7 +1392,8 @@ export default function SalesTargetsPage() {
                                 >
                                     {savedTargets.length > 0 ? "Edit Targets" : "Set Targets"}
                                 </button>
-                                {savedTargets.length > 0 ? (
+                                ) : null}
+                                {canManageTargets && savedTargets.length > 0 ? (
                                     <button
                                         type="button"
                                         onClick={() => void openCopyModal()}
@@ -1303,12 +1429,12 @@ export default function SalesTargetsPage() {
                                                     {formatCurrency(item.achieved, currencyCode)} / {formatCurrency(item.targetAmount, currencyCode)}
                                                 </span>
                                             </div>
-                                            <div className="h-2 overflow-hidden rounded-full bg-white/80">
+                                            <div className="h-2.5 overflow-hidden rounded-full bg-slate-200">
                                                 <div
                                                     className="h-full rounded-full transition-[width] duration-700 ease-out"
                                                     style={{
                                                         width: `${item.progress}%`,
-                                                        background: "linear-gradient(90deg, var(--accent), var(--brand))",
+                                                        background: progressGradient(item.progress),
                                                     }}
                                                 />
                                             </div>
@@ -1666,15 +1792,18 @@ export default function SalesTargetsPage() {
                             className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
                             onMouseDown={(event) => event.target === event.currentTarget && !savingTarget && setSetTargetOpen(false)}
                         >
-                            <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-(--line) bg-(--card) shadow-[0_20px_40px_rgba(8,23,41,0.25)]">
+                            <div className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-(--line) bg-(--card) shadow-[0_20px_40px_rgba(8,23,41,0.25)]">
                                 <div className="border-b border-(--line) p-5">
-                                    <h2 className="font-display text-2xl">Set Monthly Targets</h2>
+                                    <h2 className="font-display text-2xl">
+                                        Set Monthly Targets · {months.find((m) => m.value === report.month)?.label} {report.year}
+                                    </h2>
                                     <p className="mt-1 text-sm text-(--ink-soft)">
-                                        {report.salesperson.name} · {report.month}/{report.year}. The General target applies to all brands except the specifically configured ones.
+                                        {report.salesperson.name} · {months.find((m) => m.value === report.month)?.label ?? report.month} {report.year}. The General target applies to all brands except the specifically configured ones.
                                     </p>
                                 </div>
 
-                                <div className="space-y-4 overflow-y-auto p-5 pb-24">
+                                <div className="grid min-h-0 flex-1 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_20rem]">
+                                <div className="space-y-4 p-5">
                                 {brandsError ? <p className="text-sm text-red-600">{brandsError}</p> : null}
 
                                 {targetEntries.map((entry, index) => {
@@ -1699,9 +1828,10 @@ export default function SalesTargetsPage() {
                                                             label: "General",
                                                             disabled: selectedValues.has(GENERAL_BRAND_VALUE),
                                                         },
-                                                        ...brands.map((brand) => ({
+                                                        ...brandOptions.map(({ brand, group }) => ({
                                                             value: String(brand.id),
                                                             label: brand.name,
+                                                            group,
                                                             disabled: selectedValues.has(String(brand.id)),
                                                         })),
                                                     ]}
@@ -1737,6 +1867,17 @@ export default function SalesTargetsPage() {
                                     );
                                 })}
 
+                                    <div>
+                                        <button
+                                            type="button"
+                                            onClick={addTargetRow}
+                                            className="inline-flex items-center rounded-xl border border-dashed border-(--brand) bg-white px-4 py-2.5 font-medium text-(--brand) hover:bg-(--chip)"
+                                        >
+                                            <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
+                                            Add More Target
+                                        </button>
+                                    </div>
+
                                 <div className="grid gap-4 sm:grid-cols-2">
                                 <label className="block">
                                     <span className="mb-2 block text-sm font-medium">Volume target (pieces for the whole month)</span>
@@ -1761,17 +1902,113 @@ export default function SalesTargetsPage() {
                                     />
                                 </label>
                                 </div>
+                                </div>
 
-                                    <div>
-                                        <button
-                                            type="button"
-                                            onClick={addTargetRow}
-                                            className="inline-flex items-center rounded-xl border border-(--line) bg-white px-4 py-2.5 font-medium text-(--ink)"
-                                        >
-                                            <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
-                                            Add More Target
-                                        </button>
+                                <aside className="border-t border-(--line) bg-(--chip)/40 p-5 lg:border-l lg:border-t-0">
+                                    <div className="flex items-center gap-2">
+                                        <History className="h-4 w-4 text-(--brand)" aria-hidden="true" />
+                                        <h3 className="text-sm font-semibold">
+                                            Previous month{prevMonth.month ? ` · ${months.find((m) => m.value === prevMonth.month)?.label} ${prevMonth.year}` : ""}
+                                        </h3>
                                     </div>
+                                    {prevMonth.status === "loading" ? (
+                                        <div className="mt-4 space-y-3" aria-busy="true">
+                                            <div className="h-20 animate-pulse rounded-xl bg-white/80" />
+                                            <div className="h-16 animate-pulse rounded-xl bg-white/80" />
+                                            <div className="h-24 animate-pulse rounded-xl bg-white/80" />
+                                        </div>
+                                    ) : null}
+                                    {prevMonth.status === "error" ? (
+                                        <p className="mt-3 text-sm text-red-600">{prevMonth.error}</p>
+                                    ) : null}
+                                    {prevMonth.status === "ready" && prevBreakdown ? (
+                                        <div className="mt-4 space-y-4">
+                                            <div className="rounded-xl border border-(--line) bg-white p-4">
+                                                <p className="text-xs text-(--ink-soft)">Invoiced · {prevBreakdown.invoiceCount} invoices</p>
+                                                <p className="mt-1 font-display text-2xl tabular-nums">{formatCurrency(prevBreakdown.sold, currencyCode)}</p>
+                                                {prevBreakdown.totalTarget > 0 ? (
+                                                    <>
+                                                        <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-200">
+                                                            <div
+                                                                className="h-full rounded-full"
+                                                                style={{ width: `${Math.min(100, prevBreakdown.percent ?? 0)}%`, background: progressGradient(prevBreakdown.percent ?? 0) }}
+                                                            />
+                                                        </div>
+                                                        <p className="mt-1.5 flex items-center justify-between text-xs text-(--ink-soft)">
+                                                            <span>Target {formatCurrency(prevBreakdown.totalTarget, currencyCode)}</span>
+                                                            <span className="font-semibold text-(--ink)">{(prevBreakdown.percent ?? 0).toFixed(1)}%</span>
+                                                        </p>
+                                                    </>
+                                                ) : (
+                                                    <p className="mt-1.5 text-xs text-(--ink-soft)">No target was set.</p>
+                                                )}
+                                            </div>
+
+                                            {prevBreakdown.qtySold > 0 || prevBreakdown.qtyTarget > 0 || prevBreakdown.cashTarget > 0 ? (
+                                                <div className="grid grid-cols-2 gap-2 text-xs">
+                                                    <div className="rounded-xl border border-(--line) bg-white p-3">
+                                                        <p className="text-(--ink-soft)">Volume</p>
+                                                        <p className="mt-0.5 text-sm font-semibold tabular-nums">{formatQty(prevBreakdown.qtySold)} pcs</p>
+                                                        {prevBreakdown.qtyTarget > 0 ? (
+                                                            <p className="text-(--ink-soft)">of {formatQty(prevBreakdown.qtyTarget)}</p>
+                                                        ) : null}
+                                                    </div>
+                                                    <div className="rounded-xl border border-(--line) bg-white p-3">
+                                                        <p className="text-(--ink-soft)">Cash</p>
+                                                        <p className="mt-0.5 text-sm font-semibold tabular-nums">{formatCurrency(prevBreakdown.cashCollected, currencyCode)}</p>
+                                                        {prevBreakdown.cashTarget > 0 ? (
+                                                            <p className="text-(--ink-soft)">of {formatCurrency(prevBreakdown.cashTarget, currencyCode)}</p>
+                                                        ) : null}
+                                                    </div>
+                                                </div>
+                                            ) : null}
+
+                                            {prevBreakdown.targetRows.length > 0 ? (
+                                                <div>
+                                                    <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-(--ink-soft)">Brand targets</p>
+                                                    <ul className="space-y-2.5">
+                                                        {prevBreakdown.targetRows.map((row) => {
+                                                            const pct = row.target > 0 ? (row.achieved / row.target) * 100 : 0;
+                                                            return (
+                                                                <li key={row.key} className="text-xs">
+                                                                    <div className="flex items-center justify-between gap-2">
+                                                                        <span className="truncate font-medium">{row.name}</span>
+                                                                        <span className={`shrink-0 font-semibold tabular-nums ${pct >= 100 ? "text-emerald-600" : pct >= 50 ? "text-amber-600" : "text-red-600"}`}>
+                                                                            {pct.toFixed(0)}%
+                                                                        </span>
+                                                                    </div>
+                                                                    <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-200">
+                                                                        <div
+                                                                            className="h-full rounded-full"
+                                                                            style={{ width: `${Math.min(100, pct)}%`, background: progressGradient(pct) }}
+                                                                        />
+                                                                    </div>
+                                                                    <p className="mt-0.5 text-(--ink-soft) tabular-nums">
+                                                                        {formatCurrency(row.achieved, currencyCode)} / {formatCurrency(row.target, currencyCode)}
+                                                                    </p>
+                                                                </li>
+                                                            );
+                                                        })}
+                                                    </ul>
+                                                </div>
+                                            ) : null}
+
+                                            {prevBreakdown.topBrands.length > 0 ? (
+                                                <div>
+                                                    <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-(--ink-soft)">Top brands sold</p>
+                                                    <ul className="space-y-1.5 text-xs">
+                                                        {prevBreakdown.topBrands.map((brand) => (
+                                                            <li key={brand.id} className="flex items-center justify-between gap-2">
+                                                                <span className="truncate">{brand.name}</span>
+                                                                <span className="shrink-0 tabular-nums text-(--ink-soft)">{formatCurrency(brand.amount, currencyCode)}</span>
+                                                            </li>
+                                                        ))}
+                                                    </ul>
+                                                </div>
+                                            ) : null}
+                                        </div>
+                                    ) : null}
+                                </aside>
                                 </div>
 
                                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-(--line) bg-(--chip)/40 p-4">
@@ -1814,21 +2051,6 @@ export default function SalesTargetsPage() {
                         </div>
                     ) : null}
 
-                    {savedTargets.length > 0 ? (
-                        <div className="rounded-2xl border border-(--line) bg-(--card) p-5">
-                            <h2 className="font-display text-2xl">Performance Against Target</h2>
-                            <p className="mt-1 text-sm text-(--ink-soft)">
-                                Animated progress based on posted invoice totals for the selected salesperson and month.
-                            </p>
-                            <div className="mt-5">
-                                <ProgressBar
-                                    total={creditNotesApplied ? effectiveSales : report.totalInvoiced}
-                                    target={totalTargetAmount}
-                                    currencyCode={currencyCode}
-                                />
-                            </div>
-                        </div>
-                    ) : null}
                 </div>
             ) : null}
 
@@ -1837,7 +2059,7 @@ export default function SalesTargetsPage() {
                     <div className="w-full max-w-lg rounded-2xl border border-(--line) bg-white p-5 shadow-[0_20px_40px_rgba(8,23,41,0.25)]">
                         <h2 className="font-display text-2xl">Send Sales Target Email</h2>
                         <p className="mt-1 text-sm text-(--ink-soft)">
-                            This sends Set Monthly Targets and Performance Against Target as a responsive HTML email.
+                            This sends the monthly targets and the performance against target as a responsive HTML email.
                         </p>
 
                         <label className="mt-4 block">
