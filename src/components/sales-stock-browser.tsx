@@ -1011,7 +1011,7 @@ export function SalesStockBrowser({
         {
             label: "Product",
             render: (row) => (
-                <div className="flex min-w-0 items-start gap-3">
+                <div className="flex min-w-0 items-center gap-3">
                     {renderPatternImage(row, "thumb")}
                     <div className="min-w-0">
                         <div className="flex items-start gap-1.5">
@@ -1469,26 +1469,23 @@ export function SalesStockBrowser({
                                             <tr
                                                 key={mode === "parent" ? `group-${group.key}` : row.id}
                                                 onClick={mode === "parent" ? () => toggleGroup(group.key) : undefined}
-                                                className={`${mode === "parent" ? "cursor-pointer bg-[rgba(229,26,39,0.09)] hover:bg-[rgba(229,26,39,0.15)]" : ""} ${mode === "child" ? "bg-white" : ""}`}
+                                                className={`${mode === "parent" ? "cursor-pointer bg-(--chip)/40 hover:bg-(--chip)/70" : ""} ${mode === "child" ? "bg-white/60" : ""}`}
                                                 aria-expanded={mode === "parent" ? expanded.has(group.key) : undefined}
                                             >
                                                 {columns.map((column, index) => (
                                                     <td
                                                         key={column.label}
-                                                        className={`border border-(--line)/70 px-3 py-2.5 align-top ${mode === "child" && index === 0 ? "border-l-4 border-l-(--brand)/40 pl-14" : ""} ${mode === "parent" && index === 0 ? "border-l-4 border-l-(--brand)" : ""}`}
+                                                        className={`border border-(--line)/70 px-3 py-2.5 ${index === 0 ? "align-middle" : "align-top"} ${mode === "child" && index === 0 ? "border-l-2 border-l-(--brand)/40 pl-14" : ""}`}
                                                     >
                                                         {index === 0 ? (
                                                             // Every row reserves the same slot for the fold arrow, so the images line up.
-                                                            <div className="flex items-start gap-1">
-                                                                <span className="flex h-5 w-5 shrink-0 items-center justify-center pt-0.5">
+                                                            <div className="flex items-center gap-1">
+                                                                <span className="flex h-5 w-5 shrink-0 items-center justify-center">
                                                                     {mode === "parent" ? (
                                                                         <ChevronDown className={`h-4 w-4 text-(--ink-soft) transition ${expanded.has(group.key) ? "" : "-rotate-90"}`} aria-hidden="true" />
                                                                     ) : null}
                                                                 </span>
                                                                 <div className="min-w-0 flex-1">
-                                                                    {mode === "parent" ? (
-                                                                        <span className="mb-1 inline-flex rounded-full bg-(--brand) px-2 py-0.5 text-xs font-semibold text-white">{group.rows.length} locations</span>
-                                                                    ) : null}
                                                                     {column.render(row)}
                                                                 </div>
                                                             </div>
