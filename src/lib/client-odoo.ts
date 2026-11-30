@@ -1380,6 +1380,10 @@ export function getMyInvoiceDetails(invoiceId: number) {
     return post<{ invoice: MyInvoiceDetails }>("/api/odoo/my-invoice", { invoiceId });
 }
 
+export function getInvoiceDetails(invoiceId: number) {
+    return post<{ invoice: MyInvoiceDetails }>("/api/odoo/invoice-detail", { invoiceId });
+}
+
 export function confirmMyOrder(orderId: number) {
     return post<{ order: MyOrderDetails }>("/api/odoo/my-order-confirm", { orderId });
 }

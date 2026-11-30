@@ -14373,7 +14373,7 @@ export type MyInvoiceDetails = {
 export async function getMyInvoiceDetails(
     credentials: OdooCredentials,
     invoiceId: number,
-    options: { includeUnassigned?: boolean; tagFilter?: CustomerTagFilter } = {}
+    options: { includeUnassigned?: boolean; tagFilter?: CustomerTagFilter; anySalesperson?: boolean } = {}
 ): Promise<MyInvoiceDetails> {
     const uid = await authenticate(credentials);
     if (!Number.isFinite(invoiceId) || invoiceId <= 0) throw new Error("Invalid invoice.");
@@ -14386,7 +14386,12 @@ export async function getMyInvoiceDetails(
 
     const [invoice] = await executeKw<Array<Record<string, unknown>>>(
         credentials, uid, "account.move", "search_read",
-        [[["id", "=", invoiceId], ["move_type", "in", ["out_invoice", "out_refund"]], ["invoice_user_id", options.includeUnassigned ? "in" : "=", options.includeUnassigned ? [uid, false] : uid]]],
+        [[
+            ["id", "=", invoiceId],
+            ["move_type", "in", ["out_invoice", "out_refund"]],
+            // Managers / admins (anySalesperson) may open any salesperson's invoice, e.g. from Payment Follow-up.
+            ...(options.anySalesperson ? [] : [["invoice_user_id", options.includeUnassigned ? "in" : "=", options.includeUnassigned ? [uid, false] : uid]]),
+        ]],
         {
             fields: only(moveMeta, [
                 "name", "state", "payment_state", "move_type", "partner_id", "invoice_date", "invoice_date_due", "invoice_user_id", "team_id",
@@ -14397,7 +14402,7 @@ export async function getMyInvoiceDetails(
         }
     );
     if (!invoice) throw new Error("This invoice was not found, or it belongs to another salesperson.");
-    if (!(options.tagFilter && "all" in options.tagFilter)) {
+    if (!options.anySalesperson && !(options.tagFilter && "all" in options.tagFilter)) {
         const partnerId = getRelationalId(invoice.partner_id);
         const [partner] = partnerId ? await readPartnersByIds(credentials, uid, [partnerId], ["id", "commercial_partner_id"]) : [];
         const customerId = getRelationalId(partner?.commercial_partner_id) ?? partnerId;

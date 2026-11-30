@@ -21,11 +21,12 @@ import {
     Tag,
     Users,
 } from "lucide-react";
-import { getCustomerTagOptions, getCustomers, getPaymentFollowupByCustomer, getPaymentFollowupBySalesperson, getPaymentFollowupByTag, getSalespeople } from "@/lib/client-odoo";
+import { getCustomerTagOptions, getCustomers, getInvoiceDetails, getPaymentFollowupByCustomer, getPaymentFollowupBySalesperson, getPaymentFollowupByTag, getSalespeople } from "@/lib/client-odoo";
 import { printPaymentFollowupPdf } from "@/lib/payment-followup-pdf";
 import { documentBadgeClass, documentTypeLabel, isCreditSide, signedResidual } from "@/lib/payment-followup-items";
 import { useAuth } from "@/lib/auth-context";
 import { Select2 } from "@/components/select2";
+import { InvoiceModal } from "@/components/my-documents";
 import { PartnerLedgerSection } from "@/components/partner-ledger-section";
 import { writeWorkbook } from "@/lib/client-activity";
 import {
@@ -430,6 +431,7 @@ type InvoiceSortKey = "invoiceNumber" | "invoiceDate" | "dueDate" | "paymentTerm
 
 function InvoicesTable({ rows, currencyCode }: { rows: PaymentFollowupCustomerRow["invoices"]; currencyCode: string }) {
     const [collapsed, setCollapsed] = useState(false);
+    const [openInvoice, setOpenInvoice] = useState<{ id: number; name: string } | null>(null);
     const [query, setQuery] = useState("");
     const [sortKey, setSortKey] = useState<InvoiceSortKey>("daysOverdue");
     const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
@@ -532,7 +534,18 @@ function InvoicesTable({ rows, currencyCode }: { rows: PaymentFollowupCustomerRo
                                     {sortedRows.map((row) => (
                                         <tr key={row.invoiceId}>
                                             <td className="px-3 py-2 align-top">
-                                                <p className="font-medium text-(--ink)">{row.invoiceNumber}</p>
+                                                {row.moveType === "out_invoice" || row.moveType === "out_refund" ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setOpenInvoice({ id: row.invoiceId, name: row.invoiceNumber })}
+                                                        className="font-medium text-(--brand) hover:underline"
+                                                        title="Open this invoice"
+                                                    >
+                                                        {row.invoiceNumber}
+                                                    </button>
+                                                ) : (
+                                                    <p className="font-medium text-(--ink)">{row.invoiceNumber}</p>
+                                                )}
                                                 <span
                                                     className={`mt-0.5 inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide ${documentBadgeClass(row.moveType)}`}
                                                 >
@@ -557,6 +570,7 @@ function InvoicesTable({ rows, currencyCode }: { rows: PaymentFollowupCustomerRo
                     )}
                 </>
             )}
+            {openInvoice ? <InvoiceModal invoice={openInvoice} load={getInvoiceDetails} onClose={() => setOpenInvoice(null)} /> : null}
         </CollapsibleSection>
     );
 }

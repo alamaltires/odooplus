@@ -442,13 +442,13 @@ export function OrderModal({
     );
 }
 
-function InvoiceModal({ invoice, onClose }: { invoice: { id: number; name: string }; onClose: () => void }) {
+export function InvoiceModal({ invoice, onClose, load = getMyInvoiceDetails }: { invoice: { id: number; name: string }; onClose: () => void; load?: (id: number) => Promise<{ invoice: MyInvoiceDetails }> }) {
     const [data, setData] = useState<MyInvoiceDetails | null>(null);
     const [error, setError] = useState<string | null>(null);
 
     useEffect(() => {
         let cancelled = false;
-        getMyInvoiceDetails(invoice.id)
+        load(invoice.id)
             .then((result) => {
                 if (!cancelled) setData(result.invoice);
             })
@@ -458,6 +458,7 @@ function InvoiceModal({ invoice, onClose }: { invoice: { id: number; name: strin
         return () => {
             cancelled = true;
         };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [invoice.id]);
 
     useEffect(() => {

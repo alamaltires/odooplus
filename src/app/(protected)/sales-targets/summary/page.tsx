@@ -7,6 +7,27 @@ import { getSalespersonMonthlyInvoices } from "@/lib/client-odoo";
 import { getAllSalesTargets } from "@/lib/firestore-settings";
 import { useAuth } from "@/lib/auth-context";
 import { SalesTargetRecord } from "@/types/odoo";
+
+// Each achieved lookup is a heavy Odoo invoice report, so run at most a few at a time
+// instead of firing one per salesperson at once (that froze the page and the server).
+const MAX_PARALLEL_REPORTS = 3;
+let activeReports = 0;
+const reportQueue: Array<() => void> = [];
+function runLimited<T>(task: () => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+        const start = () => {
+            activeReports += 1;
+            task()
+                .then(resolve, reject)
+                .finally(() => {
+                    activeReports -= 1;
+                    reportQueue.shift()?.();
+                });
+        };
+        if (activeReports < MAX_PARALLEL_REPORTS) start();
+        else reportQueue.push(start);
+    });
+}
 import { getDisplayCurrency } from "@/lib/display-currency";
 
 const months = [
@@ -226,19 +247,20 @@ export default function SalesTargetsSummaryPage() {
         for (const group of monthGroups) {
             for (const person of group.salespeople) {
                 const personKey = `${group.key}|${person.salespersonId}`;
-                const monthOpen = isSearching || expandedKeys.has(group.key);
+                // Searching only filters the list; it must not fire a report per person for every month.
+                const monthOpen = expandedKeys.has(group.key);
                 if (!(monthOpen || expandedKeys.has(personKey)) || requestedRef.current.has(personKey)) {
                     continue;
                 }
                 requestedRef.current.add(personKey);
                 setAchieved((previous) => ({ ...previous, [personKey]: { status: "loading" } }));
 
-                getSalespersonMonthlyInvoices({
+                runLimited(() => getSalespersonMonthlyInvoices({
                     salespersonId: person.salespersonId,
                     year: group.year,
                     month: group.month,
                     includeCreditNotes: false,
-                })
+                }))
                     .then((report) => {
                         const brandInvoiced = new Map<number, number>();
                         for (const brandTotal of report.brandTotals) {
@@ -275,7 +297,7 @@ export default function SalesTargetsSummaryPage() {
                     });
             }
         }
-    }, [expandedKeys, monthGroups, isSearching]);
+    }, [expandedKeys, monthGroups]);
 
     function toggleGroup(key: string) {
         setExpandedKeys((previous) => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     CheckCircle2,
     ChevronDown,
@@ -98,6 +98,41 @@ const GROUP_BY_OPTIONS: Array<{ value: GroupBy; label: string }> = [
     { value: "company", label: "Company" },
     { value: "brand", label: "Brand" },
 ];
+
+/** Pattern picture that only asks for its data once it scrolls near the screen. */
+function LazyPatternImage({ patternId, src, box, alt, onVisible }: { patternId: number | null; src: string; box: string; alt: string; onVisible: (id: number) => void }) {
+    const ref = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        const node = ref.current;
+        if (!node || patternId === null || src) return;
+        if (typeof IntersectionObserver === "undefined") {
+            onVisible(patternId);
+            return;
+        }
+        const observer = new IntersectionObserver(
+            (entries) => {
+                if (entries.some((entry) => entry.isIntersecting)) {
+                    onVisible(patternId);
+                    observer.disconnect();
+                }
+            },
+            { rootMargin: "300px" }
+        );
+        observer.observe(node);
+        return () => observer.disconnect();
+    }, [patternId, src, onVisible]);
+    if (!src) {
+        return (
+            <div ref={ref} className={`${box} flex shrink-0 items-center justify-center rounded-lg bg-(--chip) text-(--ink-soft)`}>
+                <Package className="h-5 w-5" aria-hidden="true" />
+            </div>
+        );
+    }
+    return (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={src} alt={alt} loading="lazy" decoding="async" className={`${box} shrink-0 rounded-lg bg-white object-contain`} />
+    );
+}
 
 function groupLabelOf(row: SalesStockRow, groupBy: GroupBy) {
     const value =
@@ -240,7 +275,7 @@ function ProductHistoryModal({ row, onClose }: { row: SalesStockRow; onClose: ()
                                         <td className="px-3 py-2 whitespace-nowrap">
                                             {item.orderName}
                                             {HISTORY_STATE_LABEL[item.state] === "Quotation" ? (
-                                                <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] text-amber-800">Quotation</span>
+                                                <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[13px] text-amber-800">Quotation</span>
                                             ) : null}
                                         </td>
                                         <td className="px-3 py-2">{item.customerName || "-"}</td>
@@ -321,7 +356,8 @@ export function SalesStockBrowser({
     onRequest: (type?: ProductRequestType) => void;
     onRequestFromRow: (row: SalesStockRow) => void;
 }) {
-    const { role } = useAuth();
+    const { role, user } = useAuth();
+    const uid = user?.uid ?? "";
     const searchInputRef = useRef<HTMLInputElement>(null);
     const [historyRow, setHistoryRow] = useState<SalesStockRow | null>(null);
     const groupMenuRef = useRef<HTMLDetailsElement>(null);
@@ -369,6 +405,31 @@ export function SalesStockBrowser({
     const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
     // Sections are built from the rows in hand, so a grouped search loads every matching line at once; otherwise a group would be cut in half by a page boundary.
     const [groupBy, setGroupBy] = useState<GroupBy[]>([]);
+    // "Save as default" remembers the grouping per user (in this browser) and applies it on the next visit.
+    const groupDefaultKey = `odoopp:groupByDefault:${uid}`;
+    const [savedGroupDefault, setSavedGroupDefault] = useState<GroupBy[] | null>(null);
+    useEffect(() => {
+        if (!uid) return;
+        const saved = readStorage<GroupBy[] | null>(groupDefaultKey, null);
+        const valid = Array.isArray(saved) ? saved.filter((value) => GROUP_BY_OPTIONS.some((option) => option.value === value)) : null;
+        setSavedGroupDefault(valid && valid.length > 0 ? valid : null);
+        if (valid && valid.length > 0) setGroupBy(valid);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [uid]);
+    const groupIsDefault = savedGroupDefault !== null && savedGroupDefault.join("|") === groupBy.join("|");
+    function saveGroupDefault() {
+        if (groupBy.length === 0) {
+            try {
+                window.localStorage.removeItem(groupDefaultKey);
+            } catch {
+                // storage unavailable
+            }
+            setSavedGroupDefault(null);
+            return;
+        }
+        writeStorage(groupDefaultKey, groupBy);
+        setSavedGroupDefault([...groupBy]);
+    }
     const grouped = groupBy.length > 0;
     const foldLocations = !groupBy.includes("location");
     const effectivePageSize = grouped ? 0 : pageSize;
@@ -572,42 +633,38 @@ export function SalesStockBrowser({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [trimmed, canSearch, smartFilters, searchKey]);
 
+    // Pattern pictures are requested only for the rows that have scrolled into view (batched).
+    const [visiblePatterns, setVisiblePatterns] = useState<Set<number>>(new Set());
+    const markPatternVisible = useCallback((id: number) => {
+        setVisiblePatterns((current) => (current.has(id) ? current : new Set(current).add(id)));
+    }, []);
     useEffect(() => {
-        const missing = Array.from(
-            new Set(rows.map((row) => row.patternId).filter((id): id is number => id !== null && patternImages[id] === undefined))
-        );
+        const missing = Array.from(visiblePatterns).filter((id) => patternImages[id] === undefined);
         if (missing.length === 0) return;
         let cancelled = false;
-        getPatternImages(missing)
-            .then((data) => {
-                if (cancelled) return;
-                setPatternImages((current) => {
-                    const next = { ...current };
-                    for (const id of missing) next[id] = data.images[String(id)] ?? "";
-                    return next;
-                });
-            })
-            .catch(() => undefined);
+        const timer = window.setTimeout(() => {
+            getPatternImages(missing)
+                .then((data) => {
+                    if (cancelled) return;
+                    setPatternImages((current) => {
+                        const next = { ...current };
+                        for (const id of missing) next[id] = data.images[String(id)] ?? "";
+                        return next;
+                    });
+                })
+                .catch(() => undefined);
+        }, 150);
         return () => {
             cancelled = true;
+            window.clearTimeout(timer);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [rows]);
+    }, [visiblePatterns]);
 
     function renderPatternImage(row: SalesStockRow, size: "thumb" | "large") {
         const src = row.patternId !== null ? patternImages[row.patternId] : "";
         const box = size === "thumb" ? "h-12 w-12" : "h-32 w-full";
-        if (!src) {
-            return (
-                <div className={`${box} flex shrink-0 items-center justify-center rounded-lg bg-(--chip) text-(--ink-soft)`}>
-                    <Package className="h-5 w-5" aria-hidden="true" />
-                </div>
-            );
-        }
-        return (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={src} alt={row.pattern ? `${row.pattern} pattern` : "Pattern"} className={`${box} shrink-0 rounded-lg bg-white object-contain`} />
-        );
+        return <LazyPatternImage patternId={row.patternId} src={src ?? ""} box={box} alt={row.pattern ? `${row.pattern} pattern` : "Pattern"} onVisible={markPatternVisible} />;
     }
 
     function goToPage(next: number) {
@@ -946,7 +1003,7 @@ export function SalesStockBrowser({
     // Related fields share a column (stacked on two or three lines) so the whole row fits without sideways scrolling.
     const pair = (label: string, value: React.ReactNode) => (
         <div className="flex items-baseline justify-between gap-3 whitespace-nowrap">
-            <span className="text-[10px] uppercase tracking-wide text-(--ink-soft)">{label}</span>
+            <span className="text-xs uppercase tracking-wide text-(--ink-soft)">{label}</span>
             <span className="tabular-nums">{value}</span>
         </div>
     );
@@ -974,18 +1031,18 @@ export function SalesStockBrowser({
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-1">
                             {row.brand ? (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-(--ink) bg-(--ink) px-2.5 py-0.5 text-[11px] font-semibold text-white">
-                                    <span className="text-[9px] font-medium uppercase tracking-wider opacity-60">Brand</span>
+                                <span className="inline-flex items-center gap-1 rounded-full border border-(--ink) bg-(--ink) px-2.5 py-0.5 text-[13px] font-semibold text-white">
+                                    <span className="text-[11px] font-medium uppercase tracking-wider opacity-60">Brand</span>
                                     {row.brand}
                                 </span>
                             ) : null}
                             {[row.pattern, row.country, row.lotYear && `Lot ${row.lotYear}`].filter(Boolean).map((chip) => (
-                                <span key={String(chip)} className="rounded-full bg-(--chip) px-2 py-0.5 text-[11px] font-medium">
+                                <span key={String(chip)} className="rounded-full bg-(--chip) px-2 py-0.5 text-[13px] font-medium">
                                     {chip}
                                 </span>
                             ))}
                         </div>
-                        {row.categoryName ? <p className="mt-1 text-[11px] text-(--ink-soft)">{row.categoryName}</p> : null}
+                        {row.categoryName ? <p className="mt-1 text-[13px] text-(--ink-soft)">{row.categoryName}</p> : null}
                     </div>
                 </div>
             ),
@@ -995,19 +1052,19 @@ export function SalesStockBrowser({
             render: (row) => (
                 <div>
                     <p className="font-medium">{row.location || "-"}</p>
-                    <p className="text-[11px] text-(--ink-soft)">{row.companyName || "-"}</p>
+                    <p className="text-[13px] text-(--ink-soft)">{row.companyName || "-"}</p>
 <div className="flex flex-wrap items-center gap-x-1.5">
                     {row.lotName ? (
-                        <span className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-[rgba(229,26,39,0.25)] bg-[rgba(229,26,39,0.08)] px-2.5 py-0.5 text-[11px] font-semibold text-(--brand)">
-                            <span className="text-[9px] font-medium uppercase tracking-wider opacity-70">Lot</span>
+                        <span className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-[rgba(229,26,39,0.25)] bg-[rgba(229,26,39,0.08)] px-2.5 py-0.5 text-[13px] font-semibold text-(--brand)">
+                            <span className="text-[11px] font-medium uppercase tracking-wider opacity-70">Lot</span>
                             {row.lotName}
                         </span>
                     ) : (
-                        <span className="mt-1.5 inline-flex rounded-full bg-(--chip) px-2.5 py-0.5 text-[11px] text-(--ink-soft)">No lot</span>
+                        <span className="mt-1.5 inline-flex rounded-full bg-(--chip) px-2.5 py-0.5 text-[13px] text-(--ink-soft)">No lot</span>
                     )}
                     {row.sku ? (
-                        <span className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-[rgba(15,23,42,0.2)] bg-[rgba(15,23,42,0.06)] px-2.5 py-0.5 text-[11px] font-semibold text-(--ink)">
-                            <span className="text-[9px] font-medium uppercase tracking-wider opacity-70">SKU</span>
+                        <span className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-[rgba(15,23,42,0.2)] bg-[rgba(15,23,42,0.06)] px-2.5 py-0.5 text-[13px] font-semibold text-(--ink)">
+                            <span className="text-[11px] font-medium uppercase tracking-wider opacity-70">SKU</span>
                             {row.sku}
                         </span>
                     ) : null}
@@ -1108,7 +1165,7 @@ export function SalesStockBrowser({
                     </div>
                     {query || draft ? null : <TypingPlaceholder />}
                     {draft.trim() ? (
-                        <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rounded-md bg-(--chip) px-2 py-0.5 text-[11px] text-(--ink-soft)">
+                        <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rounded-md bg-(--chip) px-2 py-0.5 text-[13px] text-(--ink-soft)">
                             Press Enter to search
                         </span>
                     ) : null}
@@ -1140,6 +1197,16 @@ export function SalesStockBrowser({
                                 </label>
                             );
                         })}
+                        <div className="mt-1 border-t border-(--line) pt-2">
+                            <button
+                                type="button"
+                                onClick={saveGroupDefault}
+                                disabled={groupIsDefault || (groupBy.length === 0 && savedGroupDefault === null)}
+                                className="w-full rounded-lg bg-(--chip) px-2 py-1.5 text-sm font-medium text-(--ink) hover:bg-(--line) disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                                {groupIsDefault ? "Saved as your default" : groupBy.length === 0 && savedGroupDefault !== null ? "Clear saved default" : "Save as default"}
+                            </button>
+                        </div>
                     </div>
                 </details>
                 {canFold ? (
@@ -1363,7 +1430,7 @@ export function SalesStockBrowser({
 
                     {view === "list" ? (
                         <div className="overflow-x-auto rounded-2xl border border-(--line) bg-(--card)">
-                            <table className="min-w-full border-collapse text-left text-xs">
+                            <table className="min-w-full border-collapse text-left text-sm">
                                 <thead className="bg-(--chip) text-(--ink-soft)">
                                     <tr>
                                         {columns.map((column) => (
@@ -1402,13 +1469,13 @@ export function SalesStockBrowser({
                                             <tr
                                                 key={mode === "parent" ? `group-${group.key}` : row.id}
                                                 onClick={mode === "parent" ? () => toggleGroup(group.key) : undefined}
-                                                className={`${mode === "parent" ? "cursor-pointer bg-(--chip)/40 hover:bg-(--chip)/70" : ""} ${mode === "child" ? "bg-white/60" : ""}`}
+                                                className={`${mode === "parent" ? "cursor-pointer bg-[rgba(229,26,39,0.09)] hover:bg-[rgba(229,26,39,0.15)]" : ""} ${mode === "child" ? "bg-white" : ""}`}
                                                 aria-expanded={mode === "parent" ? expanded.has(group.key) : undefined}
                                             >
                                                 {columns.map((column, index) => (
                                                     <td
                                                         key={column.label}
-                                                        className={`border border-(--line)/70 px-3 py-2.5 align-top ${mode === "child" && index === 0 ? "border-l-2 border-l-(--brand)/40" : ""}`}
+                                                        className={`border border-(--line)/70 px-3 py-2.5 align-top ${mode === "child" && index === 0 ? "border-l-4 border-l-(--brand)/40 pl-14" : ""} ${mode === "parent" && index === 0 ? "border-l-4 border-l-(--brand)" : ""}`}
                                                     >
                                                         {index === 0 ? (
                                                             // Every row reserves the same slot for the fold arrow, so the images line up.
@@ -1418,7 +1485,12 @@ export function SalesStockBrowser({
                                                                         <ChevronDown className={`h-4 w-4 text-(--ink-soft) transition ${expanded.has(group.key) ? "" : "-rotate-90"}`} aria-hidden="true" />
                                                                     ) : null}
                                                                 </span>
-                                                                <div className="min-w-0 flex-1">{column.render(row)}</div>
+                                                                <div className="min-w-0 flex-1">
+                                                                    {mode === "parent" ? (
+                                                                        <span className="mb-1 inline-flex rounded-full bg-(--brand) px-2 py-0.5 text-xs font-semibold text-white">{group.rows.length} locations</span>
+                                                                    ) : null}
+                                                                    {column.render(row)}
+                                                                </div>
                                                             </div>
                                                         ) : (
                                                             column.render(row)
@@ -1510,8 +1582,8 @@ export function SalesStockBrowser({
                                     </div>
                                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
                                         {row.brand ? (
-                                            <span className="inline-flex items-center gap-1 rounded-full border border-(--ink) bg-(--ink) px-2.5 py-0.5 text-[11px] font-semibold text-white">
-                                                <span className="text-[9px] font-medium uppercase tracking-wider opacity-60">Brand</span>
+                                            <span className="inline-flex items-center gap-1 rounded-full border border-(--ink) bg-(--ink) px-2.5 py-0.5 text-[13px] font-semibold text-white">
+                                                <span className="text-[11px] font-medium uppercase tracking-wider opacity-60">Brand</span>
                                                 {row.brand}
                                             </span>
                                         ) : null}
@@ -1527,20 +1599,20 @@ export function SalesStockBrowser({
                                     </p>
 <div className="flex flex-wrap items-center gap-x-1.5">
                                     {row.lotName ? (
-                                        <span className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-[rgba(229,26,39,0.25)] bg-[rgba(229,26,39,0.08)] px-2.5 py-0.5 text-[11px] font-semibold text-(--brand)">
-                                            <span className="text-[9px] font-medium uppercase tracking-wider opacity-70">Lot</span>
+                                        <span className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-[rgba(229,26,39,0.25)] bg-[rgba(229,26,39,0.08)] px-2.5 py-0.5 text-[13px] font-semibold text-(--brand)">
+                                            <span className="text-[11px] font-medium uppercase tracking-wider opacity-70">Lot</span>
                                             {row.lotName}
                                         </span>
                                     ) : null}
                                     {row.sku ? (
-                                        <span className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-[rgba(15,23,42,0.2)] bg-[rgba(15,23,42,0.06)] px-2.5 py-0.5 text-[11px] font-semibold text-(--ink)">
-                            <span className="text-[9px] font-medium uppercase tracking-wider opacity-70">SKU</span>
+                                        <span className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-[rgba(15,23,42,0.2)] bg-[rgba(15,23,42,0.06)] px-2.5 py-0.5 text-[13px] font-semibold text-(--ink)">
+                            <span className="text-[11px] font-medium uppercase tracking-wider opacity-70">SKU</span>
                             {row.sku}
                         </span>
                                     ) : null}
                                     </div>
                                     {folded ? (
-                                        <ul className="mt-2 space-y-1.5 rounded-xl bg-(--chip)/50 p-2 text-xs">
+                                        <ul className="mt-2 space-y-1.5 rounded-xl bg-(--chip)/50 p-2 text-sm">
                                             {group.rows.map((item) => (
                                                 <li key={item.id} className="flex items-center justify-between gap-2">
                                                     <span className="min-w-0 truncate" title={item.location}>
@@ -1554,49 +1626,49 @@ export function SalesStockBrowser({
 
                                     <div className="mt-3 grid grid-cols-3 gap-2 border-t border-(--line) pt-3 text-center">
                                         <div>
-                                            <p className="text-[11px] text-(--ink-soft)">Available</p>
+                                            <p className="text-[13px] text-(--ink-soft)">Available</p>
                                             <p className="text-base font-bold text-(--accent)">{formatQty(row.availableQty)}</p>
                                         </div>
                                         <div>
-                                            <p className="text-[11px] text-(--ink-soft)">On hand</p>
+                                            <p className="text-[13px] text-(--ink-soft)">On hand</p>
                                             <p className="text-base font-semibold">{formatQty(row.onHandQty)}</p>
                                         </div>
                                         <div>
-                                            <p className="text-[11px] text-(--ink-soft)">Reserved</p>
+                                            <p className="text-[13px] text-(--ink-soft)">Reserved</p>
                                             <p className="text-base font-semibold">{formatQty(row.reservedQty)}</p>
                                         </div>
                                         <div>
-                                            <p className="text-[11px] text-(--ink-soft)">Incoming</p>
+                                            <p className="text-[13px] text-(--ink-soft)">Incoming</p>
                                             <p className="text-sm">{formatQty(row.incomingQty)}</p>
                                         </div>
                                         <div>
-                                            <p className="text-[11px] text-(--ink-soft)">Forecasted</p>
+                                            <p className="text-[13px] text-(--ink-soft)">Forecasted</p>
                                             <p className="text-sm">{formatQty(row.forecastedQty)}</p>
                                         </div>
                                     </div>
 
                                     <div className="mt-3 grid grid-cols-3 gap-2 border-t border-(--line) pt-3 text-center">
                                         <div>
-                                            <p className="text-[11px] text-(--ink-soft)">Retail</p>
+                                            <p className="text-[13px] text-(--ink-soft)">Retail</p>
                                             <p className="text-sm font-semibold">{formatMoney(row.retailPrice)}</p>
                                         </div>
                                         <div>
-                                            <p className="text-[11px] text-(--ink-soft)">Wholesale</p>
+                                            <p className="text-[13px] text-(--ink-soft)">Wholesale</p>
                                             <p className="text-sm font-semibold">{formatMoney(row.wholesalePrice)}</p>
                                         </div>
                                         <div>
-                                            <p className="text-[11px] text-(--ink-soft)">Special</p>
+                                            <p className="text-[13px] text-(--ink-soft)">Special</p>
                                             <p className="text-sm font-semibold">{formatMoney(row.specialPrice)}</p>
                                         </div>
                                     </div>
                                     {showCosts ? (
                                         <div className="mt-3 grid grid-cols-2 gap-2 border-t border-(--line) pt-3 text-center">
                                             <div>
-                                                <p className="text-[11px] text-(--ink-soft)">Real cost (lot)</p>
+                                                <p className="text-[13px] text-(--ink-soft)">Real cost (lot)</p>
                                                 <p className="text-sm">{formatMoney(row.realCostLot)}</p>
                                             </div>
                                             <div>
-                                                <p className="text-[11px] text-(--ink-soft)">Lot avg cost</p>
+                                                <p className="text-[13px] text-(--ink-soft)">Lot avg cost</p>
                                                 <p className="text-sm">{formatMoney(row.lotAverageCost)}</p>
                                             </div>
                                         </div>
