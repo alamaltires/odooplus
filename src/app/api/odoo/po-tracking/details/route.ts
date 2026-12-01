@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getPoDetails, runWithCompanyIds } from "@/lib/server/odoo-client";
-import { getCompanyIdsFromRequest, getOdooCredentialsFromRequest } from "@/lib/server/auth-helpers";
+import { getCompanyIdsFromRequest, getOdooCredentialsFromRequest, getUserRoleFromRequest } from "@/lib/server/auth-helpers";
 
 export async function POST(request: Request) {
     try {
@@ -13,6 +13,10 @@ export async function POST(request: Request) {
         }
 
         const order = await runWithCompanyIds(companyIds, () => getPoDetails(credentials, orderId));
+        const role = await getUserRoleFromRequest(request);
+        if (role !== "admin" && role !== "purchase") {
+            return NextResponse.json({ order: { ...order, vendorName: "" } });
+        }
         return NextResponse.json({ order });
     } catch (error) {
         return NextResponse.json(

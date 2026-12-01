@@ -251,6 +251,8 @@ export default function PoTrackingPage() {
     const { role } = useAuth();
     // Prices in the PO modal are for purchasing and admins only.
     const canSeePrices = role === "purchase" || role === "admin";
+    // Vendor names are removed server-side for everyone else; this only tidies the screen.
+    const canSeeVendor = canSeePrices;
     const [orders, setOrders] = useState<PoTrackingOrder[]>([]);
     const [ordersLoading, setOrdersLoading] = useState(true);
     const [ordersError, setOrdersError] = useState<string | null>(null);
@@ -789,9 +791,11 @@ export default function PoTrackingPage() {
                                                 </span>
                                             ))}
                                         </div>
-                                        <p className="mt-0.5 text-sm text-(--ink-soft)">
-                                            {Array.from(new Set(group.orders.map((order) => order.vendorName))).join(", ")}
-                                        </p>
+                                        {canSeeVendor ? (
+                                            <p className="mt-0.5 text-sm text-(--ink-soft)">
+                                                {Array.from(new Set(group.orders.map((order) => order.vendorName))).join(", ")}
+                                            </p>
+                                        ) : null}
                                         <p className="mt-2 inline-flex items-center gap-2 rounded-lg bg-(--chip) px-2.5 py-1 text-sm">
                                             <span className="text-(--ink-soft)">B/L</span>
                                             <span className="font-semibold tracking-wide">{group.blNumber}</span>
@@ -1288,7 +1292,7 @@ export default function PoTrackingPage() {
                         onChange={(event) => setShipmentSort(event.target.value as ShipmentSort)}
                         className="rounded-xl border border-(--line) bg-white px-3 py-1.5 text-sm"
                     >
-                        {SHIPMENT_SORTS.map((option) => (
+                        {SHIPMENT_SORTS.filter((option) => canSeeVendor || option.key !== "vendor").map((option) => (
                             <option key={option.key} value={option.key}>
                                 {option.label}
                             </option>
@@ -1302,7 +1306,7 @@ export default function PoTrackingPage() {
                     <input
                         value={search}
                         onChange={(event) => setSearch(event.target.value)}
-                        placeholder="Search PO, vendor, brand, B/L, container, seal, destination, final destination or deliver to"
+                        placeholder={canSeeVendor ? "Search PO, vendor, brand, B/L, container, seal, destination, final destination or deliver to" : "Search PO, brand, B/L, container, seal, destination, final destination or deliver to"}
                         className="w-full rounded-xl border border-(--line) bg-white py-2 pl-9 pr-3 text-sm"
                     />
                 </div>
@@ -1440,7 +1444,7 @@ export default function PoTrackingPage() {
                                     <input
                                         value={mapListSearch}
                                         onChange={(event) => setMapListSearch(event.target.value)}
-                                        placeholder="Filter by PO, B/L, vendor, port"
+                                        placeholder={canSeeVendor ? "Filter by PO, B/L, vendor, port" : "Filter by PO, B/L, port"}
                                         className="w-full rounded-lg border border-(--line) bg-white py-1.5 pl-8 pr-2 text-xs"
                                     />
                                 </div>
@@ -1478,7 +1482,7 @@ export default function PoTrackingPage() {
                                                         title={onMap ? "Zoom to this shipment" : "Tick it to show it on the map"}
                                                     >
                                                         <span className="block truncate text-sm font-semibold">{item.title}</span>
-                                                        <span className="block truncate text-xs text-(--ink-soft)">{item.vendor}</span>
+                                                        {canSeeVendor ? <span className="block truncate text-xs text-(--ink-soft)">{item.vendor}</span> : null}
                                                     </button>
                                                     <p className="mt-0.5 truncate text-xs">
                                                         {item.origin.split(",")[0]} → {item.destination.split(",")[0]}
@@ -1660,7 +1664,7 @@ export default function PoTrackingPage() {
                         <div className="flex items-start justify-between gap-3 border-b border-(--line) px-5 py-4">
                             <div>
                                 <h2 className="font-display text-xl">{poModal.name}</h2>
-                                {poModal.data ? <p className="text-sm text-(--ink-soft)">{poModal.data.vendorName}</p> : null}
+                                {poModal.data && canSeeVendor ? <p className="text-sm text-(--ink-soft)">{poModal.data.vendorName}</p> : null}
                             </div>
                             <button type="button" onClick={() => setPoModal(null)} className="rounded-full border border-(--line) bg-white px-3 py-1 text-sm" aria-label="Close">
                                 Close

@@ -210,7 +210,7 @@ export function MyDocuments({ kind }: { kind: "orders" | "quotations" | "invoice
                     </div>
                 ) : null}
             </div>
-            {openOrder ? <OrderModal order={openOrder} onClose={() => setOpenOrder(null)} /> : null}
+            {openOrder ? <OrderModal order={openOrder} canConfirm onClose={() => setOpenOrder(null)} /> : null}
             {openInvoice ? <InvoiceModal invoice={openInvoice} onClose={() => setOpenInvoice(null)} /> : null}
         </div>
     );
@@ -421,11 +421,12 @@ export function OrderModal({
                 </div>
 
                 {canConfirm && data && (isQuotation || confirmError) ? (
+                    // A locked quotation can't be confirmed; only unlocked ones get the button.
                     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-(--line) bg-(--chip)/40 px-5 py-3">
                         <p className={`text-sm ${confirmError ? "text-red-600" : "text-(--ink-soft)"}`}>
-                            {confirmError ?? "This is still a quotation. Confirm it to turn it into a sales order."}
+                            {confirmError ?? (data.locked ? "This quotation is locked, so it can't be confirmed." : "This is still a quotation. Confirm it to turn it into a sales order.")}
                         </p>
-                        {isQuotation ? (
+                        {isQuotation && !data.locked ? (
                             <button
                                 type="button"
                                 onClick={() => void handleConfirm()}

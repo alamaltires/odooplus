@@ -14327,6 +14327,7 @@ export async function confirmMyOrder(
     if (before.stateCode !== "draft" && before.stateCode !== "sent") {
         throw new Error(`${before.name} is already ${before.state.toLowerCase()} and can't be confirmed.`);
     }
+    if (before.locked) throw new Error(`${before.name} is locked and can't be confirmed.`);
     const uid = await authenticate(credentials);
     const [order] = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "sale.order", "read", [[orderId]], { fields: ["company_id"] });
     const companyId = getRelationalId(order?.company_id);
@@ -14779,6 +14780,70 @@ export type MyProductHistoryRow = {
 };
 
 /** Every order line the signed-in user sold of one product (newest first), quotations included. */
+export type ProductIncomingShipment = {
+    orderId: number;
+    orderName: string;
+    orderedQty: number;
+    receivedQty: number;
+    openQty: number;
+    /** The PO line's expected arrival (Odoo "Expected Arrival"), empty when none is set. */
+    expectedDate: string;
+    deliverTo: string;
+    companyName: string;
+    /** Where the estimated arrival came from: the saved carrier tracking (by B/L) or the PO's own date. */
+    etaSource?: "tracking" | "po";
+    /** The tracked shipment has already reached its destination port / been delivered. */
+    arrived?: boolean;
+    blNumbers?: string[];
+};
+
+/** What confirmed purchase orders still owe us for one product, per order, with the expected arrival. */
+export async function getProductIncoming(credentials: OdooCredentials, productId: number): Promise<ProductIncomingShipment[]> {
+    const uid = await authenticate(credentials);
+    if (!Number.isFinite(productId) || productId <= 0) throw new Error("Invalid product.");
+    const lines = await searchReadAll(
+        credentials,
+        uid,
+        "purchase.order.line",
+        [["product_id", "=", productId], ["display_type", "=", false], ["order_id.state", "in", ["purchase", "done"]]],
+        ["order_id", "product_qty", "qty_received", "date_planned", "company_id"]
+    );
+    const open = lines.filter((line) => Number(line.product_qty ?? 0) - Number(line.qty_received ?? 0) > 1e-6);
+    if (open.length === 0) return [];
+    const orderIds = Array.from(new Set(open.map((line) => getRelationalId(line.order_id)).filter((id): id is number => !!id)));
+    const orders = await readInBatches(credentials, uid, "purchase.order", orderIds, ["id", "name", "picking_type_id", "date_planned"]);
+    const orderById = new Map(orders.map((order) => [Number(order.id), order]));
+
+    const byOrder = new Map<number, ProductIncomingShipment>();
+    for (const line of open) {
+        const orderId = getRelationalId(line.order_id);
+        if (!orderId) continue;
+        const order = orderById.get(orderId);
+        const existing = byOrder.get(orderId);
+        const ordered = Number(line.product_qty ?? 0);
+        const received = Number(line.qty_received ?? 0);
+        const expected = normalizeOdooDate(line.date_planned) || normalizeOdooDate(order?.date_planned);
+        if (existing) {
+            existing.orderedQty += ordered;
+            existing.receivedQty += received;
+            existing.openQty += ordered - received;
+            if (expected && (!existing.expectedDate || expected < existing.expectedDate)) existing.expectedDate = expected;
+        } else {
+            byOrder.set(orderId, {
+                orderId,
+                orderName: toDisplayString(order?.name) || getRelationalName(line.order_id),
+                orderedQty: ordered,
+                receivedQty: received,
+                openQty: ordered - received,
+                expectedDate: expected,
+                deliverTo: getRelationalName(order?.picking_type_id),
+                companyName: getRelationalName(line.company_id),
+            });
+        }
+    }
+    return Array.from(byOrder.values()).sort((a, b) => (a.expectedDate || "9999").localeCompare(b.expectedDate || "9999") || a.orderName.localeCompare(b.orderName));
+}
+
 export async function getMyProductHistory(credentials: OdooCredentials, productId: number): Promise<MyProductHistoryRow[]> {
     const uid = await authenticate(credentials);
     if (!Number.isFinite(productId) || productId <= 0) throw new Error("A valid product is required.");

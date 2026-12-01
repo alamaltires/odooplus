@@ -14,6 +14,8 @@ import {
     Loader2,
     Minus,
     Package,
+    AlarmClock,
+    Timer,
     Plus,
     Search,
     SlidersHorizontal,
@@ -38,6 +40,8 @@ import {
     type SalesStockRow,
     type MyProductHistoryRow,
     getMyProductHistory,
+    getProductIncoming,
+    type ProductIncomingShipment,
 } from "@/lib/client-odoo";
 import { Select2, type Select2Option } from "@/components/select2";
 import { OrderModal } from "@/components/my-documents";
@@ -193,6 +197,125 @@ function formatMoney(value: number | null) {
 }
 
 const HISTORY_STATE_LABEL: Record<string, string> = { draft: "Quotation", sent: "Quotation", sale: "Confirmed", done: "Done" };
+
+/** True when the expected arrival date is before today. */
+function isEtaPassed(date: string) {
+    if (!date) return false;
+    const parsed = new Date(date.includes("T") ? date : `${date.replace(" ", "T")}Z`);
+    if (Number.isNaN(parsed.getTime())) return false;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()) < today;
+}
+
+function formatEta(date: string) {
+    if (!date) return "Not set";
+    const parsed = new Date(date.includes("T") ? date : `${date.replace(" ", "T")}Z`);
+    return Number.isNaN(parsed.getTime()) ? date : parsed.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** The open purchase shipments behind a product's Incoming quantity, with the expected arrival of each. */
+function IncomingShipmentsModal({ row, onClose }: { row: SalesStockRow; onClose: () => void }) {
+    const [shipments, setShipments] = useState<ProductIncomingShipment[] | null>(null);
+    const [error, setError] = useState<string | null>(null);
+
+    useEffect(() => {
+        let cancelled = false;
+        getProductIncoming(row.productId)
+            .then((data) => {
+                if (!cancelled) setShipments(data.shipments);
+            })
+            .catch((err) => {
+                if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load the shipments.");
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [row.productId]);
+
+    useEffect(() => {
+        function onKeyDown(event: KeyboardEvent) {
+            if (event.key === "Escape") onClose();
+        }
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [onClose]);
+
+    const totalOpen = (shipments ?? []).reduce((sum, item) => sum + item.openQty, 0);
+    const nextEta = (shipments ?? []).find((item) => item.expectedDate)?.expectedDate ?? "";
+
+    return (
+        <div role="dialog" aria-modal="true" aria-label="Incoming shipments" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+            <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl border border-(--line) bg-(--card) shadow-xl" onClick={(event) => event.stopPropagation()}>
+                <div className="flex items-start justify-between gap-4 border-b border-(--line) p-5">
+                    <div className="min-w-0">
+                        <p className="flex items-center gap-1.5 text-xs text-(--ink-soft)">
+                            <Timer className="h-3.5 w-3.5" aria-hidden="true" /> Incoming shipments
+                        </p>
+                        <h2 className="truncate font-display text-xl">{row.productName}</h2>
+                        {shipments && shipments.length > 0 ? (
+                            <p className="mt-1 text-sm text-(--ink-soft)">
+                                {formatQty(totalOpen)} pcs on the way · next arrival {formatEta(nextEta)}
+                            </p>
+                        ) : null}
+                    </div>
+                    <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1.5 text-(--ink-soft) hover:bg-(--chip)">
+                        <X className="h-5 w-5" />
+                    </button>
+                </div>
+                <div className="overflow-auto p-5">
+                    {error ? (
+                        <p className="text-sm text-red-600">{error}</p>
+                    ) : shipments === null ? (
+                        <p className="flex items-center gap-2 text-sm text-(--ink-soft)">
+                            <Loader2 className="h-4 w-4 animate-spin" /> Loading shipments...
+                        </p>
+                    ) : shipments.length === 0 ? (
+                        <p className="py-8 text-center text-sm text-(--ink-soft)">No open purchase shipments were found for this product.</p>
+                    ) : (
+                        <table className="min-w-full text-sm">
+                            <thead className="bg-(--chip) text-left text-xs text-(--ink-soft)">
+                                <tr>
+                                    <th className="px-3 py-2 font-medium">Shipment (PO)</th>
+                                    <th className="px-3 py-2 text-right font-medium">Qty on the way</th>
+                                    <th className="px-3 py-2 text-right font-medium">Ordered</th>
+                                    <th className="px-3 py-2 text-right font-medium">Received</th>
+                                    <th className="px-3 py-2 font-medium">Est. arrival</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-(--line)">
+                                {shipments.map((item) => (
+                                    <tr key={item.orderId}>
+                                        <td className="px-3 py-2">
+                                            <p className="font-medium">{item.orderName}</p>
+                                        </td>
+                                        <td className="px-3 py-2 text-right font-semibold tabular-nums">{formatQty(item.openQty)}</td>
+                                        <td className="px-3 py-2 text-right tabular-nums text-(--ink-soft)">{formatQty(item.orderedQty)}</td>
+                                        <td className="px-3 py-2 text-right tabular-nums text-(--ink-soft)">{formatQty(item.receivedQty)}</td>
+                                        <td className="whitespace-nowrap px-3 py-2">
+                                            {isEtaPassed(item.expectedDate) && !item.arrived ? (
+                                                <span className="inline-flex items-center gap-1.5 font-semibold text-red-600" title="The estimated arrival date has passed">
+                                                    <AlarmClock className="h-4 w-4" aria-hidden="true" />
+                                                    {formatEta(item.expectedDate)}
+                                                    <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-700">Delayed</span>
+                                                </span>
+                                            ) : (
+                                                <>
+                                                    {formatEta(item.expectedDate)}
+                                                    {item.arrived ? <span className="ml-1.5 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">Arrived</span> : null}
+                                                </>
+                                            )}
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
+}
 
 /** Everything the signed-in user has sold of one product, in a popup. */
 function ProductHistoryModal({ row, onClose }: { row: SalesStockRow; onClose: () => void }) {
@@ -360,6 +483,7 @@ export function SalesStockBrowser({
     const uid = user?.uid ?? "";
     const searchInputRef = useRef<HTMLInputElement>(null);
     const [historyRow, setHistoryRow] = useState<SalesStockRow | null>(null);
+    const [incomingRow, setIncomingRow] = useState<SalesStockRow | null>(null);
     const groupMenuRef = useRef<HTMLDetailsElement>(null);
 
     // The Group by menu closes when you click anywhere else (or press Escape).
@@ -1000,8 +1124,25 @@ export function SalesStockBrowser({
             return next;
         });
 
+    // A little ship next to a non-zero Incoming quantity opens the shipment breakdown.
+    const shipButton = (row: SalesStockRow) =>
+        row.incomingQty && row.incomingQty > 0 ? (
+            <button
+                type="button"
+                onClick={(event) => {
+                    event.stopPropagation();
+                    setIncomingRow(row);
+                }}
+                className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-(--brand)/30 bg-[rgba(229,26,39,0.06)] text-(--brand) transition hover:bg-[rgba(229,26,39,0.14)]"
+                aria-label="Incoming shipments and arrival dates"
+                title="Incoming shipments and arrival dates"
+            >
+                <Timer className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+        ) : null;
+
     // Related fields share a column (stacked on two or three lines) so the whole row fits without sideways scrolling.
-    const pair = (label: string, value: React.ReactNode) => (
+    const pair = (label: React.ReactNode, value: React.ReactNode) => (
         <div className="flex items-baseline justify-between gap-3 whitespace-nowrap">
             <span className="text-xs uppercase tracking-wide text-(--ink-soft)">{label}</span>
             <span className="tabular-nums">{value}</span>
@@ -1086,7 +1227,7 @@ export function SalesStockBrowser({
             label: "Incoming",
             render: (row) => (
                 <div className="min-w-24">
-                    {pair("Incoming", formatQty(row.incomingQty))}
+                    {pair(<span className="inline-flex items-center gap-1.5">Incoming{shipButton(row)}</span>, formatQty(row.incomingQty))}
                     {pair("Forecast", formatQty(row.forecastedQty))}
                 </div>
             ),
@@ -1465,17 +1606,37 @@ export function SalesStockBrowser({
                                             );
                                         }
                                         const group = entry.group;
+                                        // A folded product and its location lines read as one rounded card: soft ring, brand accent bar on the left.
+                                        const ring = "rgba(229,26,39,0.32)";
+                                        const groupEdge = (row: SalesStockRow, mode: "single" | "parent" | "child", side: "left" | "right" | "mid"): React.CSSProperties | undefined => {
+                                            if (mode === "single") return undefined;
+                                            const isLast = mode === "parent" ? !expanded.has(group.key) : group.rows[group.rows.length - 1].id === row.id;
+                                            const shadows: string[] = [];
+                                            if (mode === "parent") shadows.push(`inset 0 1.5px 0 ${ring}`);
+                                            if (isLast) shadows.push(`inset 0 -1.5px 0 ${ring}`);
+                                            if (side === "left") shadows.push("inset 4px 0 0 var(--brand)");
+                                            if (side === "right") shadows.push(`inset -1.5px 0 0 ${ring}`);
+                                            const radius = 14;
+                                            return {
+                                                boxShadow: shadows.join(", "),
+                                                borderTopLeftRadius: side === "left" && mode === "parent" ? radius : undefined,
+                                                borderTopRightRadius: side === "right" && mode === "parent" ? radius : undefined,
+                                                borderBottomLeftRadius: side === "left" && isLast ? radius : undefined,
+                                                borderBottomRightRadius: side === "right" && isLast ? radius : undefined,
+                                            };
+                                        };
                                         const renderRow = (row: SalesStockRow, mode: "single" | "parent" | "child") => (
                                             <tr
                                                 key={mode === "parent" ? `group-${group.key}` : row.id}
                                                 onClick={mode === "parent" ? () => toggleGroup(group.key) : undefined}
-                                                className={`${mode === "parent" ? "cursor-pointer bg-(--chip)/40 hover:bg-(--chip)/70" : ""} ${mode === "child" ? "bg-white/60" : ""}`}
+                                                className={`${mode === "parent" ? "cursor-pointer bg-[rgba(229,26,39,0.06)] transition-colors hover:bg-[rgba(229,26,39,0.11)]" : ""} ${mode === "child" ? "bg-white/60" : ""}`}
                                                 aria-expanded={mode === "parent" ? expanded.has(group.key) : undefined}
                                             >
                                                 {columns.map((column, index) => (
                                                     <td
                                                         key={column.label}
-                                                        className={`border border-(--line)/70 px-3 py-2.5 ${index === 0 ? "align-middle" : "align-top"} ${mode === "child" && index === 0 ? "border-l-2 border-l-(--brand)/40 pl-14" : ""}`}
+                                                        className={`border border-(--line)/70 px-3 py-2.5 ${index === 0 ? "align-middle" : "align-top"} ${mode === "child" && index === 0 ? "pl-14" : ""}`}
+                                                        style={groupEdge(row, mode, index === 0 ? "left" : "mid")}
                                                     >
                                                         {index === 0 ? (
                                                             // Every row reserves the same slot for the fold arrow, so the images line up.
@@ -1494,7 +1655,7 @@ export function SalesStockBrowser({
                                                         )}
                                                     </td>
                                                 ))}
-                                                <td className="border border-(--line)/70 px-3 py-2.5 align-top" onClick={(event) => event.stopPropagation()}>
+                                                <td className="border border-(--line)/70 px-3 py-2.5 align-top" style={groupEdge(row, mode, "mid")} onClick={(event) => event.stopPropagation()}>
                                                     {mode === "parent" ? (
                                                         <button
                                                             type="button"
@@ -1509,7 +1670,7 @@ export function SalesStockBrowser({
                                                         renderCartControl(row)
                                                     )}
                                                 </td>
-                                                <td className="border border-(--line)/70 px-3 py-2.5 align-top" onClick={(event) => event.stopPropagation()}>
+                                                <td className="border border-(--line)/70 px-3 py-2.5 align-top" style={groupEdge(row, mode, "right")} onClick={(event) => event.stopPropagation()}>
                                                     <div className="flex items-center gap-1.5">
                                                     <button
                                                         type="button"
@@ -1635,7 +1796,7 @@ export function SalesStockBrowser({
                                             <p className="text-base font-semibold">{formatQty(row.reservedQty)}</p>
                                         </div>
                                         <div>
-                                            <p className="text-[13px] text-(--ink-soft)">Incoming</p>
+                                            <p className="flex items-center gap-1.5 text-[13px] text-(--ink-soft)">Incoming{shipButton(row)}</p>
                                             <p className="text-sm">{formatQty(row.incomingQty)}</p>
                                         </div>
                                         <div>
@@ -2010,6 +2171,7 @@ export function SalesStockBrowser({
                     </div>
                 </div>
             ) : null}
+            {incomingRow ? <IncomingShipmentsModal row={incomingRow} onClose={() => setIncomingRow(null)} /> : null}
             {historyRow ? <ProductHistoryModal row={historyRow} onClose={() => setHistoryRow(null)} /> : null}
         </div>
     );

@@ -1298,6 +1298,24 @@ export type MyProductHistoryRow = {
     currency: string;
 };
 
+export type ProductIncomingShipment = {
+    orderId: number;
+    orderName: string;
+    orderedQty: number;
+    receivedQty: number;
+    openQty: number;
+    expectedDate: string;
+    deliverTo: string;
+    companyName: string;
+    etaSource?: "tracking" | "po";
+    arrived?: boolean;
+    blNumbers?: string[];
+};
+
+export function getProductIncoming(productId: number) {
+    return post<{ shipments: ProductIncomingShipment[] }>("/api/odoo/product-incoming", { productId });
+}
+
 export function getMyProductHistory(productId: number) {
     return post<{ rows: MyProductHistoryRow[] }>("/api/odoo/my-product-history", { productId });
 }
