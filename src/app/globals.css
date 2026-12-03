@@ -75,3 +75,110 @@ body {
     background-position: -200% 0;
   }
 }
+
+/* ---------- Mobile only (phones). Nothing here applies at 768px and wider. ---------- */
+@media (max-width: 767px) {
+  html,
+  body {
+    max-width: 100%;
+    overflow-x: clip;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  /* 16px inputs stop iOS Safari from zooming the page when a field is focused. */
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+
+  /* Comfortable tap targets for the small icon buttons and chips. */
+  button,
+  [role="button"],
+  summary {
+    touch-action: manipulation;
+  }
+
+  /* Scrollable tables: smooth touch scrolling that doesn't drag the page, and fading edges that hint there is more. */
+  .overflow-x-auto,
+  .overflow-auto {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+  .overflow-x-auto {
+    background-image:
+      linear-gradient(to right, #fff 30%, rgba(255, 255, 255, 0)),
+      linear-gradient(to left, #fff 30%, rgba(255, 255, 255, 0)),
+      linear-gradient(to right, rgba(18, 34, 53, 0.18), rgba(18, 34, 53, 0)),
+      linear-gradient(to left, rgba(18, 34, 53, 0.18), rgba(18, 34, 53, 0));
+    background-position: left center, right center, left center, right center;
+    background-repeat: no-repeat;
+    background-size: 2.5rem 100%, 2.5rem 100%, 0.9rem 100%, 0.9rem 100%;
+    background-attachment: local, local, scroll, scroll;
+  }
+
+  /* Tables that would need sideways scrolling become stacked cards (see ResponsiveTables). */
+  table[data-cards] {
+    display: block;
+    min-width: 0 !important;
+    width: 100% !important;
+    border: 0 !important;
+  }
+  table[data-cards] thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  table[data-cards] tbody,
+  table[data-cards] tfoot {
+    display: block;
+    border: 0 !important;
+  }
+  table[data-cards] tr {
+    display: block;
+    margin: 0 0 0.75rem;
+    border: 1px solid var(--line) !important;
+    border-radius: 0.9rem;
+    overflow: hidden;
+    box-shadow: 0 4px 14px rgba(18, 34, 53, 0.06);
+  }
+  table[data-cards] tr:not([class*="bg-"]) {
+    background-color: var(--card);
+  }
+  table[data-cards] td {
+    display: block;
+    width: auto !important;
+    max-width: none !important;
+    padding: 0.55rem 0.9rem !important;
+    border: 0 !important;
+    border-top: 1px solid rgba(236, 212, 214, 0.7) !important;
+    text-align: left !important;
+    white-space: normal !important;
+  }
+  table[data-cards] td:first-child {
+    border-top: 0 !important;
+    background-color: var(--chip);
+    font-weight: 600;
+  }
+  table[data-cards] td::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 0.15rem;
+    font-size: 0.7rem;
+    font-weight: 500;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--ink-soft);
+  }
+  table[data-cards] td:first-child::before,
+  table[data-cards] td[data-label=""]::before,
+  table[data-cards] td:not([data-label])::before,
+  table[data-cards] td[data-span]::before {
+    display: none;
+  }
+  table[data-cards] td:empty {
+    display: none;
+  }
+}

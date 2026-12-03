@@ -1402,6 +1402,12 @@ export function getInvoiceDetails(invoiceId: number) {
     return post<{ invoice: MyInvoiceDetails }>("/api/odoo/invoice-detail", { invoiceId });
 }
 
+export type QuotationLineEdit = { lineId: number; quantity?: number; priceUnit?: number; discount?: number; remove?: boolean };
+
+export function updateMyQuotationLines(orderId: number, edits: QuotationLineEdit[]) {
+    return post<{ order: MyOrderDetails }>("/api/odoo/my-order-update", { orderId, edits });
+}
+
 export function confirmMyOrder(orderId: number) {
     return post<{ order: MyOrderDetails }>("/api/odoo/my-order-confirm", { orderId });
 }

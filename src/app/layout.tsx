@@ -3,6 +3,8 @@ import { Space_Grotesk, Manrope } from "next/font/google";
 import "./globals.css";
 import { Providers } from "@/components/providers";
 import { ServiceWorkerRegister } from "@/components/service-worker-register";
+import { InstallPrompt } from "@/components/install-prompt";
+import { ResponsiveTables } from "@/components/responsive-tables";
 
 const spaceGrotesk = Space_Grotesk({
   variable: "--font-display",
@@ -41,6 +43,8 @@ export default function RootLayout({
     >
       <body suppressHydrationWarning className="min-h-full flex flex-col">
         <ServiceWorkerRegister />
+        <InstallPrompt />
+        <ResponsiveTables />
         <Providers>{children}</Providers>
       </body>
     </html>

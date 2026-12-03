@@ -14336,6 +14336,65 @@ export async function confirmMyOrder(
     return getMyOrderDetails(credentials, orderId, options);
 }
 
+export type QuotationLineEdit = {
+    lineId: number;
+    quantity?: number;
+    priceUnit?: number;
+    discount?: number;
+    remove?: boolean;
+};
+
+/** Changes quantity / unit price / discount of lines (or removes them) on one of the user's own unlocked quotations. */
+export async function updateMyQuotationLines(
+    credentials: OdooCredentials,
+    orderId: number,
+    edits: QuotationLineEdit[],
+    options: { includeUnassigned?: boolean; tagFilter?: CustomerTagFilter } = {}
+): Promise<MyOrderDetails> {
+    // Same ownership / customer-tag checks as viewing the order.
+    const before = await getMyOrderDetails(credentials, orderId, options);
+    if (before.stateCode !== "draft" && before.stateCode !== "sent") {
+        throw new Error(`${before.name} is already ${before.state.toLowerCase()} and can't be edited.`);
+    }
+    if (before.locked) throw new Error(`${before.name} is locked and can't be edited.`);
+    const ownLineIds = new Set(before.lines.filter((line) => line.kind === "product").map((line) => line.id));
+    const uid = await authenticate(credentials);
+    const [order] = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "sale.order", "read", [[orderId]], { fields: ["company_id"] });
+    const companyId = getRelationalId(order?.company_id);
+    const context = companyId ? { allowed_company_ids: [companyId], force_company: companyId } : {};
+
+    const removals: number[] = [];
+    for (const edit of edits) {
+        if (!ownLineIds.has(edit.lineId)) throw new Error("A line to edit does not belong to this quotation.");
+        if (edit.remove) {
+            removals.push(edit.lineId);
+            continue;
+        }
+        const values: Record<string, number> = {};
+        if (edit.quantity !== undefined) {
+            if (!Number.isFinite(edit.quantity) || edit.quantity <= 0) throw new Error("Quantities must be above zero (remove the line instead).");
+            values.product_uom_qty = edit.quantity;
+        }
+        if (edit.priceUnit !== undefined) {
+            if (!Number.isFinite(edit.priceUnit) || edit.priceUnit < 0) throw new Error("Unit prices can't be negative.");
+            values.price_unit = edit.priceUnit;
+        }
+        if (edit.discount !== undefined) {
+            if (!Number.isFinite(edit.discount) || edit.discount < 0 || edit.discount > 100) throw new Error("Discount must be between 0 and 100.");
+            values.discount = edit.discount;
+        }
+        if (Object.keys(values).length > 0) {
+            await executeKw<unknown>(credentials, uid, "sale.order.line", "write", [[edit.lineId], values], { context });
+        }
+    }
+    if (removals.length > 0) {
+        const remaining = before.lines.filter((line) => line.kind === "product" && !removals.includes(line.id));
+        if (remaining.length === 0) throw new Error("A quotation needs at least one line. Cancel the quotation in Odoo instead.");
+        await executeKw<unknown>(credentials, uid, "sale.order.line", "unlink", [removals], { context });
+    }
+    return getMyOrderDetails(credentials, orderId, options);
+}
+
 export type MyInvoiceDetails = {
     id: number;
     name: string;

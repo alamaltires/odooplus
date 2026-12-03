@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
     CheckCircle2,
     ChevronDown,
@@ -13,7 +13,9 @@ import {
     History,
     Loader2,
     Minus,
+    Check,
     Package,
+    Pencil,
     AlarmClock,
     Timer,
     Plus,
@@ -67,6 +69,8 @@ type CartLine = {
     availableQty: number;
     retailPrice: number | null;
     qty: number;
+    /** Unit price typed in the cart; empty = use the customer's pricelist price from Odoo. */
+    priceUnit?: number | null;
 };
 
 /** One of the user's carts. It is shown as its customer's name once one is chosen, otherwise as its number. */
@@ -206,6 +210,19 @@ function isEtaPassed(date: string) {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()) < today;
+}
+
+/** True on phone-width screens (false while rendering on the server). */
+function useIsMobile() {
+    return useSyncExternalStore(
+        (listener) => {
+            const media = window.matchMedia("(max-width: 767px)");
+            media.addEventListener("change", listener);
+            return () => media.removeEventListener("change", listener);
+        },
+        () => window.matchMedia("(max-width: 767px)").matches,
+        () => false
+    );
 }
 
 function formatEta(date: string) {
@@ -484,6 +501,10 @@ export function SalesStockBrowser({
     const searchInputRef = useRef<HTMLInputElement>(null);
     const [historyRow, setHistoryRow] = useState<SalesStockRow | null>(null);
     const [incomingRow, setIncomingRow] = useState<SalesStockRow | null>(null);
+    const isMobile = useIsMobile();
+    // The cart line whose unit price is being typed; the price field stays tucked away until the small pencil is used.
+    const [priceEditId, setPriceEditId] = useState<number | null>(null);
+    const [priceDraft, setPriceDraft] = useState("");
     const groupMenuRef = useRef<HTMLDetailsElement>(null);
 
     // The Group by menu closes when you click anywhere else (or press Escape).
@@ -757,6 +778,21 @@ export function SalesStockBrowser({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [trimmed, canSearch, smartFilters, searchKey]);
 
+    // On a phone, once a search has finished: close the keyboard and bring the results to the top of the screen.
+    const resultsRef = useRef<HTMLDivElement>(null);
+    const wasLoadingRef = useRef(false);
+    useEffect(() => {
+        if (loading) {
+            wasLoadingRef.current = true;
+            return;
+        }
+        if (!wasLoadingRef.current) return;
+        wasLoadingRef.current = false;
+        if (window.innerWidth >= 768) return;
+        (document.activeElement as HTMLElement | null)?.blur?.();
+        window.setTimeout(() => resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 120);
+    }, [loading]);
+
     // Pattern pictures are requested only for the rows that have scrolled into view (batched).
     const [visiblePatterns, setVisiblePatterns] = useState<Set<number>>(new Set());
     const markPatternVisible = useCallback((id: number) => {
@@ -821,7 +857,7 @@ export function SalesStockBrowser({
     const cartByQuantId = useMemo(() => new Map((activeCart?.lines ?? []).map((line) => [line.quantId, line])), [activeCart]);
     const viewedLines = viewedCart?.lines ?? [];
     const viewedCount = viewedLines.reduce((sum, line) => sum + line.qty, 0);
-    const viewedRetailTotal = viewedLines.reduce((sum, line) => sum + (line.retailPrice ?? 0) * line.qty, 0);
+    const viewedRetailTotal = viewedLines.reduce((sum, line) => sum + (typeof line.priceUnit === "number" ? line.priceUnit : line.retailPrice ?? 0) * line.qty, 0);
     const badgeCount = (activeCart ?? null) ? (activeCart?.lines ?? []).reduce((sum, line) => sum + line.qty, 0) : carts.reduce((sum, cart) => sum + cart.lines.reduce((inner, line) => inner + line.qty, 0), 0);
 
     function updateCart(id: string, patch: Partial<Cart>) {
@@ -909,6 +945,14 @@ export function SalesStockBrowser({
         }
     }
 
+    function setCartLinePrice(quantId: number, raw: string) {
+        if (!viewedCart) return;
+        const value = raw.trim() === "" ? null : Math.max(0, Number(raw));
+        updateCart(viewedCart.id, {
+            lines: viewedCart.lines.map((line) => (line.quantId === quantId ? { ...line, priceUnit: value !== null && Number.isFinite(value) ? value : null } : line)),
+        });
+    }
+
     function setCartLineQty(quantId: number, qty: number) {
         if (!viewedCart) return;
         updateCart(viewedCart.id, {
@@ -953,6 +997,7 @@ export function SalesStockBrowser({
                     companyId: line.companyId,
                     quantId: line.quantId,
                     lotName: line.lotName,
+                    priceUnit: typeof line.priceUnit === "number" && line.priceUnit >= 0 ? line.priceUnit : undefined,
                     description: line.lotName ? `${line.productName}\nLot: ${line.lotName}` : undefined,
                 })),
             });
@@ -977,6 +1022,148 @@ export function SalesStockBrowser({
         } catch {
             // Clipboard can be blocked; nothing else to do.
         }
+    }
+
+    // Phone layout for the list view: one clear card per product instead of a wide table.
+    function renderMobileList() {
+        const stat = (label: React.ReactNode, value: React.ReactNode, tone = "") => (
+            <div className="min-w-0 text-center">
+                <p className="truncate text-xs text-(--ink-soft)">{label}</p>
+                <p className={`text-base font-semibold tabular-nums ${tone}`}>{value}</p>
+            </div>
+        );
+        const actions = (row: SalesStockRow) => (
+            <div className="flex items-center gap-2">
+                <button type="button" onClick={() => setHistoryRow(row)} className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-(--line) bg-white text-(--ink-soft)" aria-label="My order history of this product">
+                    <History className="h-5 w-5" aria-hidden="true" />
+                </button>
+                <button type="button" onClick={() => onRequestFromRow(row)} className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-(--line) bg-white text-(--ink-soft)" aria-label="Request a different size, pattern or quantity">
+                    <MessageSquarePlus className="h-5 w-5" aria-hidden="true" />
+                </button>
+            </div>
+        );
+        return (
+            <div className="space-y-3">
+                {displayItems.map((entry) => {
+                    if (entry.kind === "header") {
+                        return (
+                            <button
+                                key={entry.key}
+                                type="button"
+                                onClick={() => toggleSection(entry.key)}
+                                aria-expanded={!collapsedSections.has(entry.key)}
+                                className="flex w-full items-center gap-2 rounded-xl border border-(--line) bg-(--chip) px-3 py-2.5 text-left text-sm"
+                                style={{ marginLeft: entry.depth * 12, width: `calc(100% - ${entry.depth * 12}px)` }}
+                            >
+                                <ChevronDown className={`h-4 w-4 shrink-0 text-(--ink-soft) transition ${collapsedSections.has(entry.key) ? "-rotate-90" : ""}`} aria-hidden="true" />
+                                <span className="min-w-0 truncate font-semibold">{entry.label}</span>
+                                <span className="shrink-0 text-(--ink-soft)">
+                                    {entry.count} · {formatQty(entry.available)}
+                                </span>
+                            </button>
+                        );
+                    }
+                    const group = entry.group;
+                    const folded = group.rows.length > 1;
+                    const row = folded ? group.summary : group.rows[0];
+                    const open = expanded.has(group.key);
+                    return (
+                        <article key={group.key} className={`overflow-hidden rounded-2xl border bg-(--card) shadow-[0_6px_18px_rgba(8,23,41,0.06)] ${folded ? "border-(--brand)/40" : "border-(--line)"}`}>
+                            <div className="p-3.5">
+                                <div className="flex items-start gap-3">
+                                    {renderPatternImage(row, "thumb")}
+                                    <div className="min-w-0 flex-1">
+                                        <div className="flex items-start justify-between gap-2">
+                                            <h3 className="text-[15px] font-bold leading-snug">{row.productName}</h3>
+                                            <button type="button" onClick={() => void copyName(row)} className="shrink-0 p-1 text-(--ink-soft)" aria-label="Copy name">
+                                                {copiedId === row.id ? <CheckCircle2 className="h-4 w-4 text-(--accent)" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
+                                            </button>
+                                        </div>
+                                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                            {row.brand ? <span className="rounded-full bg-(--ink) px-2.5 py-0.5 text-xs font-semibold text-white">{row.brand}</span> : null}
+                                            {[row.pattern, row.country, row.lotYear && `Lot ${row.lotYear}`].filter(Boolean).map((chip) => (
+                                                <span key={String(chip)} className="rounded-full bg-(--chip) px-2.5 py-0.5 text-xs font-medium">{chip}</span>
+                                            ))}
+                                            {!folded && row.lotName ? (
+                                                <span className="rounded-full border border-[rgba(229,26,39,0.25)] bg-[rgba(229,26,39,0.08)] px-2.5 py-0.5 text-xs font-semibold text-(--brand)">Lot {row.lotName}</span>
+                                            ) : null}
+                                            {row.sku ? <span className="rounded-full border border-[rgba(15,23,42,0.2)] bg-[rgba(15,23,42,0.06)] px-2.5 py-0.5 text-xs font-semibold">{row.sku}</span> : null}
+                                        </div>
+                                        {!folded && (row.location || row.companyName) ? (
+                                            <p className="mt-1.5 text-xs text-(--ink-soft)">{[row.location, row.companyName].filter(Boolean).join(" · ")}</p>
+                                        ) : null}
+                                    </div>
+                                </div>
+
+                                <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl bg-(--chip)/60 px-2 py-2.5">
+                                    {stat("Available", formatQty(row.availableQty), "text-(--accent)")}
+                                    {stat("On hand", formatQty(row.onHandQty))}
+                                    {stat("Reserved", formatQty(row.reservedQty))}
+                                </div>
+                                <div className="mt-2 grid grid-cols-2 gap-2 px-1 text-sm">
+                                    <p className="flex items-center gap-1.5 text-(--ink-soft)">
+                                        Incoming <span className="font-semibold text-(--ink)">{formatQty(row.incomingQty)}</span>
+                                        {shipButton(row)}
+                                    </p>
+                                    <p className="text-right text-(--ink-soft)">
+                                        Forecast <span className="font-semibold text-(--ink)">{formatQty(row.forecastedQty)}</span>
+                                    </p>
+                                </div>
+
+                                <div className="mt-2.5 grid grid-cols-3 gap-2 border-t border-(--line) pt-2.5">
+                                    {stat("Retail", formatMoney(row.retailPrice))}
+                                    {stat("Wholesale", formatMoney(row.wholesalePrice))}
+                                    {stat("Special", formatMoney(row.specialPrice))}
+                                </div>
+                                {showCosts ? (
+                                    <div className="mt-2 grid grid-cols-2 gap-2 border-t border-(--line) pt-2.5">
+                                        {stat("Real cost (lot)", formatMoney(row.realCostLot))}
+                                        {stat("Lot avg cost", formatMoney(row.lotAverageCost))}
+                                    </div>
+                                ) : null}
+
+                                <div className="mt-3 flex items-center justify-between gap-2 border-t border-(--line) pt-3">
+                                    {folded ? (
+                                        <button
+                                            type="button"
+                                            onClick={() => toggleGroup(group.key)}
+                                            aria-expanded={open}
+                                            className="inline-flex h-10 items-center gap-2 rounded-xl bg-(--brand) px-4 text-sm font-semibold text-white"
+                                        >
+                                            <ChevronDown className={`h-4 w-4 transition ${open ? "rotate-180" : ""}`} aria-hidden="true" />
+                                            {group.rows.length} locations
+                                        </button>
+                                    ) : (
+                                        renderCartControl(row)
+                                    )}
+                                    {actions(row)}
+                                </div>
+                            </div>
+
+                            {folded && open ? (
+                                <ul className="divide-y divide-(--line) border-t border-(--line) bg-(--chip)/50">
+                                    {group.rows.map((item) => (
+                                        <li key={item.id} className="flex items-center justify-between gap-3 px-3.5 py-3">
+                                            <div className="min-w-0">
+                                                <p className="truncate text-sm font-semibold">{item.location || "-"}</p>
+                                                <p className="truncate text-xs text-(--ink-soft)">
+                                                    {[item.companyName, item.lotName && `Lot ${item.lotName}`].filter(Boolean).join(" · ")}
+                                                </p>
+                                                <p className="text-sm">
+                                                    <span className="font-bold text-(--accent)">{formatQty(item.availableQty)}</span>
+                                                    <span className="text-xs text-(--ink-soft)"> available</span>
+                                                </p>
+                                            </div>
+                                            {renderCartControl(item)}
+                                        </li>
+                                    ))}
+                                </ul>
+                            ) : null}
+                        </article>
+                    );
+                })}
+            </div>
+        );
     }
 
     function renderCartControl(row: SalesStockRow) {
@@ -1296,6 +1483,8 @@ export function SalesStockBrowser({
                                 if (event.key === "Enter") {
                                     event.preventDefault();
                                     commitDraft();
+                                    // On a phone, hide the keyboard so the results are visible.
+                                    if (window.innerWidth < 768) event.currentTarget.blur();
                                 } else if (event.key === "Backspace" && !draft && tags.length > 0) {
                                     removeTag(tags.length - 1);
                                 }
@@ -1399,7 +1588,7 @@ export function SalesStockBrowser({
                 <button
                     type="button"
                     onClick={() => setCartOpen(true)}
-                    className="relative inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-(--brand) px-4 py-2.5 text-sm font-medium text-white"
+                    className="relative inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-(--brand) px-4 py-2.5 text-sm font-medium text-white max-sm:fixed max-sm:bottom-[max(1rem,env(safe-area-inset-bottom))] max-sm:right-4 max-sm:z-30 max-sm:rounded-full max-sm:px-5 max-sm:py-3 max-sm:shadow-xl"
                 >
                     <ShoppingCart className="h-4 w-4" aria-hidden="true" />
                     Cart
@@ -1436,10 +1625,12 @@ export function SalesStockBrowser({
                     others={created}
                     onSwitch={setOpenCreatedId}
                     canConfirm
+                    canEdit
                     onClose={() => setOpenCreatedId(null)}
                 />
             ) : null}
 
+            <div ref={resultsRef} className="scroll-mt-16" />
             {error ? <p className="text-sm text-red-600">{error}</p> : null}
             {!error && rows.length > 0 && unresolvedShown.length > 0 ? (
                 <p className="text-xs text-(--ink-soft)">
@@ -1569,7 +1760,9 @@ export function SalesStockBrowser({
                         </div>
                     </div>
 
-                    {view === "list" ? (
+                    {view === "list" && isMobile ? (
+                        renderMobileList()
+                    ) : view === "list" ? (
                         <div className="overflow-x-auto rounded-2xl border border-(--line) bg-(--card)">
                             <table className="min-w-full border-collapse text-left text-sm">
                                 <thead className="bg-(--chip) text-(--ink-soft)">
@@ -2094,6 +2287,86 @@ export function SalesStockBrowser({
                                             </div>
                                             <span className="text-xs text-(--ink-soft)">of {formatQty(line.availableQty)} available</span>
                                         </div>
+                                        {(() => {
+                                            const overridden = typeof line.priceUnit === "number";
+                                            const unit = overridden ? (line.priceUnit as number) : line.retailPrice;
+                                            const commit = () => {
+                                                setCartLinePrice(line.quantId, priceDraft);
+                                                setPriceEditId(null);
+                                            };
+                                            return (
+                                                <div className="mt-3 rounded-lg bg-(--chip)/50 px-3 py-2">
+                                                    <div className="flex items-center justify-between gap-3">
+                                                        <span className="text-xs font-medium text-(--ink-soft)">Unit price</span>
+                                                        {priceEditId === line.quantId ? (
+                                                            <div className="flex items-center gap-1.5">
+                                                                <div className="flex items-center overflow-hidden rounded-lg border border-(--brand)/60 bg-white shadow-sm ring-2 ring-(--brand)/15">
+                                                                    <input
+                                                                        type="number"
+                                                                        min={0}
+                                                                        step="any"
+                                                                        inputMode="decimal"
+                                                                        autoFocus
+                                                                        value={priceDraft}
+                                                                        onChange={(event) => setPriceDraft(event.target.value)}
+                                                                        onKeyDown={(event) => {
+                                                                            if (event.key === "Enter") commit();
+                                                                            if (event.key === "Escape") setPriceEditId(null);
+                                                                        }}
+                                                                        placeholder="0.00"
+                                                                        className="w-24 bg-transparent px-2.5 py-1.5 text-right text-sm font-semibold tabular-nums text-(--ink) outline-none"
+                                                                        aria-label="Unit price"
+                                                                    />
+                                                                </div>
+                                                                <button type="button" onClick={commit} className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-(--brand) text-white shadow-sm transition hover:brightness-110" aria-label="Apply price" title="Apply">
+                                                                    <Check className="h-4 w-4" aria-hidden="true" />
+                                                                </button>
+                                                                <button type="button" onClick={() => setPriceEditId(null)} className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-(--line) bg-white text-(--ink-soft) transition hover:bg-(--chip)" aria-label="Cancel" title="Cancel">
+                                                                    <X className="h-4 w-4" aria-hidden="true" />
+                                                                </button>
+                                                            </div>
+                                                        ) : (
+                                                            <div className="flex items-center gap-1.5">
+                                                                <span className="text-sm font-semibold tabular-nums text-(--ink)">{unit === null ? "Per pricelist" : formatMoney(unit)}</span>
+                                                                {overridden ? (
+                                                                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">Custom</span>
+                                                                ) : unit !== null ? (
+                                                                    <span className="text-[11px] text-(--ink-soft)">retail</span>
+                                                                ) : null}
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        setPriceDraft(unit === null ? "" : String(unit));
+                                                                        setPriceEditId(line.quantId);
+                                                                    }}
+                                                                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-(--ink-soft)/60 transition hover:bg-white hover:text-(--ink)"
+                                                                    aria-label="Change unit price"
+                                                                    title="Change unit price"
+                                                                >
+                                                                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                                                                </button>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                    {unit !== null ? (
+                                                        <div className="mt-1 flex items-center justify-between text-xs text-(--ink-soft)">
+                                                            <span>
+                                                                {formatQty(line.qty)} × {formatMoney(unit)}
+                                                                {overridden ? (
+                                                                    <>
+                                                                        {" · "}
+                                                                        <button type="button" onClick={() => setCartLinePrice(line.quantId, "")} className="text-(--brand) hover:underline">
+                                                                            Reset to pricelist
+                                                                        </button>
+                                                                    </>
+                                                                ) : null}
+                                                            </span>
+                                                            <span className="text-sm font-semibold text-(--ink)">{formatMoney(unit * line.qty)}</span>
+                                                        </div>
+                                                    ) : null}
+                                                </div>
+                                            );
+                                        })()}
                                     </div>
                                 ))
                             )}
@@ -2104,7 +2377,7 @@ export function SalesStockBrowser({
                                 <div className="flex items-center justify-between text-sm">
                                     <span className="text-(--ink-soft)">{viewedCount} item{viewedCount === 1 ? "" : "s"}</span>
                                     {viewedRetailTotal > 0 ? (
-                                        <span className="font-medium">Est. at retail: {formatMoney(viewedRetailTotal)}</span>
+                                        <span className="font-medium">Est. total: {formatMoney(viewedRetailTotal)}</span>
                                     ) : null}
                                 </div>
                                 {submitError ? <p className="text-sm text-red-600">{submitError}</p> : null}
