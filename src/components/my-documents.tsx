@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Lock, LockOpen, Search, X } from "lucide-react";
-import { confirmMyOrder, getMyDocuments, getMyInvoiceDetails, getMyOrderDetails, updateMyQuotationLines, type MyDocumentRow, type MyInvoiceDetails, type MyOrderDetails } from "@/lib/client-odoo";
+import { Lock, LockOpen, Pencil, Search, Truck, X } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { handOffToCart } from "@/lib/cart-handoff";
+import { confirmMyOrder, getMyDocuments, getMyInvoiceDetails, getMyOrderDetails, getQuotationForCart, type MyDocumentRow, type MyInvoiceDetails, type MyOrderDetails } from "@/lib/client-odoo";
 
 const PAGE_SIZE = 30;
 
@@ -241,16 +243,15 @@ export function OrderModal({
     onClose: () => void;
     /** Shows a Confirm button while the order is still a quotation. */
     canConfirm?: boolean;
-    /** Lets the user change quantity / unit price / discount of an unlocked quotation's lines. */
+    /** Shows an Edit in cart button that loads an unlocked quotation into the Fast Order cart. */
     canEdit?: boolean;
     /** Other orders that were created together, shown as tabs. */
     others?: Array<{ id: number; name: string }>;
     onSwitch?: (id: number) => void;
 }) {
-    const [editing, setEditing] = useState(false);
-    const [saving, setSaving] = useState(false);
+    const router = useRouter();
+    const [openingCart, setOpeningCart] = useState(false);
     const [editError, setEditError] = useState<string | null>(null);
-    const [drafts, setDrafts] = useState<Record<number, { qty: string; price: string; disc: string; remove: boolean }>>({});
     const [confirming, setConfirming] = useState(false);
     const [confirmError, setConfirmError] = useState<string | null>(null);
     const [data, setData] = useState<MyOrderDetails | null>(null);
@@ -290,57 +291,24 @@ export function OrderModal({
             setConfirming(false);
         }
     }
-    function startEditing() {
-        if (!data) return;
-        setEditError(null);
-        setDrafts(
-            Object.fromEntries(
-                data.lines
-                    .filter((line) => line.kind === "product")
-                    .map((line) => [line.id, { qty: String(line.quantity), price: String(line.priceUnit), disc: String(line.discount || 0), remove: false }])
-            )
-        );
-        setEditing(true);
-    }
-
-    async function saveEdits() {
-        if (!data) return;
-        const edits = data.lines
-            .filter((line) => line.kind === "product")
-            .flatMap((line) => {
-                const draft = drafts[line.id];
-                if (!draft) return [];
-                if (draft.remove) return [{ lineId: line.id, remove: true }];
-                const qty = Number(draft.qty);
-                const price = Number(draft.price);
-                const disc = Number(draft.disc || 0);
-                const change: { lineId: number; quantity?: number; priceUnit?: number; discount?: number } = { lineId: line.id };
-                if (qty !== line.quantity) change.quantity = qty;
-                if (price !== line.priceUnit) change.priceUnit = price;
-                if (disc !== (line.discount || 0)) change.discount = disc;
-                return Object.keys(change).length > 1 ? [change] : [];
-            });
-        if (edits.length === 0) {
-            setEditing(false);
-            return;
-        }
-        setSaving(true);
+    /** Loads the quotation into the Fast Order cart, where it can be changed and saved back under the same number. */
+    async function editInCart() {
+        setOpeningCart(true);
         setEditError(null);
         try {
-            const result = await updateMyQuotationLines(order.id, edits);
-            setData(result.order);
-            setEditing(false);
-        } catch (saveFailure) {
-            setEditError(saveFailure instanceof Error ? saveFailure.message : "Failed to save the changes.");
-        } finally {
-            setSaving(false);
+            const { quotation } = await getQuotationForCart(order.id);
+            handOffToCart(quotation);
+            router.push("/product-requests");
+            onClose();
+        } catch (failure) {
+            setEditError(failure instanceof Error ? failure.message : "Failed to open the quotation in the cart.");
+            setOpeningCart(false);
         }
     }
 
-    const setDraft = (lineId: number, patch: Partial<{ qty: string; price: string; disc: string; remove: boolean }>) =>
-        setDrafts((current) => ({ ...current, [lineId]: { ...current[lineId], ...patch } }));
-
     const isQuotation = data ? data.stateCode === "draft" || data.stateCode === "sent" : false;
+    // An unlocked confirmed order can be changed in the cart too (it just can't be confirmed again).
+    const isEditable = data ? isQuotation || data.stateCode === "sale" : false;
 
     const currency = data?.currencyCode ?? "";
     return (
@@ -414,7 +382,6 @@ export function OrderModal({
                                             <th className="px-3 py-2 text-right font-medium">Unit price</th>
                                             <th className="px-3 py-2 text-right font-medium">Disc. %</th>
                                             <th className="px-3 py-2 text-right font-medium">Subtotal</th>
-                                            {editing ? <th className="px-3 py-2" /> : null}
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -431,46 +398,35 @@ export function OrderModal({
                                                     </td>
                                                 </tr>
                                             ) : (
-                                                <tr key={line.id} className={`border-t border-(--line)/70 align-top ${editing && drafts[line.id]?.remove ? "bg-red-50 opacity-60" : ""}`}>
+                                                <tr key={line.id} className={`border-t border-(--line)/70 align-top`}>
                                                     <td className="px-3 py-2">
                                                         <p className="font-medium">{line.productName || line.description}</p>
                                                         {line.productName && line.description && line.description !== line.productName ? (
                                                             <p className="mt-0.5 whitespace-pre-line text-xs text-(--ink-soft)">{line.description.replace(line.productName, "").trim()}</p>
                                                         ) : null}
+                                                        {line.route ? (
+                                                            <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-(--chip) px-2 py-0.5 text-[11px] font-medium text-(--ink-soft)">
+                                                                <Truck className="h-3 w-3" aria-hidden="true" />
+                                                                {line.route}
+                                                            </p>
+                                                        ) : null}
                                                     </td>
                                                     <td className="px-3 py-2 text-right tabular-nums">
-                                                        {editing && drafts[line.id] ? (
-                                                            <input type="number" min={1} step="any" value={drafts[line.id].qty} onChange={(event) => setDraft(line.id, { qty: event.target.value })} className="w-20 rounded-lg border border-(--line) px-2 py-1 text-right" aria-label="Quantity" />
-                                                        ) : (
-                                                            line.quantity.toLocaleString("en-US", { maximumFractionDigits: 2 })
-                                                        )}
+                                                        {line.quantity.toLocaleString("en-US", { maximumFractionDigits: 2 })}
                                                     </td>
                                                     <td className="px-3 py-2 text-right tabular-nums">{line.delivered === null ? "-" : line.delivered.toLocaleString("en-US", { maximumFractionDigits: 2 })}</td>
                                                     <td className="px-3 py-2 text-right tabular-nums">{line.invoiced === null ? "-" : line.invoiced.toLocaleString("en-US", { maximumFractionDigits: 2 })}</td>
                                                     <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
-                                                        {editing && drafts[line.id] ? (
-                                                            <input type="number" min={0} step="any" value={drafts[line.id].price} onChange={(event) => setDraft(line.id, { price: event.target.value })} className="w-24 rounded-lg border border-(--line) px-2 py-1 text-right" aria-label="Unit price" />
-                                                        ) : (
-                                                            money(line.priceUnit, "")
-                                                        )}
+                                                        {money(line.priceUnit, "")}
                                                     </td>
                                                     <td className="px-3 py-2 text-right tabular-nums">
-                                                        {editing && drafts[line.id] ? (
-                                                            <input type="number" min={0} max={100} step="any" value={drafts[line.id].disc} onChange={(event) => setDraft(line.id, { disc: event.target.value })} className="w-16 rounded-lg border border-(--line) px-2 py-1 text-right" aria-label="Discount percent" />
-                                                        ) : line.discount ? (
+                                                        {line.discount ? (
                                                             line.discount.toLocaleString("en-US", { maximumFractionDigits: 2 })
                                                         ) : (
                                                             "-"
                                                         )}
                                                     </td>
                                                     <td className="whitespace-nowrap px-3 py-2 text-right font-medium tabular-nums">{money(line.subtotal, "")}</td>
-                                                    {editing ? (
-                                                        <td className="px-3 py-2 text-right">
-                                                            <button type="button" onClick={() => setDraft(line.id, { remove: !drafts[line.id]?.remove })} className="text-xs font-medium text-red-600 hover:underline">
-                                                                {drafts[line.id]?.remove ? "Undo" : "Remove"}
-                                                            </button>
-                                                        </td>
-                                                    ) : null}
                                                 </tr>
                                             )
                                         )}
@@ -505,38 +461,24 @@ export function OrderModal({
                     ) : null}
                 </div>
 
-                {(canConfirm || canEdit) && data && (isQuotation || confirmError) ? (
+                {(canConfirm || canEdit) && data && (isEditable || confirmError) ? (
                     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-(--line) bg-(--chip)/40 px-5 py-3">
                         <p className={`text-sm ${confirmError || editError ? "text-red-600" : "text-(--ink-soft)"}`}>
-                            {editing
-                                ? editError ?? "Editing quotation lines. Prices and discounts are saved to Odoo."
-                                : confirmError ?? (data.locked ? "This quotation is locked, so it can't be edited or confirmed." : "This is still a quotation. Confirm it to turn it into a sales order.")}
+                            {editError ?? confirmError ?? (data.locked ? "This order is locked, so it can't be edited or confirmed." : isQuotation ? "This is still a quotation. Edit it in the cart, or confirm it to turn it into a sales order." : "This order is confirmed. You can still edit it in the cart while it is unlocked.")}
                         </p>
-                        {isQuotation && !data.locked ? (
+                        {isEditable && !data.locked ? (
                             <div className="flex items-center gap-2">
-                                {editing ? (
-                                    <>
-                                        <button type="button" onClick={() => setEditing(false)} disabled={saving} className="rounded-xl border border-(--line) bg-white px-4 py-2.5 text-sm font-medium text-(--ink-soft)">
-                                            Cancel
-                                        </button>
-                                        <button type="button" onClick={() => void saveEdits()} disabled={saving} className="rounded-xl bg-(--brand) px-4 py-2.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-70">
-                                            {saving ? "Saving..." : "Save changes"}
-                                        </button>
-                                    </>
-                                ) : (
-                                    <>
-                                        {canEdit ? (
-                                            <button type="button" onClick={startEditing} className="rounded-xl border border-(--line) bg-white px-4 py-2.5 text-sm font-medium text-(--ink) hover:bg-(--chip)">
-                                                Edit lines
-                                            </button>
-                                        ) : null}
-                                        {canConfirm ? (
-                                            <button type="button" onClick={() => void handleConfirm()} disabled={confirming} className="rounded-xl bg-(--brand) px-4 py-2.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-70">
-                                                {confirming ? "Confirming..." : "Confirm Sales Order"}
-                                            </button>
-                                        ) : null}
-                                    </>
-                                )}
+                                {canEdit ? (
+                                    <button type="button" onClick={() => void editInCart()} disabled={openingCart || confirming} className="inline-flex items-center gap-1.5 rounded-xl border border-(--line) bg-white px-4 py-2.5 text-sm font-medium text-(--ink) hover:bg-(--chip) disabled:cursor-not-allowed disabled:opacity-70">
+                                        <Pencil className="h-4 w-4" aria-hidden="true" />
+                                        {openingCart ? "Opening..." : "Edit in cart"}
+                                    </button>
+                                ) : null}
+                                {canConfirm && isQuotation ? (
+                                    <button type="button" onClick={() => void handleConfirm()} disabled={confirming || openingCart} className="rounded-xl bg-(--brand) px-4 py-2.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-70">
+                                        {confirming ? "Confirming..." : "Confirm Sales Order"}
+                                    </button>
+                                ) : null}
                             </div>
                         ) : null}
                     </div>

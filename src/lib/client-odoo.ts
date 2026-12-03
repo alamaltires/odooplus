@@ -1345,6 +1345,8 @@ export type MyOrderDetails = {
         kind: "product" | "section" | "note";
         productName: string;
         description: string;
+        /** The saved route (Odoo's route_id) of the line. */
+        route: string;
         quantity: number;
         delivered: number | null;
         invoiced: number | null;
@@ -1402,10 +1404,29 @@ export function getInvoiceDetails(invoiceId: number) {
     return post<{ invoice: MyInvoiceDetails }>("/api/odoo/invoice-detail", { invoiceId });
 }
 
-export type QuotationLineEdit = { lineId: number; quantity?: number; priceUnit?: number; discount?: number; remove?: boolean };
+export type QuotationForCart = {
+    orderId: number;
+    orderName: string;
+    customerId: number;
+    customerName: string;
+    invoicingType: "" | "cash" | "credit";
+    companyId: number | null;
+    companyName: string;
+    lines: Array<{ lineId: number; productId: number; productName: string; lotName: string; quantity: number; priceUnit: number }>;
+};
 
-export function updateMyQuotationLines(orderId: number, edits: QuotationLineEdit[]) {
-    return post<{ order: MyOrderDetails }>("/api/odoo/my-order-update", { orderId, edits });
+/** One of the user's own unlocked quotations, ready to be loaded into the cart. */
+export function getQuotationForCart(orderId: number) {
+    return post<{ quotation: QuotationForCart }>("/api/odoo/quotation-for-cart", { orderId });
+}
+
+/** Saves the cart onto the existing quotation (it keeps its number). `lineId` marks a line already on the order. */
+export function saveQuotationFromCart(input: {
+    orderId: number;
+    invoicingType?: "cash" | "credit";
+    lines: Array<{ lineId?: number; productId: number; quantity: number; companyId: number | null; quantId?: number; lotName?: string; priceUnit?: number; description?: string }>;
+}) {
+    return post<{ order: MyOrderDetails; warnings: string[] }>("/api/odoo/quotation-save", input);
 }
 
 export function confirmMyOrder(orderId: number) {

@@ -28,6 +28,7 @@ import {
 import { useAuth } from "@/lib/auth-context";
 import {
     createSalesQuotation,
+    saveQuotationFromCart,
     getCustomers,
     getLotNames,
     getPatternImages,
@@ -47,6 +48,7 @@ import {
 } from "@/lib/client-odoo";
 import { Select2, type Select2Option } from "@/components/select2";
 import { OrderModal } from "@/components/my-documents";
+import { CART_HANDOFF_EVENT, CART_HANDOFF_KEY, type CartHandoff } from "@/lib/cart-handoff";
 
 const MIN_SEARCH_QUERY_LENGTH = 2;
 /** 0 = show every matching line on one page (capped at ALL_LIMIT). */
@@ -71,6 +73,8 @@ type CartLine = {
     qty: number;
     /** Unit price typed in the cart; empty = use the customer's pricelist price from Odoo. */
     priceUnit?: number | null;
+    /** Set on a line that is already on the quotation being edited. */
+    orderLineId?: number;
 };
 
 /** One of the user's carts. It is shown as its customer's name once one is chosen, otherwise as its number. */
@@ -81,10 +85,13 @@ type Cart = {
     customerName: string;
     /** Odoo's invoicing type for the order; carts saved before this existed have none. */
     invoicingType?: "" | "cash" | "credit";
+    /** Set when the cart holds an existing quotation being edited: saving updates it instead of creating a new one. */
+    editOrderId?: number;
+    editOrderName?: string;
     lines: CartLine[];
 };
 
-const cartLabel = (cart: Cart) => cart.customerName.trim() || String(cart.num);
+const cartLabel = (cart: Cart) => cart.editOrderName || cart.customerName.trim() || String(cart.num);
 const newCartId = () => `cart-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 /** The smallest cart number not used yet (1, 2, 3...). */
 function nextCartNum(carts: Cart[]) {
@@ -635,6 +642,49 @@ export function SalesStockBrowser({
         if (cartLoaded) writeStorage(CARTS_STORAGE_KEY, carts);
     }, [carts, cartLoaded]);
 
+    // A quotation sent here with "Edit in cart" becomes its own cart (reopening the same quotation replaces that cart).
+    useEffect(() => {
+        if (!cartLoaded) return;
+        function takeHandoff() {
+            let handoff: CartHandoff | null = null;
+            try {
+                const raw = window.localStorage.getItem(CART_HANDOFF_KEY);
+                if (raw) handoff = JSON.parse(raw) as CartHandoff;
+                window.localStorage.removeItem(CART_HANDOFF_KEY);
+            } catch {
+                return;
+            }
+            if (!handoff || !Array.isArray(handoff.lines)) return;
+            const incoming = handoff;
+            const id = newCartId();
+            setCarts((current) => {
+                const others = current.filter((cart) => cart.editOrderId !== incoming.editOrderId);
+                // The empty starter cart is not kept next to the quotation.
+                const kept = others.filter((cart) => cart.lines.length > 0 || cart.customerId);
+                return [
+                    ...kept,
+                    {
+                        id,
+                        num: nextCartNum(kept),
+                        customerId: incoming.customerId,
+                        customerName: incoming.customerName,
+                        invoicingType: incoming.invoicingType,
+                        editOrderId: incoming.editOrderId,
+                        editOrderName: incoming.editOrderName,
+                        lines: incoming.lines,
+                    },
+                ];
+            });
+            setActiveCartId(id);
+            setViewedCartId(id);
+            setSubmitError(null);
+            setCartOpen(true);
+        }
+        takeHandoff();
+        window.addEventListener(CART_HANDOFF_EVENT, takeHandoff);
+        return () => window.removeEventListener(CART_HANDOFF_EVENT, takeHandoff);
+    }, [cartLoaded]);
+
 
     function changeView(next: ViewMode) {
         setView(next);
@@ -959,7 +1009,7 @@ export function SalesStockBrowser({
             lines: viewedCart.lines
                 .map((line) =>
                     line.quantId === quantId
-                        ? { ...line, qty: Math.min(Math.max(0, Math.floor(qty)), Math.max(0, Math.floor(line.availableQty))) }
+                        ? { ...line, qty: line.orderLineId ? Math.max(0, Math.floor(qty)) : Math.min(Math.max(0, Math.floor(qty)), Math.max(0, Math.floor(line.availableQty))) }
                         : line
                 )
                 .filter((line) => line.qty > 0),
@@ -1009,6 +1059,42 @@ export function SalesStockBrowser({
             deleteCart(viewedCart.id);
         } catch (createError) {
             setSubmitError(createError instanceof Error ? createError.message : "Failed to create the sales order.");
+        } finally {
+            setSubmitting(false);
+        }
+    }
+
+    // Saves the cart back onto the quotation it came from (same number, new / changed / removed lines).
+    async function handleSaveQuotation() {
+        setSubmitError(null);
+        if (!viewedCart?.editOrderId) return;
+        if (!viewedCart.invoicingType) {
+            setInvoicingMissing(true);
+            return;
+        }
+        setSubmitting(true);
+        try {
+            const result = await saveQuotationFromCart({
+                orderId: viewedCart.editOrderId,
+                invoicingType: viewedCart.invoicingType,
+                lines: viewedCart.lines.map((line) => ({
+                    lineId: line.orderLineId,
+                    productId: line.productId,
+                    quantity: line.qty,
+                    companyId: line.companyId,
+                    quantId: line.orderLineId ? undefined : line.quantId,
+                    lotName: line.lotName,
+                    priceUnit: typeof line.priceUnit === "number" && line.priceUnit >= 0 ? line.priceUnit : undefined,
+                    description: line.orderLineId ? undefined : line.lotName ? `${line.productName}\nLot: ${line.lotName}` : undefined,
+                })),
+            });
+            setCreated([{ id: result.order.id, name: result.order.name, companyName: result.order.companyName }]);
+            setCreateWarnings(result.warnings ?? []);
+            setOpenCreatedId(result.order.id);
+            setCartOpen(false);
+            deleteCart(viewedCart.id);
+        } catch (saveError) {
+            setSubmitError(saveError instanceof Error ? saveError.message : "Failed to save the changes.");
         } finally {
             setSubmitting(false);
         }
@@ -2194,6 +2280,12 @@ export function SalesStockBrowser({
                                     Customer <span className="text-(--brand)" aria-hidden="true">*</span>
                                     <span className="text-xs font-normal text-(--ink-soft)">required &middot; names this cart</span>
                                 </span>
+                                {viewedCart.editOrderId ? (
+                                    <div className="rounded-xl border border-(--line) bg-white px-3 py-2 text-sm">
+                                        <span className="font-medium">{viewedCart.customerName}</span>
+                                        <span className="ml-2 text-xs text-(--ink-soft)">Editing {viewedCart.editOrderName}</span>
+                                    </div>
+                                ) : (
                                 <div className={`rounded-xl ${customerMissing && !viewedCart.customerId ? "ring-2 ring-red-500" : ""}`}>
                                     <Select2
                                         value={viewedCart.customerId}
@@ -2209,6 +2301,7 @@ export function SalesStockBrowser({
                                         placeholder="Select a customer"
                                     />
                                 </div>
+                                )}
                                 {customerMissing && !viewedCart.customerId ? <span className="mt-1 block text-xs text-red-600">Choose the customer before creating the sales order.</span> : null}
                             </label>
 
@@ -2269,7 +2362,7 @@ export function SalesStockBrowser({
                                                 <input
                                                     type="number"
                                                     min={1}
-                                                    max={Math.floor(line.availableQty)}
+                                                    max={line.orderLineId ? undefined : Math.floor(line.availableQty)}
                                                     value={line.qty}
                                                     onChange={(event) => setCartLineQty(line.quantId, Number(event.target.value))}
                                                     className="w-14 border-x border-(--line) py-1 text-center text-sm"
@@ -2277,7 +2370,7 @@ export function SalesStockBrowser({
                                                 />
                                                 <button
                                                     type="button"
-                                                    disabled={line.qty >= Math.floor(line.availableQty)}
+                                                    disabled={!line.orderLineId && line.qty >= Math.floor(line.availableQty)}
                                                     onClick={() => setCartLineQty(line.quantId, line.qty + 1)}
                                                     className="px-2 py-1 disabled:opacity-40"
                                                     aria-label="Increase quantity"
@@ -2285,7 +2378,7 @@ export function SalesStockBrowser({
                                                     <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                                                 </button>
                                             </div>
-                                            <span className="text-xs text-(--ink-soft)">of {formatQty(line.availableQty)} available</span>
+                                            <span className="text-xs text-(--ink-soft)">{line.orderLineId ? "on this quotation" : `of ${formatQty(line.availableQty)} available`}</span>
                                         </div>
                                         {(() => {
                                             const overridden = typeof line.priceUnit === "number";
@@ -2331,7 +2424,7 @@ export function SalesStockBrowser({
                                                                 {overridden ? (
                                                                     <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">Custom</span>
                                                                 ) : unit !== null ? (
-                                                                    <span className="text-[11px] text-(--ink-soft)">retail</span>
+                                                                    <span className="text-[11px] text-(--ink-soft)">{line.orderLineId ? "on order" : "retail"}</span>
                                                                 ) : null}
                                                                 <button
                                                                     type="button"
@@ -2352,7 +2445,7 @@ export function SalesStockBrowser({
                                                         <div className="mt-1 flex items-center justify-between text-xs text-(--ink-soft)">
                                                             <span>
                                                                 {formatQty(line.qty)} × {formatMoney(unit)}
-                                                                {overridden ? (
+                                                                {overridden && !line.orderLineId ? (
                                                                     <>
                                                                         {" · "}
                                                                         <button type="button" onClick={() => setCartLinePrice(line.quantId, "")} className="text-(--brand) hover:underline">
@@ -2384,11 +2477,11 @@ export function SalesStockBrowser({
                                 <div className="flex items-center gap-2">
                                     <button
                                         type="button"
-                                        onClick={() => void handleCreateQuotation()}
+                                        onClick={() => void (viewedCart.editOrderId ? handleSaveQuotation() : handleCreateQuotation())}
                                         disabled={submitting}
                                         className="flex-1 rounded-xl bg-(--brand) px-4 py-2.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                                     >
-                                        {submitting ? "Creating..." : "Create Sales Order"}
+                                        {viewedCart.editOrderId ? (submitting ? "Saving..." : "Save Changes") : submitting ? "Creating..." : "Create Sales Order"}
                                     </button>
                                     <button
                                         type="button"

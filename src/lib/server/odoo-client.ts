@@ -3038,6 +3038,98 @@ async function findSaleRoute(credentials: OdooCredentials, uid: number, routeMod
 
 const errorLine = (error: unknown) => (error instanceof Error ? error.message.split("\n").filter(Boolean).slice(0, 2).join(" ") : "failed");
 
+/** Prepares what is needed to add cart lines to an order (lot and route lookups, cached) and returns the writer for one line. */
+async function makeQuotationLineWriter(credentials: OdooCredentials, uid: number, lines: SalesQuotationLine[], warnings: string[]) {
+    let sources = new Map<number, QuantSource>();
+    try {
+        sources = await readQuantSources(credentials, uid, lines.map((line) => Number(line.quantId)));
+    } catch (error) {
+        warnings.push(`Could not read the stock rows (lot / location): ${errorLine(error)}`);
+    }
+    const lineMeta = await getModelFieldsMeta(credentials, uid, "sale.order.line").catch(() => ({} as Record<string, OdooFieldMeta>));
+
+    // Field names are fixed (lot_id, route_id, invoicing_type); the lot model comes from the field's own definition.
+    const lotRelation = String(lineMeta.lot_id?.relation || "stock.lot");
+    const routeModel = String(lineMeta.route_id?.relation || "stock.route");
+    const routeCache = new Map<string, { id: number; name: string } | null>();
+    const lotCache = new Map<string, number | null>();
+
+    return async (orderId: number, line: SalesQuotationLine, context: Record<string, unknown>) => {
+        const source = sources.get(Number(line.quantId));
+        const lineId = await executeKw<number>(
+            credentials,
+            uid,
+            "sale.order.line",
+            "create",
+            [{
+                order_id: orderId,
+                product_id: line.productId,
+                product_uom_qty: line.quantity,
+                ...(typeof line.priceUnit === "number" && Number.isFinite(line.priceUnit) ? { price_unit: line.priceUnit } : {}),
+                ...(line.description ? { name: line.description } : {}),
+            }],
+            { context }
+        );
+        const label = line.lotName || String(line.productId);
+
+        // Lot: the picked stock row's lot; otherwise looked up by name for this product.
+        let lotId = source?.lotId ?? null;
+        const lotName = (source?.lotName || line.lotName || "").trim();
+        if (!lotId && lotName) {
+            const key = `${line.productId}|${lotName}`;
+            if (!lotCache.has(key)) {
+                const found = await executeKw<Array<{ id: number }>>(credentials, uid, lotRelation, "search_read", [[["name", "=", lotName], ["product_id", "=", line.productId]]], { fields: ["id"], limit: 1 }).catch(() => []);
+                lotCache.set(key, found[0]?.id ?? null);
+            }
+            lotId = lotCache.get(key) ?? null;
+        }
+        // Route that matches the stock location.
+        let route: { id: number; name: string } | null = null;
+        if (source) {
+            const key = `${source.warehouseId}|${source.locationName}`;
+            if (!routeCache.has(key)) {
+                routeCache.set(key, await findSaleRoute(credentials, uid, routeModel, source).catch(() => null));
+            }
+            route = routeCache.get(key) ?? null;
+            if (!route) warnings.push(`No sale route matches the stock location "${source.locationName}".`);
+        }
+
+        const wanted: Array<[string, unknown]> = [];
+        if (lotId) wanted.push(["lot_id", lotId]);
+        else warnings.push(`No lot found in Odoo for "${label}".`);
+        if (route) wanted.push(["route_id", route.id]);
+        for (const [field, value] of wanted) {
+            try {
+                await executeKw<boolean>(credentials, uid, "sale.order.line", "write", [[lineId], { [field]: value }], { context });
+                const [saved] = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "sale.order.line", "read", [[lineId]], { fields: [field], context });
+                if (!saved?.[field]) warnings.push(`${field} on "${label}" was written but Odoo cleared it again.`);
+            } catch (error) {
+                warnings.push(`Could not set ${field} on "${label}": ${errorLine(error)}`);
+            }
+        }
+    };
+}
+
+/** The value Odoo expects on `invoicing_type` for "cash" / "credit" (a selection key, or a linked record). */
+async function resolveInvoicingValue(credentials: OdooCredentials, uid: number, wanted: "cash" | "credit" | undefined, warnings: string[]): Promise<unknown> {
+    if (!wanted) return undefined;
+    const orderMeta = await getModelFieldsMeta(credentials, uid, "sale.order").catch(() => ({} as Record<string, OdooFieldMeta>));
+    let invoicingValue: unknown;
+    const meta = orderMeta.invoicing_type;
+    if (meta?.type === "selection") {
+        invoicingValue = (meta.selection ?? []).find(([key, label]) => String(key).toLowerCase() === wanted || String(label).toLowerCase() === wanted)?.[0]
+            ?? (meta.selection ?? []).find(([key, label]) => `${key} ${label}`.toLowerCase().includes(wanted))?.[0];
+    } else if (meta?.type === "many2one" && meta.relation) {
+        const found = await executeKw<Array<[number, string]>>(credentials, uid, meta.relation, "name_search", [wanted], { limit: 1 }).catch(() => []);
+        invoicingValue = found[0]?.[0];
+    } else {
+        invoicingValue = wanted;
+    }
+    if (!meta) warnings.push("The order has no invoicing_type field in this Odoo (it will be tried anyway).");
+    else if (!invoicingValue) warnings.push(`No "${wanted}" value found for invoicing_type.`);
+    return invoicingValue;
+}
+
 /**
  * Creates one draft quotation (`sale.order`) per company present in the cart —
  * an Odoo sale order belongs to a single company, so a cart spanning several
@@ -3062,38 +3154,8 @@ export async function createSalesQuotations(
         linesByCompany.set(key, [...(linesByCompany.get(key) ?? []), line]);
     }
 
-    let sources = new Map<number, QuantSource>();
-    try {
-        sources = await readQuantSources(credentials, uid, lines.map((line) => Number(line.quantId)));
-    } catch (error) {
-        warnings.push(`Could not read the stock rows (lot / location): ${errorLine(error)}`);
-    }
-    const lineMeta = await getModelFieldsMeta(credentials, uid, "sale.order.line").catch(() => ({} as Record<string, OdooFieldMeta>));
-    const orderMeta = await getModelFieldsMeta(credentials, uid, "sale.order").catch(() => ({} as Record<string, OdooFieldMeta>));
-
-    // Field names are fixed (lot_id, route_id, invoicing_type); the lot model comes from the field's own definition.
-    const lotRelation = String(lineMeta.lot_id?.relation || "stock.lot");
-    const routeModel = String(lineMeta.route_id?.relation || "stock.route");
-    const routeCache = new Map<string, { id: number; name: string } | null>();
-    const lotCache = new Map<string, number | null>();
-
-    // Invoicing type: the value Odoo expects for "cash" / "credit" (selection key, or a linked record).
-    let invoicingValue: unknown;
-    if (input.invoicingType) {
-        const meta = orderMeta.invoicing_type;
-        const wanted = input.invoicingType;
-        if (meta?.type === "selection") {
-            invoicingValue = (meta.selection ?? []).find(([key, label]) => String(key).toLowerCase() === wanted || String(label).toLowerCase() === wanted)?.[0]
-                ?? (meta.selection ?? []).find(([key, label]) => `${key} ${label}`.toLowerCase().includes(wanted))?.[0];
-        } else if (meta?.type === "many2one" && meta.relation) {
-            const found = await executeKw<Array<[number, string]>>(credentials, uid, meta.relation, "name_search", [wanted], { limit: 1 }).catch(() => []);
-            invoicingValue = found[0]?.[0];
-        } else {
-            invoicingValue = wanted;
-        }
-        if (!meta) warnings.push("The order has no invoicing_type field in this Odoo (it will be tried anyway).");
-        else if (!invoicingValue) warnings.push(`No "${wanted}" value found for invoicing_type.`);
-    }
+    const writeLine = await makeQuotationLineWriter(credentials, uid, lines, warnings);
+    const invoicingValue = await resolveInvoicingValue(credentials, uid, input.invoicingType, warnings);
 
     const created: Array<{ id: number; name: string; companyName: string }> = [];
     for (const [companyId, companyLines] of linesByCompany) {
@@ -3113,60 +3175,7 @@ export async function createSalesQuotations(
             }
         }
 
-        for (const line of companyLines) {
-            const source = sources.get(Number(line.quantId));
-            const lineId = await executeKw<number>(
-                credentials,
-                uid,
-                "sale.order.line",
-                "create",
-                [{
-                    order_id: orderId,
-                    product_id: line.productId,
-                    product_uom_qty: line.quantity,
-                    ...(typeof line.priceUnit === "number" && Number.isFinite(line.priceUnit) ? { price_unit: line.priceUnit } : {}),
-                    ...(line.description ? { name: line.description } : {}),
-                }],
-                { context }
-            );
-            const label = line.lotName || String(line.productId);
-
-            // Lot: the picked stock row's lot; otherwise looked up by name for this product.
-            let lotId = source?.lotId ?? null;
-            const lotName = (source?.lotName || line.lotName || "").trim();
-            if (!lotId && lotName) {
-                const key = `${line.productId}|${lotName}`;
-                if (!lotCache.has(key)) {
-                    const found = await executeKw<Array<{ id: number }>>(credentials, uid, lotRelation, "search_read", [[["name", "=", lotName], ["product_id", "=", line.productId]]], { fields: ["id"], limit: 1 }).catch(() => []);
-                    lotCache.set(key, found[0]?.id ?? null);
-                }
-                lotId = lotCache.get(key) ?? null;
-            }
-            // Route that matches the stock location.
-            let route: { id: number; name: string } | null = null;
-            if (source) {
-                const key = `${source.warehouseId}|${source.locationName}`;
-                if (!routeCache.has(key)) {
-                    routeCache.set(key, await findSaleRoute(credentials, uid, routeModel, source).catch(() => null));
-                }
-                route = routeCache.get(key) ?? null;
-                if (!route) warnings.push(`No sale route matches the stock location "${source.locationName}".`);
-            }
-
-            const wanted: Array<[string, unknown]> = [];
-            if (lotId) wanted.push(["lot_id", lotId]);
-            else warnings.push(`No lot found in Odoo for "${label}".`);
-            if (route) wanted.push(["route_id", route.id]);
-            for (const [field, value] of wanted) {
-                try {
-                    await executeKw<boolean>(credentials, uid, "sale.order.line", "write", [[lineId], { [field]: value }], { context });
-                    const [saved] = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "sale.order.line", "read", [[lineId]], { fields: [field], context });
-                    if (!saved?.[field]) warnings.push(`${field} on "${label}" was written but Odoo cleared it again.`);
-                } catch (error) {
-                    warnings.push(`Could not set ${field} on "${label}": ${errorLine(error)}`);
-                }
-            }
-        }
+        for (const line of companyLines) await writeLine(orderId, line, context);
 
         const [order] = await executeKw<Array<Record<string, unknown>>>(
             credentials,
@@ -14336,63 +14345,142 @@ export async function confirmMyOrder(
     return getMyOrderDetails(credentials, orderId, options);
 }
 
-export type QuotationLineEdit = {
-    lineId: number;
-    quantity?: number;
-    priceUnit?: number;
-    discount?: number;
-    remove?: boolean;
+/** What the cart needs to take over one of the user's own unlocked quotations. */
+export type QuotationForCart = {
+    orderId: number;
+    orderName: string;
+    customerId: number;
+    customerName: string;
+    invoicingType: "" | "cash" | "credit";
+    companyId: number | null;
+    companyName: string;
+    lines: Array<{ lineId: number; productId: number; productName: string; lotName: string; quantity: number; priceUnit: number }>;
 };
 
-/** Changes quantity / unit price / discount of lines (or removes them) on one of the user's own unlocked quotations. */
-export async function updateMyQuotationLines(
-    credentials: OdooCredentials,
-    orderId: number,
-    edits: QuotationLineEdit[],
-    options: { includeUnassigned?: boolean; tagFilter?: CustomerTagFilter } = {}
-): Promise<MyOrderDetails> {
+async function assertEditableQuotation(credentials: OdooCredentials, orderId: number, options: { includeUnassigned?: boolean; tagFilter?: CustomerTagFilter }) {
     // Same ownership / customer-tag checks as viewing the order.
     const before = await getMyOrderDetails(credentials, orderId, options);
-    if (before.stateCode !== "draft" && before.stateCode !== "sent") {
-        throw new Error(`${before.name} is already ${before.state.toLowerCase()} and can't be edited.`);
+    if (before.stateCode !== "draft" && before.stateCode !== "sent" && before.stateCode !== "sale") {
+        throw new Error(`${before.name} is ${before.state.toLowerCase()} and can't be edited.`);
     }
     if (before.locked) throw new Error(`${before.name} is locked and can't be edited.`);
-    const ownLineIds = new Set(before.lines.filter((line) => line.kind === "product").map((line) => line.id));
+    return before;
+}
+
+/** Reads an own, unlocked quotation or confirmed sales order so the cart can be loaded with it. */
+export async function getQuotationForCart(
+    credentials: OdooCredentials,
+    orderId: number,
+    options: { includeUnassigned?: boolean; tagFilter?: CustomerTagFilter } = {}
+): Promise<QuotationForCart> {
+    const before = await assertEditableQuotation(credentials, orderId, options);
     const uid = await authenticate(credentials);
+    const [orderMeta, lineMeta] = await Promise.all([
+        getModelFieldsMeta(credentials, uid, "sale.order"),
+        getModelFieldsMeta(credentials, uid, "sale.order.line"),
+    ]);
+    const [order] = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "sale.order", "read", [[orderId]], {
+        fields: ["partner_id", "company_id", ...(orderMeta.invoicing_type ? ["invoicing_type"] : [])],
+    });
+    const lines = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "sale.order.line", "search_read", [[["order_id", "=", orderId], ["display_type", "=", false]]], {
+        fields: ["product_id", "product_uom_qty", "price_unit", ...(lineMeta.lot_id ? ["lot_id"] : [])],
+        order: "sequence asc, id asc",
+    });
+
+    let invoicingType: "" | "cash" | "credit" = "";
+    const rawInvoicing = order?.invoicing_type;
+    if (rawInvoicing) {
+        const meta = orderMeta.invoicing_type;
+        const label = Array.isArray(rawInvoicing)
+            ? String(rawInvoicing[1] ?? "")
+            : String((meta?.selection ?? []).find(([key]) => key === rawInvoicing)?.[1] ?? rawInvoicing);
+        const text = `${Array.isArray(rawInvoicing) ? "" : String(rawInvoicing)} ${label}`.toLowerCase();
+        invoicingType = text.includes("cash") ? "cash" : text.includes("credit") ? "credit" : "";
+    }
+
+    return {
+        orderId,
+        orderName: before.name,
+        customerId: getRelationalId(order?.partner_id) ?? 0,
+        customerName: getRelationalName(order?.partner_id),
+        invoicingType,
+        companyId: getRelationalId(order?.company_id),
+        companyName: getRelationalName(order?.company_id),
+        lines: lines
+            .map((line) => ({
+                lineId: Number(line.id),
+                productId: getRelationalId(line.product_id) ?? 0,
+                productName: getRelationalName(line.product_id),
+                lotName: getRelationalName(line.lot_id),
+                quantity: Number(line.product_uom_qty ?? 0),
+                priceUnit: Number(line.price_unit ?? 0),
+            }))
+            .filter((line) => line.productId > 0 && line.quantity > 0),
+    };
+}
+
+/** A cart line when saving back onto an existing quotation: `lineId` marks a line already on the order. */
+export type QuotationCartLine = SalesQuotationLine & { lineId?: number };
+
+/**
+ * Saves the cart onto the existing quotation (same number): lines already on it are updated, lines no
+ * longer in the cart are removed, and new lines are added the same way a new quotation adds them.
+ */
+export async function saveQuotationFromCart(
+    credentials: OdooCredentials,
+    orderId: number,
+    input: { invoicingType?: "cash" | "credit"; lines: QuotationCartLine[] },
+    options: { includeUnassigned?: boolean; tagFilter?: CustomerTagFilter } = {}
+): Promise<{ order: MyOrderDetails; warnings: string[] }> {
+    const before = await assertEditableQuotation(credentials, orderId, options);
+    const uid = await authenticate(credentials);
+    const warnings: string[] = [];
+    const lines = input.lines.filter((line) => line.productId > 0 && Number.isFinite(line.quantity) && line.quantity > 0);
+    if (lines.length === 0) throw new Error("A quotation needs at least one line.");
+    if (lines.some((line) => typeof line.priceUnit === "number" && (!Number.isFinite(line.priceUnit) || line.priceUnit < 0))) {
+        throw new Error("Unit prices can't be negative.");
+    }
+
     const [order] = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "sale.order", "read", [[orderId]], { fields: ["company_id"] });
     const companyId = getRelationalId(order?.company_id);
-    const context = companyId ? { allowed_company_ids: [companyId], force_company: companyId } : {};
+    const context: Record<string, unknown> = companyId ? { allowed_company_ids: [companyId], force_company: companyId } : {};
 
-    const removals: number[] = [];
-    for (const edit of edits) {
-        if (!ownLineIds.has(edit.lineId)) throw new Error("A line to edit does not belong to this quotation.");
-        if (edit.remove) {
-            removals.push(edit.lineId);
-            continue;
-        }
-        const values: Record<string, number> = {};
-        if (edit.quantity !== undefined) {
-            if (!Number.isFinite(edit.quantity) || edit.quantity <= 0) throw new Error("Quantities must be above zero (remove the line instead).");
-            values.product_uom_qty = edit.quantity;
-        }
-        if (edit.priceUnit !== undefined) {
-            if (!Number.isFinite(edit.priceUnit) || edit.priceUnit < 0) throw new Error("Unit prices can't be negative.");
-            values.price_unit = edit.priceUnit;
-        }
-        if (edit.discount !== undefined) {
-            if (!Number.isFinite(edit.discount) || edit.discount < 0 || edit.discount > 100) throw new Error("Discount must be between 0 and 100.");
-            values.discount = edit.discount;
-        }
-        if (Object.keys(values).length > 0) {
-            await executeKw<unknown>(credentials, uid, "sale.order.line", "write", [[edit.lineId], values], { context });
-        }
+    const ownLineIds = new Set(before.lines.filter((line) => line.kind === "product").map((line) => line.id));
+    const kept = lines.filter((line) => line.lineId !== undefined);
+    if (kept.some((line) => !ownLineIds.has(Number(line.lineId)))) throw new Error("A line does not belong to this quotation.");
+    const keptIds = new Set(kept.map((line) => Number(line.lineId)));
+    const removals = [...ownLineIds].filter((id) => !keptIds.has(id));
+
+    // Changed lines first, then new ones, then removals, so the order never ends up empty halfway.
+    for (const line of kept) {
+        const values: Record<string, number> = { product_uom_qty: line.quantity };
+        if (typeof line.priceUnit === "number") values.price_unit = line.priceUnit;
+        await executeKw<unknown>(credentials, uid, "sale.order.line", "write", [[Number(line.lineId)], values], { context });
+    }
+    const added = lines.filter((line) => line.lineId === undefined);
+    if (added.length > 0) {
+        const writeLine = await makeQuotationLineWriter(credentials, uid, added, warnings);
+        for (const line of added) await writeLine(orderId, line, context);
     }
     if (removals.length > 0) {
-        const remaining = before.lines.filter((line) => line.kind === "product" && !removals.includes(line.id));
-        if (remaining.length === 0) throw new Error("A quotation needs at least one line. Cancel the quotation in Odoo instead.");
-        await executeKw<unknown>(credentials, uid, "sale.order.line", "unlink", [removals], { context });
+        // Odoo doesn't delete lines of a confirmed order ("set the quantity to 0 instead"); a quotation's lines are deleted.
+        if (before.stateCode === "sale") {
+            await executeKw<unknown>(credentials, uid, "sale.order.line", "write", [removals, { product_uom_qty: 0 }], { context });
+        } else {
+            await executeKw<unknown>(credentials, uid, "sale.order.line", "unlink", [removals], { context });
+        }
     }
-    return getMyOrderDetails(credentials, orderId, options);
+    if (input.invoicingType) {
+        const value = await resolveInvoicingValue(credentials, uid, input.invoicingType, warnings);
+        if (value) {
+            try {
+                await executeKw<boolean>(credentials, uid, "sale.order", "write", [[orderId], { invoicing_type: value }], { context });
+            } catch (error) {
+                warnings.push(`Could not set invoicing_type: ${errorLine(error)}`);
+            }
+        }
+    }
+    return { order: await getMyOrderDetails(credentials, orderId, options), warnings };
 }
 
 export type MyInvoiceDetails = {
@@ -14591,7 +14679,7 @@ export async function getMyOrderDetails(
 
     const lines = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "sale.order.line", "search_read", [[["order_id", "=", orderId]]], {
         fields: only(lineMeta, [
-            "display_type", "product_id", "name", "product_uom_qty", "qty_delivered", "qty_invoiced", "price_unit", "discount", "price_subtotal", "price_total", "sequence",
+            "display_type", "product_id", "name", "product_uom_qty", "qty_delivered", "qty_invoiced", "price_unit", "discount", "price_subtotal", "price_total", "sequence", "route_id",
         ]),
         order: "sequence asc, id asc",
     });
@@ -14624,6 +14712,7 @@ export async function getMyOrderDetails(
                 kind: displayType === "line_section" ? "section" : displayType === "line_note" ? "note" : "product",
                 productName: getRelationalName(line.product_id),
                 description: toDisplayString(line.name),
+                route: getRelationalName(line.route_id),
                 quantity: Number(line.product_uom_qty ?? 0),
                 delivered: line.qty_delivered === undefined ? null : Number(line.qty_delivered),
                 invoiced: line.qty_invoiced === undefined ? null : Number(line.qty_invoiced),

@@ -1,12 +1,21 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Download, Share, X } from "lucide-react";
+import { ChevronDown, Download, PlusSquare, Share, X } from "lucide-react";
 
 type InstallEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: "accepted" | "dismissed" }> };
 
 const DISMISSED_KEY = "odoopp:installPromptDismissedAt";
 const SNOOZE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** iOS can't install from a button, so closing the guide only hides it for this visit; it comes back next time. */
+function dismissedThisVisit() {
+    try {
+        return window.sessionStorage.getItem(DISMISSED_KEY) === "1";
+    } catch {
+        return false;
+    }
+}
 
 function recentlyDismissed() {
     try {
@@ -25,13 +34,13 @@ export function InstallPrompt() {
     const [installEvent, setInstallEvent] = useState<InstallEvent | null>(null);
     const [iosHint, setIosHint] = useState(false);
     const [hidden, setHidden] = useState(true);
+    const [isIos, setIsIos] = useState(false);
 
     useEffect(() => {
         const standalone = window.matchMedia("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
         const isPhone = window.matchMedia("(max-width: 767px)").matches && window.matchMedia("(pointer: coarse)").matches;
-        if (standalone || !isPhone || recentlyDismissed()) return;
-
-        const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) && !/crios|fxios|edgios/i.test(navigator.userAgent);
+        const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+        if (standalone || !isPhone || (ios ? dismissedThisVisit() : recentlyDismissed())) return;
         const onPrompt = (event: Event) => {
             event.preventDefault();
             setInstallEvent(event as InstallEvent);
@@ -46,6 +55,7 @@ export function InstallPrompt() {
         // iOS never fires beforeinstallprompt; show the manual steps after a short pause.
         const timer = window.setTimeout(() => {
             if (ios) {
+                setIsIos(true);
                 setIosHint(true);
                 setHidden(false);
             }
@@ -59,7 +69,8 @@ export function InstallPrompt() {
 
     function dismiss() {
         try {
-            window.localStorage.setItem(DISMISSED_KEY, String(Date.now()));
+            if (isIos) window.sessionStorage.setItem(DISMISSED_KEY, "1");
+            else window.localStorage.setItem(DISMISSED_KEY, String(Date.now()));
         } catch {
             // storage unavailable: the banner simply comes back next visit
         }
@@ -79,7 +90,55 @@ export function InstallPrompt() {
         setHidden(true);
     }
 
+    // Opens the iPhone share sheet, which holds "Add to Home Screen" (Apple gives web apps no direct install call).
+    async function openShareSheet() {
+        try {
+            await navigator.share({ title: "Odoo++", url: window.location.origin + (process.env.NEXT_PUBLIC_BASE_PATH ?? "") });
+        } catch {
+            // closed without sharing: the steps stay on screen
+        }
+    }
+
     if (hidden || (!installEvent && !iosHint)) return null;
+
+    if (!installEvent && isIos) {
+        const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
+        return (
+            <div role="dialog" aria-label="Install the app" className="fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-50 rounded-2xl border border-(--line) bg-white p-4 shadow-2xl">
+                <div className="flex items-start gap-3">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={`${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/icons/icon-192.png`} alt="" className="h-11 w-11 shrink-0 rounded-xl" />
+                    <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold text-(--ink)">Install Odoo++ on your iPhone</p>
+                        <p className="text-xs text-(--ink-soft)">Two taps, then it opens full screen like an app.</p>
+                    </div>
+                    <button type="button" onClick={dismiss} aria-label="Close" className="shrink-0 rounded-lg p-1.5 text-(--ink-soft) hover:bg-(--chip)">
+                        <X className="h-4 w-4" />
+                    </button>
+                </div>
+                <ol className="mt-3 space-y-2 text-sm text-(--ink)">
+                    <li className="flex items-center gap-2.5">
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-(--chip) text-xs font-semibold">1</span>
+                        <span>
+                            Tap <Share className="mx-0.5 inline h-4 w-4 align-text-bottom text-(--brand)" aria-hidden="true" /> <b>Share</b> in the browser bar
+                        </span>
+                    </li>
+                    <li className="flex items-center gap-2.5">
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-(--chip) text-xs font-semibold">2</span>
+                        <span>
+                            Choose <PlusSquare className="mx-0.5 inline h-4 w-4 align-text-bottom text-(--brand)" aria-hidden="true" /> <b>Add to Home Screen</b>
+                        </span>
+                    </li>
+                </ol>
+                {canShare ? (
+                    <button type="button" onClick={() => void openShareSheet()} className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-(--brand) px-4 py-2.5 text-sm font-medium text-white">
+                        <Share className="h-4 w-4" aria-hidden="true" /> Open the Share menu
+                    </button>
+                ) : null}
+                <ChevronDown className="mx-auto mt-2 h-5 w-5 animate-bounce text-(--brand)" aria-hidden="true" />
+            </div>
+        );
+    }
 
     return (
         <div
