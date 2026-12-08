@@ -877,12 +877,16 @@ function AgingMatrix({
         const XLSX = await import("xlsx");
         const rows: Array<Record<string, string | number>> = sortedCustomers.map((row) => ({
             ...(showCustomerColumn ? { Customer: row.customerName } : {}),
+            Salesperson: row.salespersonName,
+            "Payment Terms": row.paymentTerm,
             ...Object.fromEntries(columns.map((column) => [column.label, row.agingBuckets[column.key]])),
             Total: row.totalInvoiceDue,
             "Pending PDC Cheques": row.totalPdcPending,
         }));
         rows.push({
             ...(showCustomerColumn ? { Customer: "Total" } : {}),
+            Salesperson: "",
+            "Payment Terms": "",
             ...Object.fromEntries(columns.map((column) => [column.label, totals.agingBuckets[column.key]])),
             Total: totals.totalInvoiceDue,
             "Pending PDC Cheques": totals.totalPdcPending,
@@ -1225,6 +1229,7 @@ export default function PaymentFollowupPage() {
                     exportRows.push({
                         Customer: customer.customerName,
                         Salesperson: customer.salespersonName,
+                        "Customer Payment Terms": customer.paymentTerm,
                         Phone: customer.phone,
                         Email: customer.email,
                         Document: invoice.invoiceNumber,
@@ -1241,6 +1246,7 @@ export default function PaymentFollowupPage() {
                     exportRows.push({
                         Customer: customer.customerName,
                         Salesperson: customer.salespersonName,
+                        "Customer Payment Terms": customer.paymentTerm,
                         Phone: customer.phone,
                         Email: customer.email,
                         Document: "-",

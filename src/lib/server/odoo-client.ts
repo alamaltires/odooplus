@@ -3792,7 +3792,6 @@ export async function getSalespersonActivityReport(
             "search_read",
             [[
                 ["user_id", "=", salespersonId],
-                ["customer_rank", ">", 0],
                 ["active", "=", true],
             ]],
             {
@@ -6813,9 +6812,11 @@ export async function getPaymentFollowupForSalesperson(
         "search_read",
         [[
             ["user_id", "=", salespersonId],
-            ["customer_rank", ">", 0],
         ]],
-        { fields: ["id"], limit: 5000 }
+        // No customer_rank condition: partners created by hand/import or holding only
+        // manual journal entries keep rank 0 but can still owe money. Archived
+        // partners are included too; the report hides customers with nothing due.
+        { fields: ["id"], limit: 50000, context: { active_test: false } }
     );
 
     const canonicalMap = await getCanonicalCustomerMap(
@@ -6857,9 +6858,9 @@ export async function getPaymentFollowupForTag(
         throw new Error("A valid customer tag is required.");
     }
 
-    const domain: unknown[] = [["category_id", "in", [tagId]], ["customer_rank", ">", 0]];
+    const domain: unknown[] = [["category_id", "in", [tagId]]];
     if (input.ownUserId) domain.push(["user_id", "=", input.ownUserId]);
-    const partners = await executeKw<Array<{ id: number }>>(credentials, uid, "res.partner", "search_read", [domain], { fields: ["id"], limit: 5000 });
+    const partners = await executeKw<Array<{ id: number }>>(credentials, uid, "res.partner", "search_read", [domain], { fields: ["id"], limit: 50000, context: { active_test: false } });
 
     const canonicalMap = await getCanonicalCustomerMap(
         credentials,
