@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AlertCircle, ArrowDownRight, ArrowUpRight, ArrowRight, RefreshCw } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
-import { getSavedDashboard, refreshDashboardCard } from "@/lib/client-odoo";
+import { getCompanies, getSavedDashboard, refreshDashboardCard } from "@/lib/client-odoo";
+import { getSelectedCompanyIds, subscribeSelectedCompanyIds } from "@/lib/company-filter";
 import { visibleDashboardCards, type DashboardCardData, type DashboardCardId } from "@/lib/dashboard-cards";
 
-type CardState = { status: "loading" | "ready" | "empty" | "error"; data?: unknown; fetchedAt?: string; error?: string; refreshing?: boolean };
+type CardState = { status: "loading" | "ready" | "empty" | "error"; data?: unknown; fetchedAt?: string; companyKey?: string; error?: string; refreshing?: boolean };
 
 const CONCURRENCY = 2;
 
@@ -187,6 +188,28 @@ function SalesChart({ data }: { data: DashboardCardData["sales"] }) {
     );
 }
 
+/** The same figure split by company; only shown when more than one company contributes. */
+function CompanyRows({ rows, value, unit = "" }: { rows?: Array<{ id: number; name: string }>; value: (row: never) => number; unit?: string }) {
+    if (!rows || rows.length < 2) return null;
+    const read = value as unknown as (row: { id: number; name: string }) => number;
+    const total = rows.reduce((sum, row) => sum + Math.max(0, read(row)), 0);
+    return (
+        <ul className="mt-3 space-y-1.5 border-t border-dashed border-(--line) pt-2">
+            <li className="text-[11px] font-medium uppercase tracking-wide text-(--ink-soft)">By company</li>
+            {rows.map((row) => (
+                <li key={row.id} className="flex items-baseline justify-between gap-3 text-xs">
+                    <span className="min-w-0 truncate">{row.name}</span>
+                    <span className="shrink-0 tabular-nums">
+                        <span className="font-semibold">{compact(read(row))}</span>
+                        {unit ? ` ${unit}` : ""}
+                        {total > 0 ? <span className="ml-1.5 text-(--ink-soft)">{Math.round((Math.max(0, read(row)) / total) * 100)}%</span> : null}
+                    </span>
+                </li>
+            ))}
+        </ul>
+    );
+}
+
 function Stat({ label, children, tone }: { label: string; children: ReactNode; tone?: "red" | "green" | "amber" }) {
     const color = tone === "red" ? "text-red-600" : tone === "green" ? "text-emerald-600" : tone === "amber" ? "text-amber-600" : "text-(--ink)";
     return (
@@ -236,6 +259,9 @@ function StockCard({ data }: { data: DashboardCardData["stock"] }) {
                     </li>
                 ))}
             </ul>
+            <div className="sm:col-span-2">
+                <CompanyRows rows={data.companies} value={((row: { units: number }) => row.units) as never} unit="units" />
+            </div>
         </div>
     );
 }
@@ -353,8 +379,10 @@ function CardBody({ id, data }: { id: DashboardCardId; data: unknown }) {
                             <Delta now={d.mtd} prev={d.prevSamePeriod} label="vs same days last month" />
                         </div>
                         <p className="mt-2 text-xs text-(--ink-soft)">
+                            {d.currency ? `${d.currency} · ` : ""}
                             {(d.invoices ?? 0).toLocaleString("en-US")} invoices · last month total {compact(d.prevMonthTotal)}
                         </p>
+                        <CompanyRows rows={d.companies} value={((row: { mtd: number }) => row.mtd) as never} unit={d.currency} />
                     </div>
                     <SalesChart data={d} />
                 </div>
@@ -363,29 +391,61 @@ function CardBody({ id, data }: { id: DashboardCardId; data: unknown }) {
         case "receivables": {
             const d = data as DashboardCardData["receivables"];
             const share = d.open > 0 ? Math.min(100, Math.max(0, (d.overdue / d.open) * 100)) : 0;
+            const cur = d.currency ? ` ${d.currency}` : "";
+            const aging = d.buckets
+                ? [
+                      { label: "1 month", value: d.buckets.d1_30 },
+                      { label: "2 months", value: d.buckets.d31_60 },
+                      { label: "3 months", value: d.buckets.d61_90 },
+                      { label: "4 months", value: d.buckets.d91_120 },
+                      { label: "Older", value: d.buckets.older },
+                  ]
+                : [];
+            const topAging = Math.max(...aging.map((item) => Math.abs(item.value)), 1);
             return (
                 <>
                     <p className={`font-display text-4xl leading-none tabular-nums ${d.overdue > 0 ? "text-red-600" : "text-emerald-600"}`}>
                         <Count value={d.overdue} format={compact} />
+                        <span className="ml-1.5 text-sm font-normal text-(--ink-soft)">{d.currency}</span>
                     </p>
                     <p className="mt-1.5 text-xs text-(--ink-soft)">
-                        overdue across {d.overdueInvoices.toLocaleString("en-US")} invoice{d.overdueInvoices === 1 ? "" : "s"}
+                        past due across {d.overdueInvoices.toLocaleString("en-US")} open item{d.overdueInvoices === 1 ? "" : "s"}
+                        {typeof d.overdueCustomers === "number" ? ` · ${d.overdueCustomers.toLocaleString("en-US")} customer${d.overdueCustomers === 1 ? "" : "s"}` : ""}
                     </p>
                     <div className="mt-4 h-2 overflow-hidden rounded-full bg-(--chip)">
                         <div className="h-full origin-left rounded-full bg-red-500 animate-[dash-bar_1s_ease-out_both]" style={{ width: `${share}%` }} />
                     </div>
                     <p className="mt-1.5 text-xs text-(--ink-soft)">
-                        {share.toFixed(0)}% of the {compact(d.open)} still open is overdue
+                        {share.toFixed(0)}% of the {compact(d.open)}
+                        {cur} owed in total is overdue
+                        {typeof d.notDue === "number" ? ` · ${compact(d.notDue)} not yet due` : ""}
                     </p>
+                    {aging.length > 0 ? (
+                        <ul className="mt-3 space-y-1.5">
+                            {aging.map((item) => (
+                                <li key={item.label} className="flex items-center gap-2 text-xs">
+                                    <span className="w-20 shrink-0 text-(--ink-soft)">{item.label}</span>
+                                    <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-(--chip)">
+                                        <span className="block h-full rounded-full bg-red-400" style={{ width: `${Math.max(item.value !== 0 ? 3 : 0, (Math.abs(item.value) / topAging) * 100)}%` }} />
+                                    </span>
+                                    <span className="w-16 shrink-0 text-right tabular-nums">{compact(item.value)}</span>
+                                </li>
+                            ))}
+                        </ul>
+                    ) : null}
+                    <CompanyRows rows={d.companies} value={((row: { overdue: number }) => row.overdue) as never} unit={d.currency} />
                 </>
             );
         }
         case "pending": {
             const d = data as DashboardCardData["pending"];
             return (
-                <Stat label={`${compact(d.total)} waiting to be confirmed`}>
-                    <Count value={d.count} />
-                </Stat>
+                <>
+                    <Stat label={`${compact(d.total)}${d.currency ? ` ${d.currency}` : ""} waiting to be confirmed`}>
+                        <Count value={d.count} />
+                    </Stat>
+                    <CompanyRows rows={d.companies} value={((row: { count: number }) => row.count) as never} unit="orders" />
+                </>
             );
         }
         case "stock":
@@ -429,6 +489,8 @@ export default function DashboardPage() {
     const [now, setNow] = useState(() => Date.now());
     const [refreshingAll, setRefreshingAll] = useState(false);
     const runId = useRef(0);
+    // Which company tab each card shows when several companies are selected (the first one until a tab is clicked).
+    const [tabs, setTabs] = useState<Record<string, string>>({});
 
     // Keeps the "x min ago" labels current without touching Odoo.
     useEffect(() => {
@@ -436,14 +498,29 @@ export default function DashboardPage() {
         return () => window.clearInterval(timer);
     }, []);
 
-    const storageKey = user ? `dashboard-saved-v9-${user.uid}` : null;
+    // The figures depend on the selected companies, so the copy kept in this browser is keyed by them too.
+    const selectedCompanyIds = useSyncExternalStore(subscribeSelectedCompanyIds, getSelectedCompanyIds, () => [] as number[]);
+    const companyKey = [...selectedCompanyIds].sort((a, b) => a - b).join("-") || "all";
+    const storageKey = user ? `dashboard-saved-v10-${user.uid}-${companyKey}` : null;
+    const [companies, setCompanies] = useState<Array<{ id: number; name: string; currency: string }>>([]);
+    useEffect(() => {
+        let cancelled = false;
+        getCompanies()
+            .then((result) => {
+                if (!cancelled) setCompanies(result.companies);
+            })
+            .catch(() => undefined);
+        return () => {
+            cancelled = true;
+        };
+    }, []);
     const persist = useCallback(
         (cards: Record<string, CardState>) => {
             if (!storageKey) return;
             try {
-                const saved: Record<string, { data: unknown; fetchedAt: string }> = {};
+                const saved: Record<string, { data: unknown; fetchedAt: string; companyKey?: string }> = {};
                 for (const [id, state] of Object.entries(cards)) {
-                    if (state.data !== undefined && state.fetchedAt) saved[id] = { data: state.data, fetchedAt: state.fetchedAt };
+                    if (state.data !== undefined && state.fetchedAt) saved[id] = { data: state.data, fetchedAt: state.fetchedAt, companyKey: state.companyKey };
                 }
                 window.localStorage.setItem(storageKey, JSON.stringify(saved));
             } catch {
@@ -457,12 +534,16 @@ export default function DashboardPage() {
     useEffect(() => {
         if (!storageKey) return;
         let cancelled = false;
-        const apply = (saved: Record<string, { data: unknown; fetchedAt: string }>) => {
+        // Only figures calculated for exactly the companies selected now are ever shown.
+        const apply = (saved: Record<string, { data: unknown; fetchedAt: string; companyKey?: string }>) => {
             setStates(() => {
                 const next: Record<string, CardState> = {};
                 for (const card of cards) {
                     const entry = saved[card.id];
-                    next[card.id] = entry ? { status: "ready", data: entry.data, fetchedAt: entry.fetchedAt } : { status: "empty" };
+                    next[card.id] =
+                        entry && entry.companyKey === companyKey
+                            ? { status: "ready", data: entry.data, fetchedAt: entry.fetchedAt, companyKey: entry.companyKey }
+                            : { status: "empty" };
                 }
                 return next;
             });
@@ -493,10 +574,12 @@ export default function DashboardPage() {
             cancelled = true;
             window.clearTimeout(timer);
         };
-    }, [storageKey, cards]);
+    }, [storageKey, cards, companyKey]);
 
     /** Recalculates every card from Odoo (two at a time) and saves the results. */
     const refreshCards = useCallback(async () => {
+        // Nothing is fetched until at least one company is selected.
+        if (selectedCompanyIds.length === 0) return;
         const run = ++runId.current;
         setStates((current) => {
             const next = { ...current };
@@ -510,8 +593,9 @@ export default function DashboardPage() {
                 try {
                     const result = await refreshDashboardCard(id);
                     if (run !== runId.current) return;
+                    if (result.companyKey !== companyKey) throw new Error("The company selection changed while loading. Press Refresh data again.");
                     setStates((current) => {
-                        const next = { ...current, [id]: { status: "ready" as const, data: result.data, fetchedAt: result.fetchedAt } };
+                        const next = { ...current, [id]: { status: "ready" as const, data: result.data, fetchedAt: result.fetchedAt, companyKey: result.companyKey } };
                         persist(next);
                         return next;
                     });
@@ -526,7 +610,7 @@ export default function DashboardPage() {
             }
         };
         await Promise.all(Array.from({ length: CONCURRENCY }, worker));
-    }, [cards, persist]);
+    }, [cards, persist, selectedCompanyIds, companyKey]);
 
     async function refreshAll() {
         setRefreshingAll(true);
@@ -536,6 +620,7 @@ export default function DashboardPage() {
 
     const loadedTimes = cards.map((card) => states[card.id]?.fetchedAt).filter((value): value is string => Boolean(value));
     const oldest = loadedTimes.length ? loadedTimes.reduce((a, b) => (a < b ? a : b)) : undefined;
+    const noCompany = selectedCompanyIds.length === 0;
     const busy = refreshingAll || cards.some((card) => states[card.id]?.status === "loading");
 
     return (
@@ -549,13 +634,14 @@ export default function DashboardPage() {
                             {busy ? <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" /> : null}
                             <span className={`relative inline-flex h-2 w-2 rounded-full ${busy ? "bg-amber-500" : "bg-emerald-500"}`} />
                         </span>
-                        {busy ? "Updating from Odoo..." : oldest ? `Data updated ${timeAgo(oldest, now)} · press Refresh data for the latest` : "Nothing loaded yet. Press Refresh data to pull the latest from Odoo."}
+                        {noCompany ? "Select at least one company from the sidebar to load the dashboard." : busy ? "Updating from Odoo..." : oldest ? `Data updated ${timeAgo(oldest, now)} · press Refresh data for the latest` : "Nothing loaded yet. Press Refresh data to pull the latest from Odoo."}
                     </p>
                 </div>
                 <button
                     type="button"
                     onClick={() => void refreshAll()}
-                    disabled={busy}
+                    disabled={busy || noCompany}
+                    title={noCompany ? "Select at least one company first" : undefined}
                     className="group inline-flex items-center gap-2 rounded-xl bg-(--brand) px-4 py-2.5 text-sm font-semibold text-white shadow-[0_8px_18px_rgba(229,26,39,0.28)] transition hover:-translate-y-0.5 hover:shadow-[0_12px_22px_rgba(229,26,39,0.35)] active:translate-y-0 disabled:translate-y-0 disabled:opacity-60 disabled:shadow-none"
                 >
                     <RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : "transition group-hover:rotate-180"}`} />
@@ -585,6 +671,24 @@ export default function DashboardPage() {
                                 ) : null}
                             </div>
 
+                            {(() => {
+                                const perCompany = (state?.data as { perCompany?: Record<string, unknown> } | undefined)?.perCompany;
+                                const ids = perCompany ? Object.keys(perCompany) : [];
+                                if (ids.length < 2) return null;
+                                const active = tabs[card.id] && ids.includes(tabs[card.id]) ? tabs[card.id] : ids[0];
+                                const tabClass = (on: boolean) =>
+                                    `shrink-0 rounded-full px-3 py-1 text-xs font-medium transition ${on ? "bg-(--brand) text-white shadow-sm" : "bg-(--chip) text-(--ink-soft) hover:text-(--ink)"}`;
+                                return (
+                                    <div className="-mt-1 mb-3 flex gap-1.5 overflow-x-auto pb-1" role="tablist" aria-label={`${card.title} by company`}>
+                                        {ids.map((id) => (
+                                            <button key={id} type="button" role="tab" aria-selected={active === id} className={tabClass(active === id)} onClick={() => setTabs((current) => ({ ...current, [card.id]: id }))}>
+                                                {companies.find((company) => String(company.id) === id)?.name ?? `Company ${id}`}
+                                            </button>
+                                        ))}
+                                    </div>
+                                );
+                            })()}
+
                             <div className="min-h-20 flex-1">
                                 {!state || state.status === "loading" ? (
                                     <Skeleton />
@@ -596,9 +700,23 @@ export default function DashboardPage() {
                                     </p>
                                 ) : (
                                     <div className={`transition-opacity duration-300 ${state.refreshing ? "opacity-40" : ""}`}>
-                                        <CardBoundary key={state.fetchedAt}>
-                                            <CardBody id={card.id} data={state.data} />
-                                        </CardBoundary>
+                                        {(() => {
+                                            const perCompany = (state.data as { perCompany?: Record<string, unknown> } | undefined)?.perCompany;
+                                            const pickedId = perCompany ? (tabs[card.id] && tabs[card.id] in perCompany ? tabs[card.id] : Object.keys(perCompany)[0]) : undefined;
+                                            const picked = perCompany && pickedId ? perCompany[pickedId] : undefined;
+                                            if (picked && typeof picked === "object" && "error" in picked) {
+                                                return (
+                                                    <p className="flex items-start gap-1.5 text-sm text-red-600">
+                                                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /> {String((picked as { error: unknown }).error)}
+                                                    </p>
+                                                );
+                                            }
+                                            return (
+                                                <CardBoundary key={`${state.fetchedAt}-${pickedId ?? "one"}`}>
+                                                    <CardBody id={card.id} data={picked ?? state.data} />
+                                                </CardBoundary>
+                                            );
+                                        })()}
                                         {state.error ? <p className="mt-2 text-xs text-red-600">Could not refresh: {state.error}</p> : null}
                                     </div>
                                 )}

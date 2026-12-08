@@ -305,6 +305,11 @@ function SortIcon({ active, direction }: { active: boolean; direction: SortDirec
     );
 }
 
+/** Odoo stores "no limit" as 0 (or a token 1), so anything at or below 1 means no limit is set. */
+function hasCreditLimit(limit: number | null): limit is number {
+    return typeof limit === "number" && limit > 1;
+}
+
 function SortableTh<K extends string>({
     label,
     sortKey,
@@ -881,6 +886,7 @@ function AgingMatrix({
             "Payment Terms": row.paymentTerm,
             ...Object.fromEntries(columns.map((column) => [column.label, row.agingBuckets[column.key]])),
             Total: row.totalInvoiceDue,
+            "Credit Limit": hasCreditLimit(row.creditLimit) ? row.creditLimit : "No limit",
             "Pending PDC Cheques": row.totalPdcPending,
         }));
         rows.push({
@@ -889,6 +895,7 @@ function AgingMatrix({
             "Payment Terms": "",
             ...Object.fromEntries(columns.map((column) => [column.label, totals.agingBuckets[column.key]])),
             Total: totals.totalInvoiceDue,
+            "Credit Limit": "",
             "Pending PDC Cheques": totals.totalPdcPending,
         });
         const worksheet = XLSX.utils.json_to_sheet(rows);
@@ -954,6 +961,11 @@ function AgingMatrix({
                                 })}
                                 <td className="px-3 py-2 text-right font-semibold text-(--ink)">
                                     {formatCurrency(row.totalInvoiceDue, row.currencyCode || currencyCode)}
+                                    <span className="block text-xs font-normal text-(--ink-soft)">
+                                        {hasCreditLimit(row.creditLimit)
+                                            ? `Limit ${formatCurrency(row.creditLimit, row.currencyCode || currencyCode)}`
+                                            : "No limit"}
+                                    </span>
                                 </td>
                                 <td className={`px-3 py-2 text-right ${row.totalPdcPending !== 0 ? "font-medium text-violet-700" : "text-(--ink-soft)/40"}`}>
                                     {row.totalPdcPending !== 0 ? formatCurrency(row.totalPdcPending, row.currencyCode || currencyCode) : "-"}

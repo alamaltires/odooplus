@@ -13,9 +13,10 @@ import { visibleDashboardCards } from "@/lib/dashboard-cards";
 
 export const maxDuration = 60;
 
-const cacheKey = (userId: string, companyIds: number[]) => `v9_${userId}_${[...companyIds].sort((a, b) => a - b).join("-") || "all"}`;
+const companyKeyOf = (companyIds: number[]) => [...companyIds].sort((a, b) => a - b).join("-") || "all";
+const cacheKey = (userId: string, companyIds: number[]) => `v10_${userId}_${[...companyIds].sort((a, b) => a - b).join("-") || "all"}`;
 
-// Bump the `v9_` prefix below whenever a card's data shape changes, so old saved figures are ignored.
+// Bump the `v10_` prefix below whenever a card's data shape changes, so old saved figures are ignored.
 
 /**
  * Dashboard figures. Saved per user (and company selection, since the numbers depend on the
@@ -24,6 +25,9 @@ const cacheKey = (userId: string, companyIds: number[]) => `v9_${userId}_${[...c
  */
 export async function POST(request: Request) {
     try {
+        // Must be read before the body is consumed below: it clones the request, which fails once the body has been read
+        // (and then silently returns no companies, i.e. no company filter at all).
+        const companyIds = await getCompanyIdsFromRequest(request);
         const body = (await request.json().catch(() => ({}))) as { card?: string; refresh?: boolean; cachedOnly?: boolean };
         const cardId = String(body.card ?? "");
         const userId = await getUserIdFromRequest(request);
@@ -33,7 +37,6 @@ export async function POST(request: Request) {
 
         // Opening the dashboard only reads what was saved last time; it never queries Odoo.
         if (body.cachedOnly) {
-            const companyIds = await getCompanyIdsFromRequest(request);
             const saved = (await getAdminDb().collection("dashboardCache").doc(cacheKey(userId, companyIds)).get()).data()?.cards ?? {};
             const allowed = new Set(visibleDashboardCards(role, enabledApps).map((card) => card.id));
             return NextResponse.json({ cards: Object.fromEntries(Object.entries(saved).filter(([id]) => allowed.has(id as never))) });
@@ -43,19 +46,38 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: "You do not have access to this dashboard card." }, { status: 403 });
         }
 
-        const companyIds = await getCompanyIdsFromRequest(request);
+        if (companyIds.length === 0) {
+            return NextResponse.json({ error: "Select at least one company to load the dashboard." }, { status: 400 });
+        }
         const cacheRef = getAdminDb().collection("dashboardCache").doc(cacheKey(userId, companyIds));
 
         const { credentials } = await getOdooCredentialsFromRequest(request);
         const { ids: salespersonIds } = await getAllowedSalespersonIds(request, credentials);
         const tags = await getCustomerTagScope(request);
-        const data = await runWithCompanyIds(companyIds, () =>
-            computeDashboardCard(credentials, cardId, { salespersonIds, tags })
-        );
+        const compute = (ids: number[]) => runWithCompanyIds(ids, () => computeDashboardCard(credentials, cardId, { salespersonIds, tags }));
+
+        // One company: its figures directly. Several: each company is calculated on its own (the card shows a tab per
+        // company), so there is no combined figure to compute.
+        let data: unknown;
+        if (companyIds.length > 1) {
+            const entries = await Promise.all(
+                companyIds.map(async (id) => {
+                    try {
+                        return [String(id), await compute([id])] as const;
+                    } catch (error) {
+                        return [String(id), { error: error instanceof Error ? error.message : "Failed to load." }] as const;
+                    }
+                })
+            );
+            data = { perCompany: Object.fromEntries(entries) };
+        } else {
+            data = await compute(companyIds);
+        }
 
         const fetchedAt = new Date().toISOString();
-        await cacheRef.set({ cards: { [cardId]: { data, fetchedAt } }, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-        return NextResponse.json({ data, fetchedAt, cached: false });
+        const companyKey = companyKeyOf(companyIds);
+        await cacheRef.set({ cards: { [cardId]: { data, fetchedAt, companyKey } }, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+        return NextResponse.json({ data, fetchedAt, companyKey, cached: false });
     } catch (error) {
         return NextResponse.json(
             { error: error instanceof Error ? error.message : "Failed to load dashboard card" },

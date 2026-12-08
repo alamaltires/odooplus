@@ -18,12 +18,26 @@ export function visibleDashboardCards(role: AppUserRole, enabledApps: string[] |
     return DASHBOARD_CARDS.filter((card) => card.hrefs.length === 0 || card.hrefs.some((href) => apps.has(href)));
 }
 
+/** Per-company slice of a figure, so a multi-company total can be read company by company. */
+type ByCompany<T> = Array<{ id: number; name: string } & T>;
+
 export type DashboardCardData = {
     today: { pending: number; confirmed: number; invoices: number; prev?: { pending: number; confirmed: number; invoices: number } };
-    sales: { mtd: number; prevSamePeriod: number; prevMonthTotal: number; invoices: number; month: string; daysInMonth: number; thisMonth: number[]; lastMonth: number[] };
-    receivables: { overdue: number; overdueInvoices: number; open: number };
-    pending: { count: number; total: number };
-    stock: { total: number; reserved: number; warehouses: Array<{ name: string; units: number; reserved: number }> };
-    topProducts: { rows: Array<{ name: string; quantity: number; amount: number }> };
-    topBrands: { rows: Array<{ name: string; quantity: number; amount: number }> };
+    sales: { mtd: number; prevSamePeriod: number; prevMonthTotal: number; invoices: number; month: string; daysInMonth: number; thisMonth: number[]; lastMonth: number[]; currency?: string; asOf?: string; companies?: ByCompany<{ mtd: number }> };
+    receivables: {
+        overdue: number;
+        overdueInvoices: number;
+        overdueCustomers?: number;
+        /** Everything still owed, due or not (net of credits). */
+        open: number;
+        notDue?: number;
+        buckets?: { d1_30: number; d31_60: number; d61_90: number; d91_120: number; older: number };
+        currency?: string;
+        asOf?: string;
+        companies?: ByCompany<{ open: number; overdue: number }>;
+    };
+    pending: { count: number; total: number; currency?: string; companies?: ByCompany<{ count: number; total: number }> };
+    stock: { total: number; reserved: number; warehouses: Array<{ name: string; units: number; reserved: number }>; companies?: ByCompany<{ units: number; reserved: number }> };
+    topProducts: { rows: Array<{ name: string; quantity: number; amount: number }>; currency?: string };
+    topBrands: { rows: Array<{ name: string; quantity: number; amount: number }>; currency?: string };
 };

@@ -431,6 +431,8 @@ export type PaymentFollowupCustomerRow = {
     city: string;
     /** The customer's payment terms (empty when none are set). */
     paymentTerm: string;
+    /** The customer's credit limit (0 or null when none is set). */
+    creditLimit: number | null;
     currencyCode: string;
     totalInvoiceDue: number;
     totalUnapplied: number;

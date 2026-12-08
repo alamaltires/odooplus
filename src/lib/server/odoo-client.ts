@@ -5105,6 +5105,8 @@ export type PaymentFollowupCustomerRow = {
     city: string;
     /** The customer's payment terms (empty when none are set). */
     paymentTerm: string;
+    /** The customer's credit limit (0 or null when none is set). */
+    creditLimit: number | null;
     currencyCode: string;
     totalInvoiceDue: number;
     totalUnapplied: number;
@@ -5958,7 +5960,7 @@ async function buildPaymentFollowupReport(
         };
     }
 
-    const termFields = await getExistingPartnerFields(credentials, uid, ["property_payment_term_id"]);
+    const termFields = await getExistingPartnerFields(credentials, uid, ["property_payment_term_id", "credit_limit"]);
     const partnerFields = [...(await getAvailablePartnerFields(credentials, uid)), ...termFields];
     const customerRecords = await readPartnersByIds(credentials, uid, customerIds, partnerFields);
     const customerRecordById = new Map<number, Record<string, unknown>>();
@@ -6283,6 +6285,7 @@ async function buildPaymentFollowupReport(
             street: summary.street,
             city: summary.city,
             paymentTerm: record ? getRelationalName(record.property_payment_term_id) : "",
+            creditLimit: record && "credit_limit" in record ? Number(record.credit_limit ?? 0) || 0 : null,
             currencyCode: TARGET_CURRENCY_CODE,
             totalInvoiceDue: 0,
             totalUnapplied: 0,
@@ -12911,11 +12914,29 @@ export async function computeDashboardCard(credentials: OdooCredentials, card: s
     const group = (model: string, domain: unknown[], fields: string[], groupby: string[], extra: Record<string, unknown> = {}) =>
         executeKw<Array<Record<string, unknown>>>(credentials, uid, model, "read_group", [domain, fields, groupby], { lazy: false, ...extra });
 
+    // The selected companies are also applied as an explicit domain: `allowed_company_ids` alone does not
+    // restrict every model on this instance (stock.quant in particular), so each figure is filtered here too.
+    const activeCompanyIds = companyContextStorage.getStore() ?? [];
+    const companyScope: unknown[] = activeCompanyIds.length > 0 ? [["company_id", "in", activeCompanyIds]] : [];
+    const companyNames = new Map<number, string>();
+    try {
+        const rows = await runWithoutCompanyRestriction(() =>
+            executeKw<Array<{ id: number; name: string }>>(credentials, uid, "res.company", "search_read", [[]], { fields: ["id", "name"], limit: 500 })
+        );
+        for (const row of rows) companyNames.set(Number(row.id), String(row.name));
+    } catch {
+        // names are only labels
+    }
+    // Second safeguard: whatever Odoo returns, a row from a company that is not selected is never counted.
+    const inScope = (id: number | null) => activeCompanyIds.length === 0 || (id !== null && activeCompanyIds.includes(id));
+    const companyName = (id: number | null) => (id ? companyNames.get(id) ?? `Company #${id}` : "Unknown company");
+
     const salesDomain = (from: string, to: string, types: string[] = ["out_invoice", "out_refund"]): unknown[] => [
         ["move_type", "in", types],
         ["state", "=", "posted"],
         ["invoice_date", ">=", from],
         ["invoice_date", "<=", to],
+        ...companyScope,
         ...(scope.salespersonIds ? [["invoice_user_id", "in", scope.salespersonIds]] : []),
         ...partnerTagDomain("partner_id", scope.tags),
     ];
@@ -12927,10 +12948,12 @@ export async function computeDashboardCard(credentials: OdooCredentials, card: s
             const dayStart = new Date();
             dayStart.setUTCHours(0, 0, 0, 0);
             const orderScope: unknown[] = [
+                ...companyScope,
                 ...(scope.salespersonIds ? [["user_id", "in", scope.salespersonIds]] : []),
                 ...partnerTagDomain("partner_id", scope.tags),
             ];
             const invoiceScope: unknown[] = [
+                ...companyScope,
                 ...(scope.salespersonIds ? [["invoice_user_id", "in", scope.salespersonIds]] : []),
                 ...partnerTagDomain("partner_id", scope.tags),
             ];
@@ -12958,6 +12981,7 @@ export async function computeDashboardCard(credentials: OdooCredentials, card: s
             const byDay = async (from: string, to: string) => {
                 const rows = await group("account.move", salesDomain(from, to), ["amount_untaxed_signed"], ["invoice_date:day", "company_id"]);
                 const days: number[] = Array.from({ length: Number(to.slice(8, 10)) }, () => 0);
+                const byCompany = new Map<number, number>();
                 for (const row of rows) {
                     // __domain repeats the query's own ">= start" term too, so the day is the latest ">=" bound.
                     const starts = (Array.isArray(row.__domain) ? (row.__domain as unknown[][]) : [])
@@ -12965,15 +12989,23 @@ export async function computeDashboardCard(credentials: OdooCredentials, card: s
                         .map((term) => String(term[2]).slice(0, 10))
                         .sort();
                     const day = starts.length ? Number(starts[starts.length - 1].slice(8, 10)) : 0;
-                    if (day >= 1 && day <= days.length) days[day - 1] += money.convertFromCompany(Number(row.amount_untaxed_signed ?? 0), getRelationalId(row.company_id));
+                    const companyId = getRelationalId(row.company_id);
+                    if (!inScope(companyId)) continue;
+                    const amount = money.convertFromCompany(Number(row.amount_untaxed_signed ?? 0), companyId);
+                    if (day >= 1 && day <= days.length) {
+                        days[day - 1] += amount;
+                        if (companyId) byCompany.set(companyId, (byCompany.get(companyId) ?? 0) + amount);
+                    }
                 }
-                return days;
+                return { days, byCompany };
             };
-            const [thisMonth, lastMonth, count_] = await Promise.all([
+            const [thisMonthResult, lastMonthResult, count_] = await Promise.all([
                 byDay(monthStart, today),
                 byDay(prevStart, prevEnd),
                 group("account.move", salesDomain(monthStart, today), ["amount_untaxed_signed"], []),
             ]);
+            const thisMonth = thisMonthResult.days;
+            const lastMonth = lastMonthResult.days;
             const mtd = thisMonth.reduce((total, value) => total + value, 0);
             const dayNow = thisMonth.length;
             return {
@@ -12985,25 +13017,141 @@ export async function computeDashboardCard(credentials: OdooCredentials, card: s
                 daysInMonth: new Date(Number(today.slice(0, 4)), Number(today.slice(5, 7)), 0).getDate(),
                 thisMonth,
                 lastMonth,
+                currency: money.targetCurrencyCode,
+                asOf: today,
+                companies: Array.from(thisMonthResult.byCompany, ([id, amount]) => ({ id, name: companyName(id), mtd: amount })).sort((a, b) => b.mtd - a.mtd),
             };
         }
 
         case "receivables": {
-            const base: unknown[] = [
-                ["move_type", "=", "out_invoice"],
-                ["state", "=", "posted"],
-                ["payment_state", "in", ["not_paid", "partial"]],
-                ...(scope.salespersonIds ? [["invoice_user_id", "in", scope.salespersonIds]] : []),
-                ...partnerTagDomain("partner_id", scope.tags),
-            ];
+            // Built from the same unmatched receivable/payable journal items the Payment Followup report uses, with
+            // credits (payments, credit notes) spent on each customer's oldest charges first, so the two always agree.
             const money = await getMoneyConverter(credentials, uid);
-            const [open, overdue] = await Promise.all([
-                group("account.move", base, ["amount_residual_signed"], ["company_id"]),
-                group("account.move", [...base, ["invoice_date_due", "<", today]], ["amount_residual_signed"], ["company_id"]),
-            ]);
-            const inTarget = (rows: Array<Record<string, unknown>>) =>
-                rows.reduce((total, row) => total + money.convertFromCompany(Number(row.amount_residual_signed ?? 0), getRelationalId(row.company_id)), 0);
-            return { overdue: inTarget(overdue), overdueInvoices: count(overdue), open: inTarget(open) };
+            const accountMeta = await executeKw<Record<string, unknown>>(credentials, uid, "account.account", "fields_get", [["account_type"]], { attributes: ["type"] });
+            const typeDomain = (kind: "receivable" | "payable"): unknown =>
+                accountMeta.account_type
+                    ? ["account_id.account_type", "=", kind === "receivable" ? "asset_receivable" : "liability_payable"]
+                    : ["account_id.user_type_id.type", "=", kind];
+            // The journal item already knows its commercial (parent) customer, so res.partner never has to be read:
+            // a partner that belongs only to an unselected company is unreadable and would fail the whole card.
+            const lineMeta = await executeKw<Record<string, unknown>>(credentials, uid, "account.move.line", "fields_get", [["commercial_partner_id"]], { attributes: ["type"] });
+            const lineFields = ["partner_id", "company_id", "date", "date_maturity", "amount_residual", ...(lineMeta.commercial_partner_id ? ["commercial_partner_id"] : [])];
+            const common: unknown[] = [["parent_state", "=", "posted"], ["date", "<=", today], ["reconciled", "=", false], ["amount_residual", "!=", 0], ...companyScope];
+
+            const receivableLines = await searchReadAll(
+                credentials,
+                uid,
+                "account.move.line",
+                [
+                    ...common,
+                    typeDomain("receivable"),
+                    ["partner_id", "!=", false],
+                    ...(scope.salespersonIds ? [["partner_id.commercial_partner_id.user_id", "in", scope.salespersonIds]] : []),
+                    ...partnerTagDomain("partner_id.commercial_partner_id", scope.tags),
+                ],
+                lineFields
+            );
+
+            const commercialOf = new Map<number, number>();
+            const partnerIdOf = (line: Record<string, unknown>) => getRelationalId(line.partner_id) ?? 0;
+            const customerOfLine = (line: Record<string, unknown>) => getRelationalId(line.commercial_partner_id) ?? commercialOf.get(partnerIdOf(line)) ?? 0;
+            const resolveCommercial = async (lines: Array<Record<string, unknown>>) => {
+                // Only needed where the line has no commercial partner of its own; an unreadable partner counts as itself.
+                const missing = Array.from(new Set(lines.filter((line) => !getRelationalId(line.commercial_partner_id)).map(partnerIdOf).filter((id) => id > 0 && !commercialOf.has(id))));
+                for (let index = 0; index < missing.length; index += 500) {
+                    const batch = missing.slice(index, index + 500);
+                    try {
+                        for (const partner of await readInBatches(credentials, uid, "res.partner", batch, ["commercial_partner_id"])) {
+                            commercialOf.set(Number(partner.id), getRelationalId(partner.commercial_partner_id) ?? Number(partner.id));
+                        }
+                    } catch {
+                        for (const id of batch) commercialOf.set(id, id);
+                    }
+                }
+            };
+            await resolveCommercial(receivableLines);
+            const customerIds = Array.from(new Set(receivableLines.map(customerOfLine).filter((id) => id > 0)));
+
+            // A customer who is also a supplier is owed money by us too: those payable items net against what they owe.
+            const payableLines: Array<Record<string, unknown>> = [];
+            for (let index = 0; index < customerIds.length; index += 2000) {
+                payableLines.push(
+                    ...(await searchReadAll(
+                        credentials,
+                        uid,
+                        "account.move.line",
+                        [...common, typeDomain("payable"), ["partner_id.commercial_partner_id", "in", customerIds.slice(index, index + 2000)]],
+                        lineFields
+                    ))
+                );
+            }
+            await resolveCommercial(payableLines);
+
+            type LedgerItem = { amount: number; ref: string; bucket: PaymentFollowupAgingBucket; companyId: number | null };
+            const itemsByCustomer = new Map<number, LedgerItem[]>();
+            const todayMs = new Date(`${today}T00:00:00Z`).getTime();
+            for (const line of [...receivableLines, ...payableLines]) {
+                const customerId = customerOfLine(line);
+                if (!customerId || !inScope(getRelationalId(line.company_id))) continue;
+                const ref = normalizeOdooDate(line.date).slice(0, 10) || normalizeOdooDate(line.date_maturity).slice(0, 10);
+                const days = ref ? Math.round((todayMs - new Date(`${ref}T00:00:00Z`).getTime()) / 86400000) : 0;
+                const companyId = getRelationalId(line.company_id);
+                const list = itemsByCustomer.get(customerId) ?? [];
+                list.push({
+                    amount: money.convertFromCompany(Number(line.amount_residual ?? 0), companyId),
+                    ref,
+                    bucket: resolveAgingBucket(days, ref, today, "month"),
+                    companyId,
+                });
+                itemsByCustomer.set(customerId, list);
+            }
+
+            const buckets = emptyAgingTotals();
+            const byCompany = new Map<number, { open: number; overdue: number }>();
+            const addTo = (companyId: number | null, bucket: PaymentFollowupAgingBucket, amount: number) => {
+                buckets[bucket] += amount;
+                const entry = byCompany.get(companyId ?? 0) ?? { open: 0, overdue: 0 };
+                entry.open += amount;
+                if (bucket !== "notDue") entry.overdue += amount;
+                byCompany.set(companyId ?? 0, entry);
+            };
+            let overdueItems = 0;
+            let overdueCustomers = 0;
+            for (const items of itemsByCustomer.values()) {
+                const charges = items.filter((item) => item.amount > 0).sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));
+                const credits = items.filter((item) => item.amount < 0);
+                let remainingCredit = credits.reduce((total, item) => total - item.amount, 0);
+                let customerOverdue = false;
+                for (const charge of charges) {
+                    const applied = Math.min(remainingCredit, charge.amount);
+                    remainingCredit = Number((remainingCredit - applied).toFixed(2));
+                    const left = Number((charge.amount - applied).toFixed(2));
+                    if (left <= 0) continue;
+                    addTo(charge.companyId, charge.bucket, left);
+                    if (charge.bucket !== "notDue") {
+                        overdueItems += 1;
+                        customerOverdue = true;
+                    }
+                }
+                if (remainingCredit > 0.004 && credits.length > 0) {
+                    const newest = credits.reduce((latest, item) => (item.ref > latest.ref ? item : latest));
+                    addTo(newest.companyId, newest.bucket, -remainingCredit);
+                }
+                if (customerOverdue) overdueCustomers += 1;
+            }
+
+            const overdue = buckets.d1_30 + buckets.d31_60 + buckets.d61_90 + buckets.d91_120 + buckets.older;
+            return {
+                overdue,
+                overdueInvoices: overdueItems,
+                overdueCustomers,
+                open: overdue + buckets.notDue,
+                notDue: buckets.notDue,
+                buckets: { d1_30: buckets.d1_30, d31_60: buckets.d31_60, d61_90: buckets.d61_90, d91_120: buckets.d91_120, older: buckets.older },
+                currency: money.targetCurrencyCode,
+                asOf: today,
+                companies: Array.from(byCompany, ([id, value]) => ({ id, name: companyName(id || null), ...value })).sort((a, b) => b.overdue - a.overdue),
+            };
         }
 
         case "pending": {
@@ -13012,15 +13160,27 @@ export async function computeDashboardCard(credentials: OdooCredentials, card: s
                 "sale.order",
                 [
                     ["state", "in", ["draft", "sent"]],
+                    ...companyScope,
                     ...(scope.salespersonIds ? [["user_id", "in", scope.salespersonIds]] : []),
                     ...partnerTagDomain("partner_id", scope.tags),
                 ],
                 ["amount_total"],
-                ["currency_id"]
+                ["currency_id", "company_id"]
             );
+            const pendingByCompany = new Map<number, { count: number; total: number }>();
+            for (const row of rows) {
+                const id = getRelationalId(row.company_id) ?? 0;
+                if (!inScope(id || null)) continue;
+                const entry = pendingByCompany.get(id) ?? { count: 0, total: 0 };
+                entry.count += Number(row.__count ?? 0);
+                entry.total += money.convert(Number(row.amount_total ?? 0), getRelationalId(row.currency_id));
+                pendingByCompany.set(id, entry);
+            }
             return {
                 count: count(rows),
                 total: rows.reduce((total, row) => total + money.convert(Number(row.amount_total ?? 0), getRelationalId(row.currency_id)), 0),
+                currency: money.targetCurrencyCode,
+                companies: Array.from(pendingByCompany, ([id, value]) => ({ id, name: companyName(id || null), ...value })).sort((a, b) => b.count - a.count),
             };
         }
 
@@ -13028,13 +13188,20 @@ export async function computeDashboardCard(credentials: OdooCredentials, card: s
             // One grouped query over the internal locations; rolled up per warehouse (first part of the location path).
             const rows = await group(
                 "stock.quant",
-                [["location_id.usage", "=", "internal"], ["quantity", ">", 0]],
+                [["location_id.usage", "=", "internal"], ["quantity", ">", 0], ...companyScope],
                 ["quantity", "reserved_quantity"],
-                ["location_id"],
-                { limit: 3000 }
+                ["location_id", "company_id"],
+                { limit: 5000 }
             );
             const byWarehouse = new Map<string, { units: number; reserved: number }>();
+            const stockByCompany = new Map<number, { units: number; reserved: number }>();
             for (const row of rows) {
+                const companyId = getRelationalId(row.company_id) ?? 0;
+                if (!inScope(companyId || null)) continue;
+                const companyEntry = stockByCompany.get(companyId) ?? { units: 0, reserved: 0 };
+                companyEntry.units += Number(row.quantity ?? 0);
+                companyEntry.reserved += Number(row.reserved_quantity ?? 0);
+                stockByCompany.set(companyId, companyEntry);
                 const name = getRelationalName(row.location_id).split("/")[0].trim() || "Unknown";
                 const entry = byWarehouse.get(name) ?? { units: 0, reserved: 0 };
                 entry.units += Number(row.quantity ?? 0);
@@ -13046,6 +13213,7 @@ export async function computeDashboardCard(credentials: OdooCredentials, card: s
                 total: warehouses.reduce((sum, item) => sum + item.units, 0),
                 reserved: warehouses.reduce((sum, item) => sum + item.reserved, 0),
                 warehouses: warehouses.slice(0, 6),
+                companies: Array.from(stockByCompany, ([id, value]) => ({ id, name: companyName(id || null), ...value })).sort((a, b) => b.units - a.units),
             };
         }
 
@@ -13060,6 +13228,7 @@ export async function computeDashboardCard(credentials: OdooCredentials, card: s
                     ["product_id", "!=", false],
                     ["date", ">=", monthStart],
                     ["date", "<=", today],
+                    ...companyScope,
                     ...(scope.salespersonIds ? [["move_id.invoice_user_id", "in", scope.salespersonIds]] : []),
                     ...partnerTagDomain("partner_id", scope.tags),
                 ],
@@ -13080,7 +13249,7 @@ export async function computeDashboardCard(credentials: OdooCredentials, card: s
                 .sort((a, b) => b.quantity - a.quantity)
                 .slice(0, card === "topProducts" ? 5 : 300);
             if (card === "topProducts") {
-                return { rows: sold.map(({ name, quantity, amount }) => ({ name, quantity, amount })) };
+                return { rows: sold.map(({ name, quantity, amount }) => ({ name, quantity, amount })), currency: money.targetCurrencyCode };
             }
             const products = sold.length ? await readInBatches(credentials, uid, "product.product", sold.map((item) => item.id), ["tire_brand"]).catch(() => []) : [];
             const brandById = new Map(products.map((product) => [Number(product.id), getRelationalName(product.tire_brand)]));
@@ -13093,7 +13262,7 @@ export async function computeDashboardCard(credentials: OdooCredentials, card: s
                 entry.amount += item.amount;
                 totals.set(brand, entry);
             }
-            return { rows: Array.from(totals, ([name, value]) => ({ name, ...value })).sort((a, b) => b.quantity - a.quantity).slice(0, 5) };
+            return { rows: Array.from(totals, ([name, value]) => ({ name, ...value })).sort((a, b) => b.quantity - a.quantity).slice(0, 5), currency: money.targetCurrencyCode };
         }
 
         default:

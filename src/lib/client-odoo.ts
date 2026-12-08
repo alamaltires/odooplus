@@ -1089,12 +1089,12 @@ export function getPartnerLedger(input: { customerId: number; asOfDate: string; 
 
 /** Recalculates one card from Odoo and saves it. Only used by the dashboard's Refresh button. */
 export function refreshDashboardCard(card: string) {
-    return post<{ data: unknown; fetchedAt: string }>("/api/odoo/dashboard-card", { card, refresh: true });
+    return post<{ data: unknown; fetchedAt: string; companyKey?: string }>("/api/odoo/dashboard-card", { card, refresh: true });
 }
 
 /** The figures saved by the last refresh — never queries Odoo. */
 export function getSavedDashboard() {
-    return post<{ cards: Record<string, { data: unknown; fetchedAt: string }> }>("/api/odoo/dashboard-card", { cachedOnly: true });
+    return post<{ cards: Record<string, { data: unknown; fetchedAt: string; companyKey?: string }> }>("/api/odoo/dashboard-card", { cachedOnly: true });
 }
 
 export type AgedStockRow = {
