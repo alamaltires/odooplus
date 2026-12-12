@@ -2540,6 +2540,9 @@ async function getInternalLocationIds(credentials: OdooCredentials, uid: number)
     return ids;
 }
 
+/** Stock lines are read in up to this many concurrent slices of at least QUANT_READ_MIN_SLICE lines. */
+const QUANT_READ_SLICES = 6;
+const QUANT_READ_MIN_SLICE = 15;
 const PRODUCT_IDS_CACHE_TTL_MS = 60_000;
 const productIdsByTermCache = new Map<string, { at: number; ids: number[] }>();
 const PATTERN_ID_CACHE_TTL_MS = 30 * 60_000;
@@ -2557,7 +2560,7 @@ export type SalesStockFilters = {
 
 export async function searchSalesStock(
     credentials: OdooCredentials,
-    input?: { query?: string; queries?: string[]; limit?: number; offset?: number; filters?: SalesStockFilters; timings?: Record<string, number> }
+    input?: { query?: string; queries?: string[]; limit?: number; offset?: number; filters?: SalesStockFilters; skipCount?: boolean; debugFields?: boolean; timings?: Record<string, number> }
 ): Promise<{ rows: SalesStockRow[]; totalCount: number; unresolvedFields: string[] }> {
     // Optional per-phase timings (ms), reported to the caller to show where a slow search spends its time.
     const mark = (() => {
@@ -2588,11 +2591,22 @@ export async function searchSalesStock(
             // Rim sizes like 22.5 may be stored with their dot ("3856522.5") or without it, so both spellings are tried.
             const keepDot = token.includes(".") ? token.replace(/[\/\-_]/g, "") : "";
             if (keyword) {
+                // A purely numeric word (a tire size typed without slashes) can only be found in the
+                // Search Name: product names keep their slashes ("215/55R17"), so the name clause
+                // never matches and only forces Odoo to scan the translated name column too.
+                if (/^[\d.]+$/.test(token)) {
+                    if (keepDot && keepDot !== keyword) {
+                        domain.push("|", ["second_name", "ilike", keyword], ["second_name", "ilike", keepDot]);
+                    } else {
+                        domain.push(["second_name", "ilike", keyword]);
+                    }
+                    continue;
+                }
                 // Each word matches the normalized Search Name OR the product's own name.
                 if (keepDot && keepDot !== keyword) {
-                    domain.push("|", "|", ["product_tmpl_id.second_name", "ilike", keyword], ["product_tmpl_id.second_name", "ilike", keepDot], ["product_tmpl_id.name", "ilike", token]);
+                    domain.push("|", "|", ["second_name", "ilike", keyword], ["second_name", "ilike", keepDot], ["name", "ilike", token]);
                 } else {
-                    domain.push("|", ["product_tmpl_id.second_name", "ilike", keyword], ["product_tmpl_id.name", "ilike", token]);
+                    domain.push("|", ["second_name", "ilike", keyword], ["name", "ilike", token]);
                 }
             }
         }
@@ -2606,6 +2620,9 @@ export async function searchSalesStock(
         getModelFieldsMeta(credentials, uid, "stock.lot").catch(() => ({} as Record<string, OdooFieldMeta>)),
         getModelFieldsMeta(credentials, uid, "product.product"),
     ]);
+    // Independent of the product search, so it runs alongside it instead of after it.
+    const internalLocationIdsPromise = getInternalLocationIds(credentials, uid);
+    internalLocationIdsPromise.catch(() => undefined);
     // Which products a term matches hardly changes, and it is the costliest lookup (a text match
     // over every product), so the answer is remembered for a minute.
     const matchingProductIds = query
@@ -2617,10 +2634,18 @@ export async function searchSalesStock(
                               const cacheKey = `${credentials.url}|${credentials.db}|${term.toLowerCase()}`;
                               const hit = productIdsByTermCache.get(cacheKey);
                               if (hit && Date.now() - hit.at < PRODUCT_IDS_CACHE_TTL_MS) return hit.ids;
-                              const ids = await executeKw<number[]>(credentials, uid, "product.product", "search", [productDomainFor(term)], {
+                              // Searched on the template itself (no join per variant), then mapped to its variants by index.
+                              const templateIds = await executeKw<number[]>(credentials, uid, "product.template", "search", [productDomainFor(term)], {
                                   limit: PRODUCT_CATALOG_SEARCH_MAX_MATCHES,
                                   context: { active_test: false },
                               });
+                              const ids =
+                                  templateIds.length === 0
+                                      ? []
+                                      : await executeKw<number[]>(credentials, uid, "product.product", "search", [[["product_tmpl_id", "in", templateIds]]], {
+                                            limit: PRODUCT_CATALOG_SEARCH_MAX_MATCHES * 4,
+                                            context: { active_test: false },
+                                        });
                               productIdsByTermCache.set(cacheKey, { at: Date.now(), ids });
                               if (productIdsByTermCache.size > 300) productIdsByTermCache.delete(productIdsByTermCache.keys().next().value as string);
                               return ids;
@@ -2666,7 +2691,7 @@ export async function searchSalesStock(
     }
 
     const patternHitForFilter = resolved.get("pattern");
-    const internalLocationIds = await getInternalLocationIds(credentials, uid);
+    const internalLocationIds = await internalLocationIdsPromise;
     const activeCompanyIds = companyContextStorage.getStore();
     const quantDomain: unknown[] = [
         ...(matchingProductIds ? [["product_id", "in", matchingProductIds]] : []),
@@ -2710,24 +2735,52 @@ export async function searchSalesStock(
         if (source === "quant") quantFields.add(field);
     }
 
-    // The total and the page of rows are independent: ask Odoo for both at once. When the first
-    // page comes back short, that already is the total, so the count is not waited for.
-    const countPromise = executeKw<number>(credentials, uid, "stock.quant", "search_count", [quantDomain]);
-    const quants = await readSkippingDeniedFields(
-        (fields) =>
-            executeKw<Array<Record<string, unknown>>>(credentials, uid, "stock.quant", "search_read", [quantDomain], {
-                fields,
-                order: "quantity desc, id asc",
-                limit,
-                offset,
-            }),
-        Array.from(quantFields),
-        ["product_id", "location_id", "lot_id", "quantity"]
-    );
-    const knownTotal = quants.length < limit ? offset + quants.length : null;
-    if (knownTotal !== null) countPromise.catch(() => undefined);
-    const totalCount = knownTotal ?? (await countPromise);
-    mark("stockLines");
+    // A quick first page does not need the exact total: one extra row says whether more follow, and the
+    // (costly) count over every matching stock line is skipped. Otherwise the count only runs when the page came back full.
+    const skipCount = Boolean(input?.skipCount);
+    // Finding the ids and reading their fields are timed apart: either one can be the slow part in Odoo.
+    const quantIds = await executeKw<number[]>(credentials, uid, "stock.quant", "search", [quantDomain], {
+        // Id order is free for Odoo; the browser sorts by stock itself.
+        order: "id asc",
+        limit: skipCount ? limit + 1 : limit,
+        offset,
+    });
+    mark("stockSearch");
+    const quantFieldList = Array.from(quantFields);
+    // Some of these fields are custom computed ones that Odoo works out line by line (seconds for a few hundred lines),
+    // so the lines are read in a few concurrent slices instead of one long call. The values are the same.
+    const sliceCount = Math.min(QUANT_READ_SLICES, Math.ceil(quantIds.length / QUANT_READ_MIN_SLICE));
+    const sliceSize = Math.max(1, Math.ceil(quantIds.length / Math.max(1, sliceCount)));
+    const slices: number[][] = [];
+    for (let i = 0; i < quantIds.length; i += sliceSize) slices.push(quantIds.slice(i, i + sliceSize));
+    const fetched = (
+        await Promise.all(
+            slices.map((ids) =>
+                readSkippingDeniedFields(
+                    (fields) => executeKw<Array<Record<string, unknown>>>(credentials, uid, "stock.quant", "read", [ids], { fields }),
+                    quantFieldList,
+                    ["product_id", "location_id", "lot_id", "quantity"]
+                )
+            )
+        )
+    ).flat();
+    mark("stockRead");
+    // Local debugging only: reads each field alone to show which one Odoo is slow to compute.
+    if (input?.debugFields && process.env.NODE_ENV !== "production" && input.timings && quantIds.length) {
+        for (const field of quantFieldList) {
+            const startedAt = Date.now();
+            await executeKw(credentials, uid, "stock.quant", "read", [quantIds], { fields: [field] }).catch(() => undefined);
+            input.timings[`f_${field}`] = Date.now() - startedAt;
+        }
+        mark("debugFields");
+    }
+    const hasExtra = skipCount && fetched.length > limit;
+    const quants = hasExtra ? fetched.slice(0, limit) : fetched;
+    let totalCount: number;
+    if (quants.length < limit) totalCount = offset + quants.length;
+    else if (skipCount) totalCount = offset + quants.length + (hasExtra ? 1 : 0);
+    else totalCount = await executeKw<number>(credentials, uid, "stock.quant", "search_count", [quantDomain]);
+    mark("stockCount");
     const lotIds = Array.from(new Set(quants.map((quant) => getRelationalId(quant.lot_id)).filter((id): id is number => Boolean(id))));
     const productIds = Array.from(new Set(quants.map((quant) => getRelationalId(quant.product_id)).filter((id): id is number => Boolean(id))));
 

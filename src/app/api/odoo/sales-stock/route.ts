@@ -12,6 +12,8 @@ export async function POST(request: Request) {
             limit?: number;
             offset?: number;
             filters?: SalesStockFilters;
+            skipCount?: boolean;
+            debugFields?: boolean;
         };
         const limit = Number.isFinite(body.limit) ? Number(body.limit) : 30;
         const offset = Number.isFinite(body.offset) ? Number(body.offset) : 0;
@@ -20,7 +22,7 @@ export async function POST(request: Request) {
         const startedAt = Date.now();
         const timings: Record<string, number> = {};
         const result = await runWithCompanyIds(companyIds, () =>
-            searchSalesStock(credentials, { timings, query, queries: Array.isArray(body.queries) ? body.queries.filter((term): term is string => typeof term === "string") : undefined, limit, offset, filters: body.filters })
+            searchSalesStock(credentials, { timings, query, queries: Array.isArray(body.queries) ? body.queries.filter((term): term is string => typeof term === "string") : undefined, limit, offset, filters: body.filters, skipCount: body.skipCount === true, debugFields: body.debugFields === true })
         );
 
         // Shown in the browser's Network tab (Timing) and the server log: where the time went.

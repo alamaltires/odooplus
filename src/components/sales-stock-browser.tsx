@@ -54,6 +54,8 @@ const MIN_SEARCH_QUERY_LENGTH = 2;
 /** 0 = show every matching line on one page (capped at ALL_LIMIT). */
 const PAGE_SIZES = [20, 30, 50, 100, 0];
 const ALL_LIMIT = 2000;
+/** Rows fetched first so the list appears quickly; the remainder (up to ALL_LIMIT) loads right after. */
+const FIRST_BATCH = 200;
 const DEFAULT_PAGE_SIZE = 30;
 const PAGE_SIZE_STORAGE_KEY = "fast-orders:page-size";
 const CART_STORAGE_KEY = "odoopp:salesCart"; // the old single cart, moved into cart 1 on first load
@@ -554,6 +556,7 @@ export function SalesStockBrowser({
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [totalCount, setTotalCount] = useState(0);
+    const [loadingMore, setLoadingMore] = useState(false);
     const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
     // Sections are built from the rows in hand, so a grouped search loads every matching line at once; otherwise a group would be cut in half by a page boundary.
     const [groupBy, setGroupBy] = useState<GroupBy[]>([]);
@@ -800,22 +803,38 @@ export function SalesStockBrowser({
             }
             setLoading(true);
             setError(null);
-            searchSalesStock({ query: "", queries: terms, limit: ALL_LIMIT, offset: 0, filters: smartFilters }, controller.signal)
-                .then((data) => {
+            // The first rows are shown as soon as they arrive; the rest of the matches follow right behind.
+            const byStock = (rows: SalesStockRow[]) => [...rows].sort((a, b) => b.onHandQty - a.onHandQty || a.id - b.id);
+            searchSalesStock({ query: "", queries: terms, limit: FIRST_BATCH, offset: 0, filters: smartFilters, skipCount: true }, controller.signal)
+                .then(async (first) => {
                     if (stale) return;
-                    searchCache.set(searchKey, data);
-                    if (searchCache.size > 60) searchCache.delete(searchCache.keys().next().value as string);
+                    let data = { ...first, rows: byStock(first.rows) };
                     setAllRows(data.rows);
                     setTotalCount(data.totalCount);
                     setUnresolved(data.unresolvedFields);
+                    if (first.rows.length >= FIRST_BATCH && first.totalCount > FIRST_BATCH) {
+                        setLoading(false);
+                        setLoadingMore(true);
+                        const rest = await searchSalesStock({ query: "", queries: terms, limit: ALL_LIMIT - FIRST_BATCH, offset: FIRST_BATCH, filters: smartFilters }, controller.signal);
+                        if (stale) return;
+                        data = { ...first, rows: byStock([...first.rows, ...rest.rows]), totalCount: rest.totalCount, hasMore: rest.hasMore };
+                        setAllRows(data.rows);
+                        setTotalCount(data.totalCount);
+                    }
+                    searchCache.set(searchKey, data);
+                    if (searchCache.size > 60) searchCache.delete(searchCache.keys().next().value as string);
                 })
                 .catch((fetchError) => {
                     if (stale) return;
+                    if (fetchError instanceof DOMException && fetchError.name === "AbortError") return;
                     setError(fetchError instanceof Error ? fetchError.message : "Failed to search products.");
                     setAllRows([]);
                 })
                 .finally(() => {
-                    if (!stale) setLoading(false);
+                    if (!stale) {
+                        setLoading(false);
+                        setLoadingMore(false);
+                    }
                 });
         }, 0);
         return () => {
@@ -1788,7 +1807,8 @@ export function SalesStockBrowser({
                     <div className="flex flex-wrap items-center justify-between gap-3">
                         <p className="text-xs text-(--ink-soft)">
                             Showing {(page - 1) * linesPerPage + 1}&ndash;{Math.min(page * linesPerPage, lineKeys.length)} of {lineKeys.length} stock line{lineKeys.length === 1 ? "" : "s"}.
-                            {totalCount > allRows.length ? ` Only the first ${allRows.length} of ${totalCount} matches are loaded — narrow the search to see the rest.` : ""}
+                            {loadingMore ? " Loading the remaining matches…" : ""}
+                            {!loadingMore && totalCount > allRows.length ? ` Only the first ${allRows.length} of ${totalCount} matches are loaded — narrow the search to see the rest.` : ""}
                         </p>
                         <div className="flex flex-wrap items-center justify-end gap-3 text-xs">
                             {grouped ? null : <label className="inline-flex items-center gap-2 text-(--ink-soft)">

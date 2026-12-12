@@ -363,13 +363,19 @@ export function getLotNames() {
     return post<{ lots: string[] }>("/api/odoo/lot-names", {});
 }
 
-export function searchSalesStock(input: { query: string; queries?: string[]; limit?: number; offset?: number; filters?: SalesStockFilters }, signal?: AbortSignal) {
+export function searchSalesStock(input: { query: string; queries?: string[]; limit?: number; offset?: number; filters?: SalesStockFilters; skipCount?: boolean }, signal?: AbortSignal) {
     return post<{
         rows: SalesStockRow[];
         totalCount: number;
         unresolvedFields: string[];
         hasMore: boolean;
-    }>("/api/odoo/sales-stock", input, "POST", signal);
+    }>(
+        "/api/odoo/sales-stock",
+        // Dev only: run `localStorage.salesStockDebug = "1"` in the console to get per-field timings in the response headers.
+        process.env.NODE_ENV !== "production" && typeof window !== "undefined" && window.localStorage?.getItem("salesStockDebug") === "1" ? { ...input, debugFields: true } : input,
+        "POST",
+        signal
+    );
 }
 
 export function getPatternImages(ids: number[]) {
