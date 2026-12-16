@@ -21,6 +21,7 @@ export const APP_DEFINITIONS: Array<{ href: string; label: string }> = [
     { href: "/customer-activity", label: "Customer Activity" },
     { href: "/sales-targets", label: "Sales Targets" },
     { href: "/payment-followup", label: "Payment Followup" },
+    { href: "/assistant", label: "Assistant" },
     { href: "/settings", label: "Settings" },
 ];
 
@@ -50,7 +51,8 @@ export function defaultAppHrefsForRole(role: AppUserRole): string[] {
         case "sales_manager":
             return ["/my-contacts", "/sales-targets", "/salesperson-activity", "/customer-activity", "/payment-followup", "/settings", "/product-requests"];
         case "manager":
-            return [...APP_HREFS];
+            // The assistant is admin-only for now (the API refuses everyone else too).
+            return APP_HREFS.filter((href) => href !== "/assistant");
         case "accountant":
             return ["/my-contacts", "/payment-followup", "/customer-activity", "/margin-analytics", "/settings", "/product-requests"];
         case "store":

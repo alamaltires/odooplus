@@ -1442,3 +1442,47 @@ export function confirmMyOrder(orderId: number) {
 export function getMyOrderDetails(orderId: number) {
     return post<{ order: MyOrderDetails }>("/api/odoo/my-order", { orderId });
 }
+
+// ---- Assistant (admin only) ----
+
+export function sendAssistantMessages(messages: Array<{ role: "user" | "assistant"; content: string }>) {
+    return post<import("@/lib/assistant-types").AssistantReply>("/api/assistant", { messages });
+}
+
+export type { PriceChangeRequest } from "@/lib/server/assistant/price-changes-store";
+
+export function listPriceChangeRequests() {
+    return post<{ requests: import("@/lib/server/assistant/price-changes-store").PriceChangeRequest[] }>("/api/assistant/price-changes", {}, "GET");
+}
+
+export function decidePriceChangeRequest(id: string, decision: "approved" | "rejected", note?: string) {
+    return post<{ request: import("@/lib/server/assistant/price-changes-store").PriceChangeRequest }>("/api/assistant/price-changes", { id, decision, note });
+}
+
+/** Cloud speech-to-text for a recorded voice command. */
+export async function transcribeVoice(audio: Blob): Promise<string> {
+    const form = new FormData();
+    form.append("audio", audio, "command");
+    const response = await fetch("/api/assistant/transcribe", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${await getAuthToken()}` },
+        body: form,
+    });
+    const data = (await response.json()) as { text?: string; error?: string };
+    if (!response.ok || data.error) throw new Error(data.error ?? "Transcription failed");
+    return data.text ?? "";
+}
+
+/** Cloud text-to-speech: the audio of a short text. */
+export async function fetchSpeechAudio(text: string): Promise<Blob> {
+    const response = await fetch("/api/assistant/speak", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${await getAuthToken()}` },
+        body: JSON.stringify({ text }),
+    });
+    if (!response.ok) {
+        const data = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error ?? "Speech failed");
+    }
+    return response.blob();
+}

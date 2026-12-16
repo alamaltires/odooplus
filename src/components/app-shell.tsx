@@ -4,7 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useCallback, useRef, useState } from "react";
-import { ClipboardList, UserCheck, HandCoins, LayoutDashboard, LogOut, Menu, PackageSearch, Percent, Pin, PinOff, Ship, ScanSearch, Settings, ShoppingBasket, Tag, Target, TrendingUp, UserSearch, Users, BookUser, X, type LucideIcon } from "lucide-react";
+import { ClipboardList, UserCheck, HandCoins, LayoutDashboard, LogOut, Menu, PackageSearch, Percent, Pin, PinOff, Ship, Sparkles, ScanSearch, Settings, ShoppingBasket, Tag, Target, TrendingUp, UserSearch, Users, BookUser, X, type LucideIcon } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useSandboxMode } from "@/lib/sandbox-mode";
 import { CompanySelector } from "@/components/company-selector";
@@ -29,6 +29,7 @@ const ICONS: Record<string, LucideIcon> = {
     "/customer-activity": UserSearch,
     "/sales-targets": Target,
     "/payment-followup": HandCoins,
+    "/assistant": Sparkles,
     "/settings": Settings,
 };
 

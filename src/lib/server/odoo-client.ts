@@ -13748,14 +13748,18 @@ export async function getAgedStock(credentials: OdooCredentials, minAgeDays: num
 // Price list request: products filtered by brand / origin, priced from chosen Odoo pricelists.
 // ---------------------------------------------------------------------------
 
-export type PricelistOption = { id: number; name: string; currency: string };
+export type PricelistOption = { id: number; name: string; currency: string; /** Empty for a pricelist shared by every company. */ companyName?: string };
 
-export async function getPricelistOptions(credentials: OdooCredentials, allowedIds?: number[] | null): Promise<PricelistOption[]> {
+/**
+ * `strictCompanies`: with a company selection, return only the selected companies' pricelists (plus the
+ * ones shared by every company), never falling back to every pricelist when that leaves nothing.
+ */
+export async function getPricelistOptions(credentials: OdooCredentials, allowedIds?: number[] | null, options?: { strictCompanies?: boolean }): Promise<PricelistOption[]> {
     const uid = await authenticate(credentials);
     const activeCompanyIds = companyContextStorage.getStore();
     const read = (domain: unknown[]) =>
         executeKw<Array<Record<string, unknown>>>(credentials, uid, "product.pricelist", "search_read", [domain], {
-            fields: ["id", "name", "currency_id"],
+            fields: ["id", "name", "currency_id", "company_id"],
             order: "name asc",
             limit: 200,
         });
@@ -13769,12 +13773,13 @@ export async function getPricelistOptions(credentials: OdooCredentials, allowedI
         lists = activeCompanyIds && activeCompanyIds.length > 0
             ? await read(["|", ["company_id", "=", false], ["company_id", "in", activeCompanyIds]])
             : await read([]);
-        if (lists.length === 0) lists = await read([]);
+        if (lists.length === 0 && !options?.strictCompanies) lists = await read([]);
     }
     return lists.map((list) => ({
         id: Number(list.id),
         name: toDisplayString(list.name) || `Pricelist #${list.id}`,
         currency: getRelationalName(list.currency_id),
+        companyName: getRelationalName(list.company_id),
     }));
 }
 
