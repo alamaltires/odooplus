@@ -13854,7 +13854,7 @@ export type PriceListResult = {
     diagnostics: PriceListDiagnostics;
 };
 
-const PRICE_LIST_MAX_PRODUCTS = 5000;
+const PRICE_LIST_MAX_PRODUCTS = 50000;
 
 type FieldHit = { source: SalesStockSource; field: string };
 

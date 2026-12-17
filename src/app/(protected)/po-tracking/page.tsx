@@ -970,7 +970,8 @@ export default function PoTrackingPage() {
                                                 Show on the Map
                                             </button>
                                         ) : null}
-                                        {(stage === "arrived" || stage === "delivered") && !atPort && !(received && isDropshipGroup(group)) ? null : (
+                                        {/* Delivered shipments stay updateable: a carrier can postpone or reopen one, and the new status then replaces the saved one. */}
+                                        {stage === "arrived" && !atPort && !(received && isDropshipGroup(group)) ? null : (
                                             <button
                                                 type="button"
                                                 onClick={() => void updateOne(group.blNumber)}
@@ -1136,12 +1137,12 @@ export default function PoTrackingPage() {
     }, [mapShipments, mapListSearch]);
 
     // On the map the update button follows the ticked shipments; in the list it follows the current filter.
-    // Delivered shipments never change again, so they are skipped to save requests.
+    // Delivered shipments are included too: carriers do postpone them, and the fresh API status replaces the saved one.
     const selectionActive = view === "map" && hiddenBls.size > 0;
     const bulkTargets =
         view === "map"
-            ? shownOnMap.filter((item) => item.stage !== "delivered").map((item) => item.blNumber)
-            : visible.filter(({ group, stage, tracking, received, atPort }) => !((received && !atPort && !isDropshipGroup(group)) || (tracking && stage === "delivered" && !isDropshipGroup(group)))).map(({ group }) => group.blNumber);
+            ? shownOnMap.map((item) => item.blNumber)
+            : visible.filter(({ group, stage, received, atPort }) => !(received && stage !== "delivered" && !atPort && !isDropshipGroup(group))).map(({ group }) => group.blNumber);
 
     // The Excel export covers what the current view is showing (all pages, or the ticked map shipments).
     async function exportToExcel() {

@@ -1035,7 +1035,7 @@ export function PriceListRequest() {
                     ) : null}
                     {result.truncated ? (
                         <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                            More than 5,000 products matched; only the first 5,000 are listed. Narrow the brands or origins to get all of them.
+                            More than 50,000 products matched; only the first 50,000 are listed. Narrow the brands or origins to get all of them.
                         </p>
                     ) : null}
 
