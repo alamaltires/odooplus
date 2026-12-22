@@ -423,6 +423,8 @@ export default function PoTrackingPage() {
 
     const visible = useMemo(() => {
         const query = search.trim().toLowerCase();
+        const squash = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
+        const compactQuery = squash(query);
         return enriched
             .filter(({ group, tracking, stage, received, atPort }) => {
                 if (filter === "untracked" && (tracking || received)) return false;
@@ -440,8 +442,13 @@ export default function PoTrackingPage() {
                     ) ||
                     group.containers.some(
                         (container) =>
-                            container.containerNo.toLowerCase().includes(query) || container.sealNo.toLowerCase().includes(query)
-                    )
+                            container.containerNo.toLowerCase().includes(query) ||
+                            container.sealNo.toLowerCase().includes(query) ||
+                            // The original note text, ignoring spaces/dashes ("TFLU 492282-6" still finds it).
+                            (compactQuery.length >= 4 && squash(`${container.containerNo} ${container.sealNo} ${container.label ?? ""}`).includes(compactQuery))
+                    ) ||
+                    // Containers only the carrier's live tracking knows about.
+                    (tracking?.containers ?? []).some((container) => squash(container.number).includes(compactQuery) && compactQuery.length >= 4)
                 );
             })
             // Tracked shipments first (still travelling by soonest arrival, then

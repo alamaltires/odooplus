@@ -1,10 +1,11 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, memo, useEffect, useMemo, useRef, useState } from "react";
 import { Download, ExternalLink, Plus, Search, Tag, Trash2, X } from "lucide-react";
 import { addMsrpRetailer, getMsrpRetailers, removeMsrpRetailer, searchProductCatalog } from "@/lib/client-odoo";
 import { checkMarketPrices, type MarketProductResult } from "@/lib/market-price";
 import { ExtensionState, fetchViaExtension, getExtensionState } from "@/lib/msrp-extension";
+import { MsrpBulk, useBulkRunning } from "@/components/msrp-bulk";
 
 type CatalogProduct = Awaited<ReturnType<typeof searchProductCatalog>>["products"][number];
 
@@ -32,7 +33,54 @@ function odooPrice(product: CatalogProduct, pricelistName: string): number | nul
     return [...entries].sort((a, b) => stockOf(b.lotName) - stockOf(a.lotName))[0].price;
 }
 
-export default function MsrpFinderPage() {
+/** Two tabs: the original single/small price check (unchanged) and the new bulk search. Both stay mounted so nothing is lost when switching. */
+export default function MsrpFinderTabs() {
+    const [tab, setTab] = useState<"check" | "bulk">("check");
+    // The bulk tab loads its own data (jobs, retailers, extension check), so it is only created the first time it is opened.
+    const [bulkOpened, setBulkOpened] = useState(false);
+    return (
+        <div>
+            <div role="tablist" className="mb-5 inline-flex rounded-xl border border-(--line) bg-white p-1 text-sm">
+                <button type="button" role="tab" aria-selected={tab === "check"} onClick={() => setTab("check")} className={`rounded-lg px-4 py-1.5 font-medium ${tab === "check" ? "bg-(--brand) text-white" : "text-(--ink-soft)"}`}>
+                    Price check
+                </button>
+                <button type="button" role="tab" aria-selected={tab === "bulk"} onClick={() => {
+                        setBulkOpened(true);
+                        setTab("bulk");
+                    }} className={`inline-flex items-center gap-2 rounded-lg px-4 py-1.5 font-medium ${tab === "bulk" ? "bg-(--brand) text-white" : "text-(--ink-soft)"}`}>
+                    Bulk search
+                    <BulkProgressBadge />
+                </button>
+            </div>
+            <div hidden={tab !== "check"}>
+                <MsrpFinderPage />
+            </div>
+            <div hidden={tab !== "bulk"}>
+                <section>
+                    <div className="mb-5">
+                        <h1 className="font-display text-3xl">Bulk search</h1>
+                        <p className="mt-1 text-sm text-(--ink-soft)">Compare a whole list of products, from an Excel file or from our own product filters, against UAE retailers.</p>
+                    </div>
+                    {bulkOpened ? <MsrpBulk /> : null}
+                </section>
+            </div>
+        </div>
+    );
+}
+
+/** Its own component, so the live percentage repaints only this label and not the whole page. */
+function BulkProgressBadge() {
+    const percent = useBulkRunning();
+    if (percent === null) return null;
+    return (
+        <span className="inline-flex items-center gap-1 text-xs">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-green-400" aria-hidden="true" />
+            {percent}%
+        </span>
+    );
+}
+
+const MsrpFinderPage = memo(function MsrpFinderPage() {
     const [query, setQuery] = useState("");
     const [searchResults, setSearchResults] = useState<CatalogProduct[]>([]);
     const [searching, setSearching] = useState(false);
@@ -677,4 +725,4 @@ export default function MsrpFinderPage() {
             </div>
         </section>
     );
-}
+});

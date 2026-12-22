@@ -29,6 +29,11 @@ async function handle(message, sender) {
     if (!allowed) {
         return { ok: false, error: "This site is not allowed. Click the extension icon and press 'Allow this site'." };
     }
+    if (message.type === "sleep") {
+        // Lets a long bulk crawl pause between requests without the page's timers, which Chrome slows right down in background tabs.
+        await new Promise((resolve) => setTimeout(resolve, Math.min(Math.max(Number(message.ms) || 0, 0), 20_000)));
+        return { ok: true };
+    }
     if (message.type !== "fetch") {
         return { ok: false, error: "Unknown request" };
     }

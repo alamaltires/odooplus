@@ -7,6 +7,9 @@ export type MarketQuote = {
     inStock: boolean | null;
     productUrl: string;
     matchScore: number;
+    /** The listing's title also names our country of origin / DOT year (only set when we searched with them). */
+    originMatch?: boolean;
+    yearMatch?: boolean;
 };
 
 export type MarketRetailerError = { retailer: string; message: string };
@@ -343,7 +346,19 @@ function parseHtmlProducts(html: string, base: URL): Candidate[] {
 // the retailer's title, ignoring spaces, dashes and slashes.
 // ---------------------------------------------------------------------------
 
-export type MarketProduct = { id: number; name: string; sku: string; brand?: string };
+export type MarketProduct = {
+    id: number;
+    name: string;
+    sku: string;
+    brand?: string;
+    /** Optional structured fields (bulk search from Excel). When given they are used instead of reading the name. */
+    size?: string;
+    pattern?: string;
+    load?: string;
+    /** Only rank listings (a title that names them scores slightly higher); they never exclude one. */
+    origin?: string;
+    dot?: string;
+};
 
 const SIZE_PATTERN = /(?<!\d)(\d{3})\s*[/\-x ]\s*(\d{2})\s*(?:z?r|-|\/|\s)?\s*(\d{2})(?!\d)/i;
 const LOAD_SPEED_PATTERN = /(?<!\d)(\d{2,3})\s*([JKLMNPQRSTUHVWYZ])(?![A-Za-z])/i;
@@ -364,6 +379,8 @@ type ProductSegments = {
     pattern: string[];
     load: string;
     speed: string;
+    origin: string;
+    year: string;
 };
 
 const normalize = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -374,15 +391,16 @@ function extractSizeKey(text: string): string | null {
 }
 
 function segmentProduct(product: MarketProduct): ProductSegments {
-    const name = product.name.replace(/\s+/g, " ").trim();
-    const sizeMatch = name.match(SIZE_PATTERN);
+    const name = (product.name || [product.brand, product.size, product.pattern, product.load].filter(Boolean).join(" ")).replace(/\s+/g, " ").trim();
+    const sizeMatch = (product.size ? product.size.match(SIZE_PATTERN) : null) ?? name.match(SIZE_PATTERN);
     let rest = name.replace(SIZE_PATTERN, " ");
 
-    const loadSpeed = rest.match(LOAD_SPEED_PATTERN);
+    const loadSpeed = (product.load ? product.load.match(LOAD_SPEED_PATTERN) : null) ?? rest.match(LOAD_SPEED_PATTERN);
     if (loadSpeed) rest = rest.replace(LOAD_SPEED_PATTERN, " ");
 
     const knownBrand = (product.brand ?? "").trim();
-    const words = rest.split(/[^A-Za-z0-9]+/).filter(Boolean);
+    // A pattern column is exact; otherwise the pattern is whatever is left of the name.
+    const words = (product.pattern ? product.pattern.replace(SIZE_PATTERN, " ").replace(LOAD_SPEED_PATTERN, " ") : rest).split(/[^A-Za-z0-9]+/).filter(Boolean);
     const brand = knownBrand && !/^no brand$/i.test(knownBrand) ? knownBrand : (words[0] ?? "");
     const brandWords = new Set(brand.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
 
@@ -399,6 +417,26 @@ function segmentProduct(product: MarketProduct): ProductSegments {
         pattern,
         load: loadSpeed?.[1] ?? "",
         speed: (loadSpeed?.[2] ?? "").toUpperCase(),
+        origin: normalize(product.origin ?? ""),
+        year: dotYear(product.dot),
+    };
+}
+
+/** "2524", "25/24", "W25 2024", "2024" -> the four-digit year a retailer could print, or "". */
+function dotYear(dot: string | undefined): string {
+    const text = (dot ?? "").trim();
+    const full = text.match(/(?<!\d)(20\d\d)(?!\d)/);
+    if (full) return full[1];
+    const weekYear = text.replace(/[^0-9]/g, "").match(/^(\d{2})(\d{2})$/);
+    if (weekYear && Number(weekYear[1]) >= 1 && Number(weekYear[1]) <= 53 && Number(weekYear[2]) >= 10) return `20${weekYear[2]}`;
+    return "";
+}
+
+function evidenceOf(segments: ProductSegments, title: string) {
+    const haystack = normalize(title);
+    return {
+        originMatch: segments.origin ? haystack.includes(segments.origin) : undefined,
+        yearMatch: segments.year ? haystack.includes(segments.year) : undefined,
     };
 }
 
@@ -439,7 +477,11 @@ function scoreCandidate(segments: ProductSegments, title: string): number {
         .filter((word) => !patternKeys.some((key) => key.includes(word) || word.includes(key)));
     const penalty = Math.min(0.2, 0.04 * extras.length);
 
-    return 0.5 + pattern + spec - penalty;
+    // Origin / DOT year only rank: a title that names them wins a tie, one that doesn't is never rejected.
+    const evidence = evidenceOf(segments, title);
+    const bonus = (evidence.originMatch ? 0.015 : 0) + (evidence.yearMatch ? 0.015 : 0);
+
+    return 0.5 + pattern + spec - penalty + bonus;
 }
 
 const MIN_MATCH_SCORE = 0.5;
@@ -483,6 +525,9 @@ const MAX_LISTING_PAGES = 5;
 // Which search method found a match at a shop is remembered, so later products ask it directly
 // (one request) instead of trying every method again.
 const engineMemo = new Map<string, string>();
+// A shop that matched nothing for a product is probed with every method again for the next one, which costs
+// 10-30 requests per product. After two full misses, the method that did return listings is remembered anyway.
+const probeMisses = new Map<string, number>();
 
 function buildEngines(fetchText: FetchText, retailerUrl: string, segments: ProductSegments): Engine[] {
     // Explicit search-URL template: https://shop.ae/search?q={query}
@@ -574,15 +619,17 @@ function buildEngines(fetchText: FetchText, retailerUrl: string, segments: Produ
     return engines;
 }
 
-type EngineOutcome = { match: Match | null; reached: boolean; error: unknown };
+type EngineOutcome = { match: Match | null; reached: boolean; error: unknown; seen: number };
 
 /** One search method over its queries (and pages): the best acceptable listing it can find. */
-async function runEngine(engine: Engine, segments: ProductSegments, queries: string[]): Promise<EngineOutcome> {
-    const outcome: EngineOutcome = { match: null, reached: false, error: null };
+async function runEngine(engine: Engine, segments: ProductSegments, queries: string[], shouldStop: () => boolean = () => false): Promise<EngineOutcome> {
+    const outcome: EngineOutcome = { match: null, reached: false, error: null, seen: 0 };
     const engineQueries = engine.usesQuery ? queries : queries.slice(0, 1);
 
     for (const query of engineQueries) {
         for (let page = 1; page <= (engine.paged ? MAX_LISTING_PAGES : 1); page += 1) {
+            // Another method already found an exact match: stop spending requests on this one.
+            if (shouldStop()) return outcome;
             let candidates: Candidate[];
             try {
                 candidates = await engine.run(query, page);
@@ -592,6 +639,7 @@ async function runEngine(engine: Engine, segments: ProductSegments, queries: str
                 break;
             }
             if (candidates.length === 0) break;
+            outcome.seen += candidates.length;
 
             for (const candidate of candidates) {
                 const score = scoreCandidate(segments, candidate.title);
@@ -612,8 +660,9 @@ async function runEngine(engine: Engine, segments: ProductSegments, queries: str
     return outcome;
 }
 
-function toQuote(retailerUrl: string, match: Match): MarketQuote {
+function toQuote(retailerUrl: string, match: Match, segments: ProductSegments): MarketQuote {
     return {
+        ...evidenceOf(segments, match.candidate.title),
         retailer: retailerLabel(new URL(retailerUrl.replace("{query}", "x"))),
         retailerUrl,
         title: match.candidate.title,
@@ -638,7 +687,7 @@ async function quoteFromRetailer(
     const remembered = engines.find((engine) => engine.id === engineMemo.get(memoKey));
     if (remembered) {
         const outcome = await runEngine(remembered, segments, queries);
-        if (outcome.match) return toQuote(retailerUrl, outcome.match);
+        if (outcome.match) return toQuote(retailerUrl, outcome.match, segments);
         if (outcome.reached) return null;
         engineMemo.delete(memoKey);
     }
@@ -650,22 +699,28 @@ async function quoteFromRetailer(
         let reachedAny = false;
         let lastError: unknown = null;
         let best: Match | null = null;
+        let busiest: { id: string; seen: number } | null = null;
 
         const finish = (match: Match | null) => {
             finished = true;
             if (match) {
                 engineMemo.set(memoKey, match.engineId);
-                resolve(toQuote(retailerUrl, match));
+                probeMisses.delete(memoKey);
+                resolve(toQuote(retailerUrl, match, segments));
             } else if (!reachedAny) {
                 reject(lastError ?? new Error("Request failed"));
             } else {
+                const misses = (probeMisses.get(memoKey) ?? 0) + 1;
+                probeMisses.set(memoKey, misses);
+                if (misses >= 2 && busiest) engineMemo.set(memoKey, busiest.id);
                 resolve(null);
             }
         };
 
         for (const engine of engines) {
-            runEngine(engine, segments, queries)
+            runEngine(engine, segments, queries, () => finished)
                 .then((outcome) => {
+                    if (outcome.seen > 0 && (!busiest || outcome.seen > busiest.seen)) busiest = { id: engine.id, seen: outcome.seen };
                     if (finished) return;
                     if (outcome.reached) reachedAny = true;
                     else lastError = outcome.error;
@@ -763,4 +818,40 @@ export async function checkMarketPrices(
             errors: mine.map((entry) => entry.error).filter((error): error is MarketRetailerError => error !== null),
         };
     });
+}
+
+/**
+ * A long-running price check (the bulk search). Unlike checkMarketPrices it handles one product at a time,
+ * so the caller can pace itself, pause, and save progress between products. A shop that fails is left alone for
+ * a few minutes (not for the whole run, as a transient error would otherwise cost every remaining product).
+ */
+export function createMarketSession(rawFetchText: FetchText, options: { perHost?: number; cooldownMs?: number } = {}) {
+    const fetchText = limitPerHost(rawFetchText, options.perHost ?? 2);
+    const cooldownMs = options.cooldownMs ?? 180_000;
+    const dead = new Map<string, { message: string; until: number }>();
+
+    async function check(product: MarketProduct, retailerUrls: string[]): Promise<{ quotes: MarketQuote[]; errors: MarketRetailerError[] }> {
+        const outcomes = await Promise.all(
+            retailerUrls.map(async (retailerUrl) => {
+                const retailer = retailerLabel(new URL(retailerUrl.replace("{query}", "x")));
+                try {
+                    const down = dead.get(retailerUrl);
+                    if (down && down.until > Date.now()) throw new Error(down.message);
+                    const quote = await quoteFromRetailer(fetchText, retailerUrl, product);
+                    dead.delete(retailerUrl);
+                    return { quote, error: null as MarketRetailerError | null };
+                } catch (error) {
+                    const message = error instanceof Error ? error.message : "Request failed";
+                    if (!dead.has(retailerUrl) || dead.get(retailerUrl)!.until <= Date.now()) dead.set(retailerUrl, { message, until: Date.now() + cooldownMs });
+                    return { quote: null, error: { retailer, message } };
+                }
+            })
+        );
+        return {
+            quotes: outcomes.map((entry) => entry.quote).filter((quote): quote is MarketQuote => quote !== null),
+            errors: outcomes.map((entry) => entry.error).filter((error): error is MarketRetailerError => error !== null),
+        };
+    }
+
+    return { check };
 }

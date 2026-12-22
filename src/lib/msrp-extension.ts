@@ -14,7 +14,7 @@ type ExtensionReply = {
 
 export type ExtensionState = "missing" | "not-allowed" | "ready";
 
-function send(message: { type: "ping" | "fetch"; url?: string; accept?: string }, timeoutMs: number): Promise<ExtensionReply> {
+function send(message: { type: "ping" | "fetch" | "sleep"; url?: string; accept?: string; ms?: number }, timeoutMs: number): Promise<ExtensionReply> {
     return new Promise((resolve, reject) => {
         const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
         const timer = setTimeout(() => {
@@ -62,3 +62,18 @@ export const fetchViaExtension: FetchText = async (url, accept) => {
     }
     return { text, finalUrl: reply.finalUrl ?? url };
 };
+
+/**
+ * Waits `ms` using the extension's timer when it has one (page timers are throttled in background tabs),
+ * otherwise a normal timer — so an older extension still works, just slower while the tab is hidden.
+ */
+export async function pauseViaExtension(ms: number): Promise<void> {
+    if (ms <= 0) return;
+    try {
+        const reply = await send({ type: "sleep", ms }, ms + 5000);
+        if (reply.ok) return;
+    } catch {
+        // fall through to the page timer
+    }
+    await new Promise((resolve) => setTimeout(resolve, ms));
+}

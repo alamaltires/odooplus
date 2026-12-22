@@ -1486,3 +1486,81 @@ export async function fetchSpeechAudio(text: string): Promise<Blob> {
     }
     return response.blob();
 }
+
+// ---------------------------------------------------------------------------
+// MSRP bulk search (jobs and their rows are stored on the server; the crawl runs in the browser)
+// ---------------------------------------------------------------------------
+
+export function listMsrpBulkJobs() {
+    return post<{ jobs: import("@/lib/msrp-bulk").BulkJob[] }>("/api/msrp/bulk", { action: "list" });
+}
+
+export function createMsrpBulkJob(input: {
+    name: string;
+    total: number;
+    groups: number;
+    retailers: string[];
+    speed: import("@/lib/msrp-bulk").BulkSpeed;
+    source: "excel" | "filter";
+    sourceLabel: string;
+    pricelistName: string;
+    searchColumns: string[];
+}) {
+    return post<{ job: import("@/lib/msrp-bulk").BulkJob }>("/api/msrp/bulk", { action: "create", ...input });
+}
+
+export function addMsrpBulkItems(jobId: string, items: import("@/lib/msrp-bulk").BulkItem[]) {
+    return post<{ ok: boolean }>("/api/msrp/bulk", { action: "addItems", jobId, items });
+}
+
+export async function getMsrpBulkItems(jobId: string, onPage?: (loaded: number) => void) {
+    const items: import("@/lib/msrp-bulk").BulkItem[] = [];
+    let after = -1;
+    for (;;) {
+        const page = await post<{ items: import("@/lib/msrp-bulk").BulkItem[]; next: number | null }>("/api/msrp/bulk", { action: "items", jobId, after, limit: 500 });
+        items.push(...page.items);
+        onPage?.(items.length);
+        if (page.next === null) return items;
+        after = page.next;
+    }
+}
+
+export function saveMsrpBulkProgress(
+    jobId: string,
+    updates: Array<Pick<import("@/lib/msrp-bulk").BulkItem, "index" | "status" | "quotes" | "errors" | "checkedAt">>,
+    progress: { done: number; groupsDone: number }
+) {
+    return post<{ ok: boolean }>("/api/msrp/bulk", { action: "save", jobId, updates, ...progress });
+}
+
+export function setMsrpBulkStatus(jobId: string, status: import("@/lib/msrp-bulk").BulkJobStatus, speed?: import("@/lib/msrp-bulk").BulkSpeed) {
+    return post<{ ok: boolean }>("/api/msrp/bulk", { action: "status", jobId, status, speed });
+}
+
+export function renameMsrpBulkJob(jobId: string, name: string) {
+    return post<{ ok: boolean }>("/api/msrp/bulk", { action: "rename", jobId, name });
+}
+
+export function deleteMsrpBulkJob(jobId: string) {
+    return post<{ ok: boolean }>("/api/msrp/bulk", { action: "delete", jobId });
+}
+
+// ---------------------------------------------------------------------------
+// Payment Tracking (what we owe vendors)
+// ---------------------------------------------------------------------------
+
+export function getPaymentTracking(input: { poAnchor: "arrival" | "order"; includeOrders: boolean; includeDrafts: boolean }) {
+    return post<import("@/lib/payment-tracking").PaymentTrackingResponse>("/api/odoo/payment-tracking", input);
+}
+
+export function getPaymentPlan() {
+    return post<import("@/lib/payment-tracking").PaymentPlan & { canEdit: boolean }>("/api/payment-tracking/plan", {}, "GET");
+}
+
+export function savePaymentPlanEntry(key: string, entry: import("@/lib/payment-tracking").PlanEntry | null) {
+    return post<import("@/lib/payment-tracking").PaymentPlan & { canEdit: boolean }>("/api/payment-tracking/plan", { key, entry });
+}
+
+export function savePaymentBudget(month: string, amount: number | null) {
+    return post<import("@/lib/payment-tracking").PaymentPlan & { canEdit: boolean }>("/api/payment-tracking/plan", { budget: { month, amount } });
+}

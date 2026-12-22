@@ -15266,3 +15266,308 @@ export async function getMyProductHistory(credentials: OdooCredentials, productI
         })
         .sort((a, b) => b.date.localeCompare(a.date));
 }
+
+
+// ---------------------------------------------------------------------------
+// Payment Tracking: what we owe our vendors, and when.
+// ---------------------------------------------------------------------------
+
+export type TermLine = { kind: "percent" | "fixed" | "balance"; amount: number; days: number; mode: "after" | "endOfMonth" | "endOfNextMonth" | "nextMonthOn"; monthDay: number };
+
+function parseIsoDate(value: string) {
+    return new Date(`${value.slice(0, 10)}T00:00:00Z`);
+}
+
+function isoOf(date: Date) {
+    return date.toISOString().slice(0, 10);
+}
+
+function dueFromTermLine(anchor: string, line: TermLine): string {
+    const base = parseIsoDate(anchor);
+    const endOfMonth = (date: Date, monthsAhead = 0) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + monthsAhead + 1, 0));
+    const plusDays = (date: Date, days: number) => new Date(date.getTime() + days * 86400000);
+    if (line.mode === "endOfMonth") return isoOf(plusDays(endOfMonth(base), line.days));
+    if (line.mode === "endOfNextMonth") return isoOf(plusDays(endOfMonth(base, 1), line.days));
+    if (line.mode === "nextMonthOn") {
+        const shifted = plusDays(endOfMonth(base), line.days);
+        const last = endOfMonth(shifted, 1).getUTCDate();
+        return isoOf(new Date(Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth() + 1, Math.min(Math.max(1, line.monthDay || 1), last))));
+    }
+    return isoOf(plusDays(base, line.days));
+}
+
+/** Splits `total` over a payment term's lines, each with its own due date counted from `anchor`. */
+export function installmentsOf(total: number, anchor: string, lines: TermLine[]): Array<{ date: string; amount: number }> {
+    if (lines.length === 0) return [{ date: anchor, amount: total }];
+    const out: Array<{ date: string; amount: number }> = [];
+    let left = total;
+    lines.forEach((line, index) => {
+        const last = index === lines.length - 1;
+        let amount = line.kind === "percent" ? (total * line.amount) / 100 : line.kind === "fixed" ? Math.min(left, line.amount) : left;
+        if (last || line.kind === "balance") amount = left;
+        amount = Math.min(left, Math.max(0, amount));
+        left -= amount;
+        if (amount > 0.005) out.push({ date: dueFromTermLine(anchor, line), amount });
+    });
+    if (left > 0.005) out.push({ date: dueFromTermLine(anchor, lines[lines.length - 1]), amount: left });
+    return out;
+}
+
+export async function getPaymentTracking(
+    credentials: OdooCredentials,
+    input: { poAnchor: "arrival" | "order"; includeOrders: boolean; includeDrafts: boolean }
+): Promise<import("@/lib/payment-tracking").PaymentTrackingResponse> {
+    type PayItem = import("@/lib/payment-tracking").PayItem;
+    const uid = await authenticate(credentials);
+    const today = formatLocalDate(new Date());
+    const money = await getMoneyConverter(credentials, uid);
+    const activeCompanyIds = companyContextStorage.getStore() ?? [];
+    const companyScope: unknown[] = activeCompanyIds.length > 0 ? [["company_id", "in", activeCompanyIds]] : [];
+    const inScope = (id: number | null) => activeCompanyIds.length === 0 || (id !== null && activeCompanyIds.includes(id));
+
+    const companyNames = new Map<number, string>();
+    try {
+        const rows = await runWithoutCompanyRestriction(() => executeKw<Array<{ id: number; name: string }>>(credentials, uid, "res.company", "search_read", [[]], { fields: ["id", "name"], limit: 500 }));
+        for (const row of rows) companyNames.set(Number(row.id), String(row.name));
+    } catch {
+        // only labels
+    }
+    const companyName = (id: number | null) => (id ? companyNames.get(id) ?? `Company #${id}` : "");
+
+    const accountMeta = await executeKw<Record<string, unknown>>(credentials, uid, "account.account", "fields_get", [["account_type"]], { attributes: ["type"] });
+    const payableDomain: unknown = accountMeta.account_type ? ["account_id.account_type", "=", "liability_payable"] : ["account_id.user_type_id.type", "=", "payable"];
+    const lineMeta = await executeKw<Record<string, unknown>>(credentials, uid, "account.move.line", "fields_get", [["commercial_partner_id", "amount_residual_currency"]], { attributes: ["type"] });
+
+    // 1. Open payable journal items: every unpaid instalment of every posted vendor bill, plus unspent vendor credit
+    //    (advances, refunds). This is what Odoo's own Aged Payable report is built from.
+    const lines = await searchReadAll(
+        credentials,
+        uid,
+        "account.move.line",
+        [["parent_state", "=", "posted"], ["reconciled", "=", false], ["amount_residual", "!=", 0], payableDomain, ["partner_id", "!=", false], ...companyScope],
+        ["id", "move_id", "partner_id", "company_id", "date", "date_maturity", "amount_residual", "currency_id", ...(lineMeta.commercial_partner_id ? ["commercial_partner_id"] : []), ...(lineMeta.amount_residual_currency ? ["amount_residual_currency"] : [])]
+    );
+
+    const moveIds = Array.from(new Set(lines.map((line) => getRelationalId(line.move_id)).filter((id): id is number => Boolean(id))));
+    const moves = new Map<number, Record<string, unknown>>();
+    for (const move of await readInBatches(credentials, uid, "account.move", moveIds, ["name", "ref", "move_type", "invoice_payment_term_id"])) moves.set(Number(move.id), move);
+
+    const charges: PayItem[] = [];
+    const creditByVendor = new Map<number, number>();
+    const addCredit = (vendorId: number, amount: number) => creditByVendor.set(vendorId, (creditByVendor.get(vendorId) ?? 0) + amount);
+    const vendorNames = new Map<number, string>();
+
+    for (const line of lines) {
+        const companyId = getRelationalId(line.company_id);
+        if (!inScope(companyId)) continue;
+        const vendorId = getRelationalId(line.commercial_partner_id) ?? getRelationalId(line.partner_id) ?? 0;
+        if (!vendorId) continue;
+        vendorNames.set(vendorId, getRelationalName(line.commercial_partner_id) || getRelationalName(line.partner_id) || `Vendor #${vendorId}`);
+        const residual = money.convertFromCompany(Number(line.amount_residual ?? 0), companyId);
+        if (residual > 0) {
+            addCredit(vendorId, residual); // a debit on a payable account = money the vendor owes back to us
+            continue;
+        }
+        const move = moves.get(getRelationalId(line.move_id) ?? -1);
+        const currencyName = getRelationalName(line.currency_id);
+        const foreign = Number(line.amount_residual_currency ?? 0);
+        const due = normalizeOdooDate(line.date_maturity).slice(0, 10) || normalizeOdooDate(line.date).slice(0, 10) || today;
+        charges.push({
+            key: `bill:${line.id}`,
+            kind: "bill",
+            vendorId,
+            vendorName: "",
+            ref: toDisplayString(move?.name) || "Journal entry",
+            supplierRef: toDisplayString(move?.ref),
+            recordId: getRelationalId(line.move_id) ?? 0,
+            companyId,
+            companyName: companyName(companyId),
+            dueDate: due,
+            amount: -residual,
+            gross: -residual,
+            creditApplied: 0,
+            foreignAmount: currencyName && currencyName !== money.targetCurrencyCode && foreign ? Math.abs(foreign) : null,
+            foreignCurrency: currencyName && currencyName !== money.targetCurrencyCode ? currencyName : "",
+            term: getRelationalName(move?.invoice_payment_term_id),
+            estimated: false,
+            movedToToday: false,
+            installment: "",
+        });
+    }
+
+    // 2. Draft vendor bills: entered but not posted, so Odoo's payable ledger does not know them yet.
+    let draftCount = 0;
+    if (input.includeDrafts) {
+        const drafts = await searchReadAll(
+            credentials,
+            uid,
+            "account.move",
+            [["move_type", "in", ["in_invoice", "in_refund"]], ["state", "=", "draft"], ["partner_id", "!=", false], ...companyScope],
+            ["id", "name", "ref", "move_type", "partner_id", "company_id", "currency_id", "invoice_date", "invoice_date_due", "invoice_payment_term_id", "amount_total", ...(lineMeta.commercial_partner_id ? ["commercial_partner_id"] : [])]
+        );
+        for (const draft of drafts) {
+            const companyId = getRelationalId(draft.company_id);
+            if (!inScope(companyId)) continue;
+            const vendorId = getRelationalId(draft.commercial_partner_id) ?? getRelationalId(draft.partner_id) ?? 0;
+            if (!vendorId) continue;
+            vendorNames.set(vendorId, getRelationalName(draft.commercial_partner_id) || getRelationalName(draft.partner_id) || `Vendor #${vendorId}`);
+            const currencyId = getRelationalId(draft.currency_id);
+            const total = money.convert(Number(draft.amount_total ?? 0), currencyId);
+            if (total <= 0) continue;
+            if (draft.move_type === "in_refund") {
+                addCredit(vendorId, total);
+                continue;
+            }
+            const due = normalizeOdooDate(draft.invoice_date_due).slice(0, 10) || normalizeOdooDate(draft.invoice_date).slice(0, 10) || today;
+            const currencyName = getRelationalName(draft.currency_id);
+            draftCount += 1;
+            charges.push({
+                key: `draft:${draft.id}`,
+                kind: "draft",
+                vendorId,
+                vendorName: "",
+                ref: toDisplayString(draft.name) && toDisplayString(draft.name) !== "/" ? toDisplayString(draft.name) : "Draft bill",
+                supplierRef: toDisplayString(draft.ref),
+                recordId: Number(draft.id),
+                companyId,
+                companyName: companyName(companyId),
+                dueDate: due < today ? today : due,
+                amount: total,
+                gross: total,
+                creditApplied: 0,
+                foreignAmount: currencyName && currencyName !== money.targetCurrencyCode ? Number(draft.amount_total ?? 0) : null,
+                foreignCurrency: currencyName && currencyName !== money.targetCurrencyCode ? currencyName : "",
+                term: getRelationalName(draft.invoice_payment_term_id),
+                estimated: true,
+                movedToToday: due < today,
+                installment: "",
+            });
+        }
+    }
+
+    // 3. Confirmed purchase orders that are not fully billed: money we will owe once the vendor bills us.
+    let orderCount = 0;
+    if (input.includeOrders) {
+        const orders = await searchReadAll(
+            credentials,
+            uid,
+            "purchase.order",
+            [["state", "in", ["purchase", "done"]], ["invoice_status", "!=", "invoiced"], ...companyScope],
+            ["id", "name", "partner_id", "partner_ref", "company_id", "currency_id", "date_order", "date_planned", "payment_term_id"]
+        );
+        const orderIds = orders.map((order) => Number(order.id));
+        const orderLines: Array<Record<string, unknown>> = [];
+        for (let index = 0; index < orderIds.length; index += 1500) {
+            orderLines.push(...(await searchReadAll(credentials, uid, "purchase.order.line", [["order_id", "in", orderIds.slice(index, index + 1500)]], ["order_id", "product_qty", "qty_invoiced", "price_total"])));
+        }
+        const unbilledByOrder = new Map<number, number>();
+        for (const line of orderLines) {
+            const qty = Number(line.product_qty ?? 0);
+            if (qty <= 0) continue;
+            const billedShare = Math.min(1, Math.max(0, Number(line.qty_invoiced ?? 0) / qty));
+            const orderId = getRelationalId(line.order_id);
+            if (orderId) unbilledByOrder.set(orderId, (unbilledByOrder.get(orderId) ?? 0) + Number(line.price_total ?? 0) * (1 - billedShare));
+        }
+
+        // Payment terms: each line is a share of the total with its own number of days.
+        const termIds = Array.from(new Set(orders.map((order) => getRelationalId(order.payment_term_id)).filter((id): id is number => Boolean(id))));
+        const termLines = new Map<number, TermLine[]>();
+        if (termIds.length > 0) {
+            const lineFieldMeta = await executeKw<Record<string, unknown>>(credentials, uid, "account.payment.term.line", "fields_get", [], { attributes: ["type"] });
+            const has = (name: string) => name in lineFieldMeta;
+            const wanted = ["payment_id", "value", "value_amount", "nb_days", "days", "delay_type", "option", "days_next_month", "day_of_the_month", "sequence"].filter(has);
+            const rawLines = await searchReadAll(credentials, uid, "account.payment.term.line", [["payment_id", "in", termIds]], wanted, { order: "sequence asc, id asc" }).catch(() => [] as Array<Record<string, unknown>>);
+            for (const raw of rawLines) {
+                const termId = getRelationalId(raw.payment_id);
+                if (!termId) continue;
+                const mode = String(raw.delay_type ?? raw.option ?? "");
+                const parsed: TermLine = {
+                    kind: raw.value === "percent" ? "percent" : raw.value === "fixed" ? "fixed" : "balance",
+                    amount: Number(raw.value_amount ?? 0),
+                    days: Number(raw.nb_days ?? raw.days ?? 0),
+                    mode: /end_of_next_month|following_month/.test(mode) && !/on_the/.test(mode) && mode !== "day_following_month" ? "endOfNextMonth" : /on_the|day_following_month/.test(mode) ? "nextMonthOn" : /end_of_month|after_invoice_month/.test(mode) ? "endOfMonth" : "after",
+                    monthDay: Number(raw.days_next_month ?? raw.day_of_the_month ?? 0),
+                };
+                termLines.set(termId, [...(termLines.get(termId) ?? []), parsed]);
+            }
+        }
+
+        for (const order of orders) {
+            const companyId = getRelationalId(order.company_id);
+            if (!inScope(companyId)) continue;
+            const vendorId = getRelationalId(order.partner_id) ?? 0;
+            const orderId = Number(order.id);
+            const unbilled = money.convert(unbilledByOrder.get(orderId) ?? 0, getRelationalId(order.currency_id));
+            if (!vendorId || unbilled < 0.5) continue;
+            vendorNames.set(vendorId, getRelationalName(order.partner_id) || `Vendor #${vendorId}`);
+            const ordered = normalizeOdooDate(order.date_order).slice(0, 10) || today;
+            const planned = normalizeOdooDate(order.date_planned).slice(0, 10);
+            const anchor = input.poAnchor === "order" ? ordered : planned || ordered;
+            const termId = getRelationalId(order.payment_term_id);
+            const split = installmentsOf(unbilled, anchor, termId ? termLines.get(termId) ?? [] : []);
+            const currencyName = getRelationalName(order.currency_id);
+            orderCount += 1;
+            split.forEach((part, index) => {
+                charges.push({
+                    key: `po:${orderId}:${index + 1}`,
+                    kind: "po",
+                    vendorId,
+                    vendorName: "",
+                    ref: toDisplayString(order.name),
+                    supplierRef: toDisplayString(order.partner_ref),
+                    recordId: orderId,
+                    companyId,
+                    companyName: companyName(companyId),
+                    dueDate: part.date < today ? today : part.date,
+                    amount: part.amount,
+                    gross: part.amount,
+                    creditApplied: 0,
+                    foreignAmount: null,
+                    foreignCurrency: currencyName && currencyName !== money.targetCurrencyCode ? currencyName : "",
+                    term: getRelationalName(order.payment_term_id),
+                    estimated: true,
+                    movedToToday: part.date < today,
+                    installment: split.length > 1 ? `${index + 1}/${split.length}` : "",
+                });
+            });
+        }
+    }
+
+    // 4. Vendor credit is spent on that vendor's oldest charges first, the way Odoo's follow-up does.
+    const byVendor = new Map<number, PayItem[]>();
+    for (const item of charges) {
+        item.vendorName = vendorNames.get(item.vendorId) ?? `Vendor #${item.vendorId}`;
+        byVendor.set(item.vendorId, [...(byVendor.get(item.vendorId) ?? []), item]);
+    }
+    let creditsApplied = 0;
+    let creditsLeft = 0;
+    for (const [vendorId, credit] of creditByVendor) {
+        let left = credit;
+        const mine = (byVendor.get(vendorId) ?? []).sort((a, b) => (a.estimated === b.estimated ? 0 : a.estimated ? 1 : -1) || a.dueDate.localeCompare(b.dueDate));
+        for (const item of mine) {
+            if (left <= 0.005) break;
+            const take = Math.min(item.amount, left);
+            item.amount = Number((item.amount - take).toFixed(2));
+            item.creditApplied = Number(take.toFixed(2));
+            left -= take;
+            creditsApplied += take;
+        }
+        creditsLeft += Math.max(0, left);
+    }
+
+    const items = charges
+        .filter((item) => item.amount > 0.005)
+        .map((item) => ({ ...item, amount: Number(item.amount.toFixed(2)), gross: Number(item.gross.toFixed(2)) }))
+        .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.vendorName.localeCompare(b.vendorName));
+
+    return {
+        asOf: today,
+        currency: money.targetCurrencyCode,
+        unconverted: Array.from(money.unconverted),
+        poAnchor: input.poAnchor,
+        items,
+        creditsApplied: Number(creditsApplied.toFixed(2)),
+        creditsLeft: Number(creditsLeft.toFixed(2)),
+        counts: { bills: items.filter((item) => item.kind === "bill").length, drafts: draftCount, orders: orderCount },
+    };
+}
