@@ -5,7 +5,7 @@ import { getUserIdFromRequest, getUserRoleFromRequest } from "@/lib/server/auth-
 import { APP_HREFS } from "@/lib/app-permissions";
 import { recordActivity } from "@/lib/server/activity-log";
 
-type Role = "admin" | "purchase" | "salesperson" | "sales_manager" | "accountant" | "manager" | "store" | "user";
+type Role = "admin" | "purchase" | "salesperson" | "sales_manager" | "accountant" | "manager" | "store" | "customer_service" | "user";
 
 function normalizeRole(value: string | undefined): Role {
     if (
@@ -16,6 +16,7 @@ function normalizeRole(value: string | undefined): Role {
         value === "accountant" ||
         value === "manager" ||
         value === "store" ||
+        value === "customer_service" ||
         value === "user"
     ) {
         return value;
@@ -43,6 +44,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
             customerTags?: { all?: boolean; ids?: number[] } | null;
             allowedPricelistIds?: number[] | null;
             showAllDocuments?: boolean;
+            seeAllDocuments?: boolean;
         };
 
         const adminAuth = getAdminAuth();
@@ -112,6 +114,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         if (typeof body.showAllDocuments === "boolean") {
             firestoreUpdate.showAllDocuments = body.showAllDocuments;
         }
+        if (typeof body.seeAllDocuments === "boolean") {
+            firestoreUpdate.seeAllDocuments = body.seeAllDocuments;
+        }
 
         await getAdminDb().collection("users").doc(id).set(firestoreUpdate, { merge: true });
 
@@ -123,6 +128,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
             body.salesTeamId !== undefined && "sales team",
             body.customerTags !== undefined && "customer tags",
             body.allowedPricelistIds !== undefined && "allowed pricelists",
+            body.seeAllDocuments !== undefined && `documents → ${body.seeAllDocuments ? "every salesperson (assigned or not)" : "own scope"}`,
             body.showAllDocuments !== undefined && `documents → ${body.showAllDocuments ? "all customers" : "assigned only"}`,
         ].filter(Boolean);
 
@@ -134,7 +140,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
             detail: changed.join(", "),
         });
         const data = updatedDoc.data() as
-            | { email?: string; role?: string; createdAt?: Timestamp; enabledApps?: string[]; salesTeamId?: number; customerTagsAll?: boolean; customerTagIds?: number[]; allowedPricelistIds?: number[]; showAllDocuments?: boolean }
+            | { email?: string; role?: string; createdAt?: Timestamp; enabledApps?: string[]; salesTeamId?: number; customerTagsAll?: boolean; customerTagIds?: number[]; allowedPricelistIds?: number[]; showAllDocuments?: boolean; seeAllDocuments?: boolean }
             | undefined;
 
         return NextResponse.json({
@@ -152,6 +158,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
                       : null,
                 allowedPricelistIds: Array.isArray(data?.allowedPricelistIds) && data.allowedPricelistIds.length > 0 ? data.allowedPricelistIds : null,
                 showAllDocuments: data?.showAllDocuments === true,
+                seeAllDocuments: data?.seeAllDocuments === true,
             },
         });
     } catch (error) {

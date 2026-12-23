@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getMyDocuments, runWithCompanyIds } from "@/lib/server/odoo-client";
-import { getCustomerTagScope, getIncludeUnassigned } from "@/lib/server/salesperson-scope";
+import { getCustomerTagScope, getIncludeUnassigned, getSeeAllDocuments } from "@/lib/server/salesperson-scope";
 import { getCompanyIdsFromRequest, getOdooCredentialsFromRequest } from "@/lib/server/auth-helpers";
 
 /** The signed-in user's own sales orders or invoices (plus unassigned customers' ones, when allowed in their permissions). */
@@ -13,8 +13,9 @@ export async function POST(request: Request) {
 
         const includeUnassigned = await getIncludeUnassigned(request);
         const tagFilter = await getCustomerTagScope(request);
+        const seeAll = await getSeeAllDocuments(request);
         const result = await runWithCompanyIds(companyIds, () =>
-            getMyDocuments(credentials, { kind, includeUnassigned, tagFilter, status: body.status === "quotation" || body.status === "confirmed" || body.status === "cancelled" ? body.status : "all", search: body.search, limit: body.limit, offset: body.offset })
+            getMyDocuments(credentials, { kind, includeUnassigned, tagFilter, seeAll, status: body.status === "quotation" || body.status === "confirmed" || body.status === "cancelled" ? body.status : "all", search: body.search, limit: body.limit, offset: body.offset })
         );
         return NextResponse.json(result);
     } catch (error) {

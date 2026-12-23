@@ -4,7 +4,7 @@ import { getAdminAuth, getAdminDb } from "@/lib/server/firebase-admin";
 import { getUserIdFromRequest, getUserRoleFromRequest } from "@/lib/server/auth-helpers";
 import { recordActivity } from "@/lib/server/activity-log";
 
-type Role = "admin" | "purchase" | "salesperson" | "sales_manager" | "accountant" | "manager" | "store" | "user";
+type Role = "admin" | "purchase" | "salesperson" | "sales_manager" | "accountant" | "manager" | "store" | "customer_service" | "user";
 
 function normalizeRole(value: string | undefined): Role {
     if (
@@ -15,6 +15,7 @@ function normalizeRole(value: string | undefined): Role {
         value === "accountant" ||
         value === "manager" ||
         value === "store" ||
+        value === "customer_service" ||
         value === "user"
     ) {
         return value;
@@ -50,6 +51,7 @@ export async function GET(request: Request) {
                 customerTagIds?: number[];
                 allowedPricelistIds?: number[];
                 showAllDocuments?: boolean;
+                seeAllDocuments?: boolean;
             } | undefined])
         );
 
@@ -109,6 +111,7 @@ export async function GET(request: Request) {
                               : null,
                     allowedPricelistIds: Array.isArray(profile?.allowedPricelistIds) && profile.allowedPricelistIds.length > 0 ? profile.allowedPricelistIds : null,
                     showAllDocuments: profile?.showAllDocuments === true,
+                    seeAllDocuments: profile?.seeAllDocuments === true,
                 };
             })
             .sort((left, right) => left.email.localeCompare(right.email));

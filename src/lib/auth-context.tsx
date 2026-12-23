@@ -24,7 +24,7 @@ import { installSandboxFetch, isSandboxMode, setSandboxMode } from "@/lib/sandbo
 installSandboxFetch();
 import { db } from "@/lib/firebase";
 
-export type UserRole = "admin" | "purchase" | "salesperson" | "sales_manager" | "accountant" | "manager" | "store" | "user";
+export type UserRole = "admin" | "purchase" | "salesperson" | "sales_manager" | "accountant" | "manager" | "store" | "customer_service" | "user";
 
 type AuthContextValue = {
     user: User | null;
@@ -89,7 +89,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                     nextRole === "sales_manager" ||
                     nextRole === "accountant" ||
                     nextRole === "manager" ||
-                    nextRole === "store"
+                    nextRole === "store" ||
+                    nextRole === "customer_service"
                 ) {
                     setRole(nextRole);
                 } else {

@@ -43,6 +43,16 @@ export async function getIncludeUnassigned(request: Request): Promise<boolean> {
 }
 
 /**
+ * Whether this user sees every sales order, quotation and invoice of every salesperson, assigned or not and
+ * whatever the customer's tags (Settings -> App Permissions -> "See all documents"; meant for customer service).
+ */
+export async function getSeeAllDocuments(request: Request): Promise<boolean> {
+    const userId = await getUserIdFromRequest(request);
+    const data = (await getAdminDb().collection("users").doc(userId).get()).data();
+    return data?.seeAllDocuments === true;
+}
+
+/**
  * The Odoo user ids whose data this request may see, or null for no
  * restriction. A salesperson gets only themself; a sales manager with a
  * Sales Team assigned (Settings -> App Permissions) gets that team's members.

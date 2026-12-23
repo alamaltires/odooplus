@@ -14,7 +14,7 @@ import { Select2, type Select2Option } from "@/components/select2";
 import { ActivityLogSection } from "@/components/activity-log-section";
 import { logActivity } from "@/lib/client-activity";
 
-type Role = "admin" | "purchase" | "salesperson" | "sales_manager" | "accountant" | "manager" | "store" | "user";
+type Role = "admin" | "purchase" | "salesperson" | "sales_manager" | "accountant" | "manager" | "store" | "customer_service" | "user";
 
 const ROLE_LABELS: Record<Role, string> = {
     admin: "admin",
@@ -24,6 +24,7 @@ const ROLE_LABELS: Record<Role, string> = {
     accountant: "accountant",
     manager: "manager",
     store: "store",
+    customer_service: "customer service",
     user: "user (sales orders only)",
 };
 
@@ -34,11 +35,12 @@ const ROLE_OPTIONS: Select2Option[] = [
     { value: "accountant", label: "Accountant" },
     { value: "manager", label: "Manager" },
     { value: "store", label: "Store" },
+    { value: "customer_service", label: "Customer Service" },
     { value: "user", label: "User (Fast Orders only)" },
     { value: "admin", label: "Admin" },
 ];
 
-type UserRow = { id: string; email: string; role: Role; createdAt: string | null; enabledApps: string[] | null; salesTeamId: number | null; customerTags: { all: boolean; ids: number[] } | null; allowedPricelistIds: number[] | null; showAllDocuments: boolean };
+type UserRow = { id: string; email: string; role: Role; createdAt: string | null; enabledApps: string[] | null; salesTeamId: number | null; customerTags: { all: boolean; ids: number[] } | null; allowedPricelistIds: number[] | null; showAllDocuments: boolean; seeAllDocuments: boolean };
 type CustomerTag = { id: number; name: string };
 
 const initialState: OdooUserCredentials = {
@@ -105,6 +107,7 @@ export default function SettingsPage() {
     const [tagsError, setTagsError] = useState<string | null>(null);
     const [tagsAll, setTagsAll] = useState(false);
     const [showAllDocuments, setShowAllDocuments] = useState(false);
+    const [seeAllDocuments, setSeeAllDocuments] = useState(false);
     const [tagIds, setTagIds] = useState<number[]>([]);
     const [pricelistOptions, setPricelistOptions] = useState<CustomerTag[]>([]);
     const [pricelistsLoading, setPricelistsLoading] = useState(false);
@@ -315,6 +318,7 @@ export default function SettingsPage() {
         setPermissionsSalesTeamId(target.salesTeamId ? String(target.salesTeamId) : "");
         setTagsAll(target.customerTags?.all === true);
         setShowAllDocuments(target.showAllDocuments);
+        setSeeAllDocuments(target.seeAllDocuments);
         setTagIds(target.customerTags?.ids ?? []);
         setAllowedPricelistIds(target.allowedPricelistIds ?? []);
         setPricelistsLoading(true);
@@ -373,6 +377,7 @@ export default function SettingsPage() {
                     customerTags: tagsAll ? { all: true } : tagIds.length > 0 ? { ids: tagIds } : null,
                     allowedPricelistIds: allowedPricelistIds.length > 0 ? allowedPricelistIds : null,
                     showAllDocuments,
+                    seeAllDocuments,
                     ...(permissionsUser.role === "sales_manager"
                         ? { salesTeamId: permissionsSalesTeamId ? Number(permissionsSalesTeamId) : null }
                         : {}),
@@ -841,6 +846,8 @@ export default function SettingsPage() {
                     onTagsAll={setTagsAll}
                     showAllDocuments={showAllDocuments}
                     onShowAllDocuments={setShowAllDocuments}
+                    seeAllDocuments={seeAllDocuments}
+                    onSeeAllDocuments={setSeeAllDocuments}
                     tagIds={tagIds}
                     onTagIds={setTagIds}
                     pricelists={pricelistOptions}
@@ -947,6 +954,8 @@ function PermissionsModal({
     onTagsAll,
     showAllDocuments,
     onShowAllDocuments,
+    seeAllDocuments,
+    onSeeAllDocuments,
     tagIds,
     onTagIds,
     pricelists,
@@ -975,6 +984,8 @@ function PermissionsModal({
     onTagsAll: (value: boolean) => void;
     showAllDocuments: boolean;
     onShowAllDocuments: (value: boolean) => void;
+    seeAllDocuments: boolean;
+    onSeeAllDocuments: (value: boolean) => void;
     tagIds: number[];
     onTagIds: (value: number[]) => void;
     pricelists: CustomerTag[];
@@ -1038,6 +1049,22 @@ function PermissionsModal({
             />
 
             <label className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 hover:bg-(--chip)">
+                <input
+                    type="checkbox"
+                    checked={seeAllDocuments}
+                    onChange={(event) => onSeeAllDocuments(event.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-(--line)"
+                />
+                <span className="text-sm">
+                    <span className="font-medium">See all documents</span>
+                    <span className="mt-0.5 block text-xs text-(--ink-soft)">
+                        For customer service. On: every sales order, quotation and invoice of every salesperson, assigned or not, whatever the customer tags.
+                        Off: the usual limits below apply.
+                    </span>
+                </span>
+            </label>
+
+            <label className="mt-2 flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 hover:bg-(--chip)">
                 <input
                     type="checkbox"
                     checked={showAllDocuments}

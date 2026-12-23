@@ -14485,7 +14485,7 @@ const SELECTION_LABELS: Record<string, string> = {
 /** The signed-in user's own sales orders (`kind: "orders"`), quotations (`"quotations"`) or customer invoices (`kind: "invoices"`), newest first. */
 export async function getMyDocuments(
     credentials: OdooCredentials,
-    input: { kind: "orders" | "quotations" | "invoices"; status?: "all" | "quotation" | "confirmed" | "cancelled"; search?: string; limit?: number; offset?: number; includeUnassigned?: boolean; tagFilter?: CustomerTagFilter }
+    input: { kind: "orders" | "quotations" | "invoices"; status?: "all" | "quotation" | "confirmed" | "cancelled"; search?: string; limit?: number; offset?: number; includeUnassigned?: boolean; tagFilter?: CustomerTagFilter; seeAll?: boolean }
 ): Promise<{ rows: MyDocumentRow[]; totalCount: number }> {
     const uid = await authenticate(credentials);
     const limit = Number.isFinite(input.limit) ? Math.max(1, Math.min(200, Number(input.limit))) : 30;
@@ -14493,16 +14493,17 @@ export async function getMyDocuments(
     const search = (input.search ?? "").trim();
     const isOrders = input.kind !== "invoices";
 
+    // `seeAll` (customer service): every salesperson's documents, assigned or not, whatever the customer's tags.
     const domain: unknown[] = isOrders
         ? [
               // Own documents; with "show all" also the ones that have no salesperson (unassigned customers).
-              ["user_id", input.includeUnassigned ? "in" : "=", input.includeUnassigned ? [uid, false] : uid],
+              ...(input.seeAll ? [] : [["user_id", input.includeUnassigned ? "in" : "=", input.includeUnassigned ? [uid, false] : uid]]),
               // Quotations and orders share one list; `status` narrows it.
               ["state", "in", input.status === "quotation" ? ["draft", "sent"] : input.status === "confirmed" ? ["sale", "done"] : input.status === "cancelled" ? ["cancel"] : ["draft", "sent", "sale", "done", "cancel"]],
           ]
-        : [["invoice_user_id", input.includeUnassigned ? "in" : "=", input.includeUnassigned ? [uid, false] : uid], ["move_type", "in", ["out_invoice", "out_refund"]], ["state", "=", "posted"]];
+        : [...(input.seeAll ? [] : [["invoice_user_id", input.includeUnassigned ? "in" : "=", input.includeUnassigned ? [uid, false] : uid]]), ["move_type", "in", ["out_invoice", "out_refund"]], ["state", "=", "posted"]];
     // "Assigned only" also respects the user's customer-tag permission (nothing set = the default tag).
-    if (!(input.tagFilter && "all" in input.tagFilter)) {
+    if (!input.seeAll && !(input.tagFilter && "all" in input.tagFilter)) {
         const partnerPath = isOrders ? "partner_id.commercial_partner_id" : "commercial_partner_id";
         domain.push(
             input.tagFilter && input.tagFilter.ids.length > 0

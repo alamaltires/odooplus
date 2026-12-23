@@ -44,7 +44,7 @@ export async function getUserIdFromRequest(request: Request): Promise<string> {
     return getUserIdFromAuthHeader(request);
 }
 
-export type AppUserRole = "admin" | "purchase" | "salesperson" | "sales_manager" | "accountant" | "manager" | "store" | "user";
+export type AppUserRole = "admin" | "purchase" | "salesperson" | "sales_manager" | "accountant" | "manager" | "store" | "customer_service" | "user";
 
 export async function getUserRoleFromRequest(request: Request): Promise<AppUserRole> {
     const userId = await getUserIdFromAuthHeader(request);
@@ -58,7 +58,8 @@ export async function getUserRoleFromRequest(request: Request): Promise<AppUserR
         role === "sales_manager" ||
         role === "accountant" ||
         role === "manager" ||
-        role === "store"
+        role === "store" ||
+        role === "customer_service"
     ) {
         return role;
     }

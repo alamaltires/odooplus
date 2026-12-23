@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getMyInvoiceDetails, runWithCompanyIds } from "@/lib/server/odoo-client";
-import { getCustomerTagScope, getIncludeUnassigned, getOwnSalespersonScope } from "@/lib/server/salesperson-scope";
+import { getCustomerTagScope, getIncludeUnassigned, getOwnSalespersonScope, getSeeAllDocuments } from "@/lib/server/salesperson-scope";
 import { getCompanyIdsFromRequest, getOdooCredentialsFromRequest } from "@/lib/server/auth-helpers";
 
 /**
@@ -15,8 +15,9 @@ export async function POST(request: Request) {
         const { invoiceId } = (await request.json().catch(() => ({}))) as { invoiceId?: number };
         const includeUnassigned = await getIncludeUnassigned(request);
         const tagFilter = await getCustomerTagScope(request);
+        const seeAll = await getSeeAllDocuments(request);
         const invoice = await runWithCompanyIds(companyIds, () =>
-            getMyInvoiceDetails(credentials, Number(invoiceId), { includeUnassigned, tagFilter, anySalesperson: ownUserId === null })
+            getMyInvoiceDetails(credentials, Number(invoiceId), { includeUnassigned, tagFilter, anySalesperson: ownUserId === null || seeAll })
         );
         return NextResponse.json({ invoice });
     } catch (error) {

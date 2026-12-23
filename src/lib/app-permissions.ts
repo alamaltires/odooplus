@@ -1,4 +1,4 @@
-export type AppUserRole = "admin" | "purchase" | "salesperson" | "sales_manager" | "accountant" | "manager" | "store" | "user";
+export type AppUserRole = "admin" | "purchase" | "salesperson" | "sales_manager" | "accountant" | "manager" | "store" | "customer_service" | "user";
 
 /**
  * Every sidebar destination the app can grant access to. Shared between the
@@ -58,6 +58,8 @@ export function defaultAppHrefsForRole(role: AppUserRole): string[] {
             return ["/my-contacts", "/payment-followup", "/payment-tracking", "/customer-activity", "/margin-analytics", "/settings", "/product-requests"];
         case "store":
             return ["/my-contacts", "/orders/pending", "/product-scanner", "/settings", "/product-requests"];
+        case "customer_service":
+            return ["/my-contacts", "/product-requests", "/payment-followup", "/settings"];
         case "user":
             return ["/my-contacts", "/product-requests", "/settings"];
         case "admin":
