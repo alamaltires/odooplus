@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { runWithCompanyIds, saveQuotationFromCart, type QuotationCartLine } from "@/lib/server/odoo-client";
 import { recordActivity } from "@/lib/server/activity-log";
 import { getCustomerTagScope, getIncludeUnassigned } from "@/lib/server/salesperson-scope";
-import { getCompanyIdsFromRequest, getOdooCredentialsFromRequest } from "@/lib/server/auth-helpers";
+import { getUserRoleFromRequest, getCompanyIdsFromRequest, getOdooCredentialsFromRequest } from "@/lib/server/auth-helpers";
 
 /** Saves the cart back onto an existing, unlocked quotation (it keeps its number). */
 export async function POST(request: Request) {
@@ -25,7 +25,7 @@ export async function POST(request: Request) {
                 credentials,
                 Number(body.orderId),
                 { invoicingType: body.invoicingType === "cash" || body.invoicingType === "credit" ? body.invoicingType : undefined, lines },
-                { includeUnassigned: await getIncludeUnassigned(request), tagFilter: await getCustomerTagScope(request) }
+                { includeUnassigned: await getIncludeUnassigned(request), tagFilter: await getCustomerTagScope(request), createdByOnly: (await getUserRoleFromRequest(request)) === "customer_service" }
             )
         );
         await recordActivity(userId, request, { action: "Edited a quotation", category: "write", target: result.order.name, detail: `${lines.length} line(s)` });

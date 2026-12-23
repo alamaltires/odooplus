@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Lock, LockOpen, Pencil, Search, Truck, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { handOffToCart } from "@/lib/cart-handoff";
+import { useAuth } from "@/lib/auth-context";
 import { confirmMyOrder, getMyDocuments, getMyInvoiceDetails, getMyOrderDetails, getQuotationForCart, type MyDocumentRow, type MyInvoiceDetails, type MyOrderDetails } from "@/lib/client-odoo";
 
 const PAGE_SIZE = 30;
@@ -234,8 +235,8 @@ function Info({ label, value }: { label: string; value: string }) {
 export function OrderModal({
     order,
     onClose,
-    canConfirm = false,
-    canEdit = false,
+    canConfirm: canConfirmProp = false,
+    canEdit: canEditProp = false,
     others = [],
     onSwitch,
 }: {
@@ -250,6 +251,7 @@ export function OrderModal({
     onSwitch?: (id: number) => void;
 }) {
     const router = useRouter();
+    const { role } = useAuth();
     const [openingCart, setOpeningCart] = useState(false);
     const [editError, setEditError] = useState<string | null>(null);
     const [confirming, setConfirming] = useState(false);
@@ -309,6 +311,10 @@ export function OrderModal({
     const isQuotation = data ? data.stateCode === "draft" || data.stateCode === "sent" : false;
     // An unlocked confirmed order can be changed in the cart too (it just can't be confirmed again).
     const isEditable = data ? isQuotation || data.stateCode === "sale" : false;
+    // Customer service can read every order but only confirm / edit the ones they created (the server enforces it too).
+    const readOnlyForMe = role === "customer_service" && data !== null && !data.createdByMe;
+    const canConfirm = canConfirmProp && !readOnlyForMe;
+    const canEdit = canEditProp && !readOnlyForMe;
 
     const currency = data?.currencyCode ?? "";
     return (
@@ -461,6 +467,9 @@ export function OrderModal({
                     ) : null}
                 </div>
 
+                {readOnlyForMe && canConfirmProp && isEditable ? (
+                    <div className="border-t border-(--line) bg-(--chip)/40 px-5 py-3 text-sm text-(--ink-soft)">This order was created by someone else, so you can view it but not confirm or edit it.</div>
+                ) : null}
                 {(canConfirm || canEdit) && data && (isEditable || confirmError) ? (
                     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-(--line) bg-(--chip)/40 px-5 py-3">
                         <p className={`text-sm ${confirmError || editError ? "text-red-600" : "text-(--ink-soft)"}`}>

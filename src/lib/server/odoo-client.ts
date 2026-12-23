@@ -14558,10 +14558,12 @@ export async function getMyDocuments(
 export async function confirmMyOrder(
     credentials: OdooCredentials,
     orderId: number,
-    options: { includeUnassigned?: boolean; tagFilter?: CustomerTagFilter } = {}
+    requested: { includeUnassigned?: boolean; tagFilter?: CustomerTagFilter; createdByOnly?: boolean } = {}
 ): Promise<MyOrderDetails> {
+    const options = scopeForChanges(requested);
     // Same ownership / customer-tag checks as viewing the order.
     const before = await getMyOrderDetails(credentials, orderId, options);
+    assertMayChange(before, requested);
     if (before.stateCode !== "draft" && before.stateCode !== "sent") {
         throw new Error(`${before.name} is already ${before.state.toLowerCase()} and can't be confirmed.`);
     }
@@ -14586,9 +14588,25 @@ export type QuotationForCart = {
     lines: Array<{ lineId: number; productId: number; productName: string; lotName: string; quantity: number; priceUnit: number }>;
 };
 
-async function assertEditableQuotation(credentials: OdooCredentials, orderId: number, options: { includeUnassigned?: boolean; tagFilter?: CustomerTagFilter }) {
+/**
+ * Customer service may open any order but only change (confirm / edit) the ones they created themselves:
+ * the salesperson / tag scope is lifted for them and `assertMayChange` checks the creator instead.
+ */
+function scopeForChanges<T extends { createdByOnly?: boolean }>(options: T): Omit<T, "createdByOnly"> & { anySalesperson?: boolean } {
+    const { createdByOnly, ...rest } = options;
+    return createdByOnly ? { ...rest, anySalesperson: true } : rest;
+}
+
+function assertMayChange(order: MyOrderDetails, options: { createdByOnly?: boolean }) {
+    if (options.createdByOnly && !order.createdByMe) {
+        throw new Error(`${order.name} was created by someone else, so you can only view it.`);
+    }
+}
+
+async function assertEditableQuotation(credentials: OdooCredentials, orderId: number, requested: { includeUnassigned?: boolean; tagFilter?: CustomerTagFilter; createdByOnly?: boolean }) {
     // Same ownership / customer-tag checks as viewing the order.
-    const before = await getMyOrderDetails(credentials, orderId, options);
+    const before = await getMyOrderDetails(credentials, orderId, scopeForChanges(requested));
+    assertMayChange(before, requested);
     if (before.stateCode !== "draft" && before.stateCode !== "sent" && before.stateCode !== "sale") {
         throw new Error(`${before.name} is ${before.state.toLowerCase()} and can't be edited.`);
     }
@@ -14600,7 +14618,7 @@ async function assertEditableQuotation(credentials: OdooCredentials, orderId: nu
 export async function getQuotationForCart(
     credentials: OdooCredentials,
     orderId: number,
-    options: { includeUnassigned?: boolean; tagFilter?: CustomerTagFilter } = {}
+    options: { includeUnassigned?: boolean; tagFilter?: CustomerTagFilter; createdByOnly?: boolean } = {}
 ): Promise<QuotationForCart> {
     const before = await assertEditableQuotation(credentials, orderId, options);
     const uid = await authenticate(credentials);
@@ -14659,7 +14677,7 @@ export async function saveQuotationFromCart(
     credentials: OdooCredentials,
     orderId: number,
     input: { invoicingType?: "cash" | "credit"; lines: QuotationCartLine[] },
-    options: { includeUnassigned?: boolean; tagFilter?: CustomerTagFilter } = {}
+    options: { includeUnassigned?: boolean; tagFilter?: CustomerTagFilter; createdByOnly?: boolean } = {}
 ): Promise<{ order: MyOrderDetails; warnings: string[] }> {
     const before = await assertEditableQuotation(credentials, orderId, options);
     const uid = await authenticate(credentials);
@@ -14709,7 +14727,7 @@ export async function saveQuotationFromCart(
             }
         }
     }
-    return { order: await getMyOrderDetails(credentials, orderId, options), warnings };
+    return { order: await getMyOrderDetails(credentials, orderId, scopeForChanges(options)), warnings };
 }
 
 export type MyInvoiceDetails = {
@@ -14847,6 +14865,8 @@ export type MyOrderDetails = {
     date: string;
     validUntil: string;
     locked: boolean;
+    /** Whether the signed-in user created this order (customer service may only change those). */
+    createdByMe: boolean;
     salesperson: string;
     team: string;
     customerRef: string;
@@ -14890,7 +14910,7 @@ export async function getMyOrderDetails(
 
     const [order] = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "sale.order", "search_read", [[["id", "=", orderId], ...(options.anySalesperson ? [] : [options.includeUnassigned ? ["user_id", "in", [uid, false]] : ["user_id", "=", uid]])]], {
         fields: only(orderMeta, [
-            "name", "state", "locked", "partner_id", "date_order", "validity_date", "user_id", "team_id", "client_order_ref", "payment_term_id",
+            "name", "state", "locked", "create_uid", "partner_id", "date_order", "validity_date", "user_id", "team_id", "client_order_ref", "payment_term_id",
             "pricelist_id", "company_id", "currency_id", "amount_untaxed", "amount_tax", "amount_total", "note",
         ]),
         limit: 1,
@@ -14923,6 +14943,7 @@ export async function getMyOrderDetails(
         date: normalizeOdooDate(order.date_order),
         validUntil: normalizeOdooDate(order.validity_date),
         locked: order.locked === true || state === "done",
+        createdByMe: getRelationalId(order.create_uid) === uid,
         salesperson: getRelationalName(order.user_id),
         team: getRelationalName(order.team_id),
         customerRef: toDisplayString(order.client_order_ref),

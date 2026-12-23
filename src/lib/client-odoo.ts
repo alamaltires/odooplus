@@ -1328,6 +1328,8 @@ export function getMyProductHistory(productId: number) {
 
 export type MyOrderDetails = {
     id: number;
+    /** Whether the signed-in user created this order (customer service may only change those). */
+    createdByMe: boolean;
     name: string;
     state: string;
     stateCode: string;

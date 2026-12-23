@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { confirmMyOrder, runWithCompanyIds } from "@/lib/server/odoo-client";
 import { recordActivity } from "@/lib/server/activity-log";
 import { getCustomerTagScope, getIncludeUnassigned } from "@/lib/server/salesperson-scope";
-import { getCompanyIdsFromRequest, getOdooCredentialsFromRequest } from "@/lib/server/auth-helpers";
+import { getUserRoleFromRequest, getCompanyIdsFromRequest, getOdooCredentialsFromRequest } from "@/lib/server/auth-helpers";
 
 /** Confirms one of the signed-in user's own quotations, turning it into a sales order. */
 export async function POST(request: Request) {
@@ -12,7 +12,8 @@ export async function POST(request: Request) {
         const { orderId } = (await request.json().catch(() => ({}))) as { orderId?: number };
         const includeUnassigned = await getIncludeUnassigned(request);
         const tagFilter = await getCustomerTagScope(request);
-        const order = await runWithCompanyIds(companyIds, () => confirmMyOrder(credentials, Number(orderId), { includeUnassigned, tagFilter }));
+        const createdByOnly = (await getUserRoleFromRequest(request)) === "customer_service";
+        const order = await runWithCompanyIds(companyIds, () => confirmMyOrder(credentials, Number(orderId), { includeUnassigned, tagFilter, createdByOnly }));
         await recordActivity(userId, request, { action: "Confirmed a sales order", category: "write", target: order.name, detail: `customer: ${order.customer}` });
         return NextResponse.json({ order });
     } catch (error) {
