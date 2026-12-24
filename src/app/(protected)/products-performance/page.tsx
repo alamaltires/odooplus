@@ -826,8 +826,8 @@ export default function ProductsPerformancePage() {
                     <p className="mt-1 text-sm text-(--ink-soft)">
                         Scan a purchase order, product, brand, or category — or mix them — to see how much sold and
                         how much is left in stock, between two dates. Selecting a purchase order measures that
-                        order on its own: the report starts on the day it was received, uses receiving + invoice dates, counts
-                        only what that order brought in, and shows whether it is profitable up to the end date.
+                        order on its own: it scans only the items in that order, starts on the day it was received, and counts
+                        only the sales orders that delivered those same units (by lot), then shows whether it is profitable up to the end date.
                     </p>
                 </div>
                 <TrendingUp className="h-8 w-8 text-(--brand)" aria-hidden="true" />
@@ -1501,7 +1501,7 @@ export default function ProductsPerformancePage() {
                                     <div>
                                         <h2 className="font-display text-2xl">{report.purchaseOrderDetails.name}: {profitable ? "Profitable so far" : "Not profitable yet"}</h2>
                                         <p className="mt-1 text-sm text-(--ink-soft)">
-                                            Received {report.startDate} → {report.endDate}. Sales from the receive date, against what this order cost and what is left of it in stock.
+                                            {report.startDate} → {report.endDate}. Sales orders delivered from this order's own lots, against what it cost and what is left of it in stock.
                                         </p>
                                     </div>
                                     <p className={`font-display text-3xl ${profitable ? "text-emerald-700" : "text-red-700"}`}>

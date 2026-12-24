@@ -8258,7 +8258,72 @@ export async function getProductsPerformanceReport(
     const soldQtyByProductId = new Map<number, number>();
     const salesValueByProductId = new Map<number, number>();
 
-    if (dateBasis === "transaction") {
+    if (hasPurchaseOrder && purchaseOrderLotIds.length > 0) {
+        // Sales of exactly the units this purchase order brought in: deliveries of its lots to customers (minus
+        // customer returns of those lots), priced from the sales order line each delivery belongs to.
+        const lotMoveFields = ["move_id", "product_id", "quantity", "qty_done", "lot_id"];
+        const [deliveredLines, returnedLines] = await Promise.all([
+            searchReadAll(
+                credentials,
+                uid,
+                "stock.move.line",
+                [["lot_id", "in", purchaseOrderLotIds], ["state", "=", "done"], ["location_dest_id.usage", "=", "customer"], ["date", ">=", from], ["date", "<=", to]],
+                lotMoveFields
+            ),
+            searchReadAll(
+                credentials,
+                uid,
+                "stock.move.line",
+                [["lot_id", "in", purchaseOrderLotIds], ["state", "=", "done"], ["location_id.usage", "=", "customer"], ["date", ">=", from], ["date", "<=", to]],
+                lotMoveFields
+            ),
+        ]);
+
+        const moveIds = Array.from(
+            new Set([...deliveredLines, ...returnedLines].map((line) => getRelationalId(line.move_id)).filter((id): id is number => typeof id === "number" && id > 0))
+        );
+        const moves = moveIds.length
+            ? await executeKw<Array<Record<string, unknown>>>(credentials, uid, "stock.move", "read", [moveIds], { fields: ["sale_line_id"] })
+            : [];
+        const saleLineIdByMoveId = new Map<number, number>();
+        for (const move of moves) {
+            const saleLineId = getRelationalId(move.sale_line_id);
+            if (saleLineId) saleLineIdByMoveId.set(Number(move.id), saleLineId);
+        }
+
+        const saleLineIds = Array.from(new Set(saleLineIdByMoveId.values()));
+        const saleLineRecords = saleLineIds.length
+            ? await executeKw<Array<Record<string, unknown>>>(credentials, uid, "sale.order.line", "read", [saleLineIds], {
+                  fields: ["product_uom_qty", "price_subtotal", "currency_id"],
+              })
+            : [];
+        const saleLineById = new Map(saleLineRecords.map((line) => [Number(line.id), line]));
+        await ensureCurrencyMultipliers(saleLineRecords.map((line) => getRelationalId(line.currency_id)));
+
+        const addSales = (lines: Array<Record<string, unknown>>, sign: 1 | -1) => {
+            for (const line of lines) {
+                const id = getRelationalId(line.product_id);
+                const saleLineId = saleLineIdByMoveId.get(getRelationalId(line.move_id) ?? 0);
+                const saleLine = saleLineId ? saleLineById.get(saleLineId) : undefined;
+                if (!id || !saleLine) continue;
+
+                const qty = Number(line.quantity ?? line.qty_done ?? 0);
+                soldQtyByProductId.set(id, (soldQtyByProductId.get(id) ?? 0) + sign * qty);
+
+                const currencyId = getRelationalId(saleLine.currency_id);
+                const multiplier = currencyId ? multiplierByCurrencyId.get(currencyId) : undefined;
+                if (multiplier === undefined) {
+                    if (currencyId) unconvertedCurrencyCodes.add(getRelationalName(saleLine.currency_id) || "?");
+                    continue;
+                }
+                const orderedQty = Number(saleLine.product_uom_qty ?? 0);
+                const unitPrice = orderedQty > 0 ? Number(saleLine.price_subtotal ?? 0) / orderedQty : 0;
+                salesValueByProductId.set(id, (salesValueByProductId.get(id) ?? 0) + sign * qty * unitPrice * multiplier);
+            }
+        };
+        addSales(deliveredLines, 1);
+        addSales(returnedLines, -1);
+    } else if (dateBasis === "transaction") {
         // Same "product"-only display_type filter as margin analytics:
         // Anglo-Saxon COGS contra-lines get posted on the invoice's own
         // move, tagged with the same product — excluding them is required,
