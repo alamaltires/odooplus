@@ -214,6 +214,7 @@ export function searchPurchaseOrders(input: { query: string; limit?: number; off
             name: string;
             vendorName: string;
             dateOrder: string;
+            receiveDate: string;
         }>;
         totalCount: number;
         limit: number;

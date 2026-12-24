@@ -7,6 +7,7 @@ import {
     ChevronsDownUp,
     ChevronsUpDown,
     Copy,
+    Download,
     LayoutGrid,
     List,
     MessageSquarePlus,
@@ -148,6 +149,72 @@ function LazyPatternImage({ patternId, src, box, alt, onVisible }: { patternId: 
     return (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={src} alt={alt} loading="lazy" decoding="async" className={`${box} shrink-0 rounded-lg bg-white object-contain`} />
+    );
+}
+
+/** The text the copy button puts on the clipboard: the product name with its lot year, e.g. "215/55R17 FORTUNE FSR602 94 V Thailand Lot-2026". */
+function copyLabelOf(row: SalesStockRow) {
+    return row.copyName || [row.productName, row.country, row.lotYear && `Lot-${row.lotYear}`].filter(Boolean).join(" ");
+}
+
+/** The product's pattern picture, full size, with Download and Copy buttons. */
+function ProductImageModal({ row, src, onClose }: { row: SalesStockRow; src: string; onClose: () => void }) {
+    const [copied, setCopied] = useState(false);
+    const label = copyLabelOf(row);
+
+    useEffect(() => {
+        function onKeyDown(event: KeyboardEvent) {
+            if (event.key === "Escape") onClose();
+        }
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [onClose]);
+
+    async function copy() {
+        try {
+            await navigator.clipboard.writeText(label);
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1500);
+        } catch {
+            // Clipboard can be blocked; nothing else to do.
+        }
+    }
+
+    function download() {
+        const fileName = `${label.replace(/[\\/:*?"<>|]+/g, "-").trim() || "product"}.png`;
+        const link = document.createElement("a");
+        link.href = src;
+        link.download = fileName;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+    }
+
+    return (
+        <div role="dialog" aria-modal="true" aria-label="Product image" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
+            <div className="flex max-h-[90vh] w-full max-w-md flex-col rounded-2xl border border-(--line) bg-(--card) shadow-xl" onClick={(event) => event.stopPropagation()}>
+                <div className="flex items-start justify-between gap-3 border-b border-(--line) p-4">
+                    <h2 className="min-w-0 font-display text-base leading-snug">{label}</h2>
+                    <button type="button" onClick={onClose} aria-label="Close" className="shrink-0 rounded-lg p-1.5 text-(--ink-soft) hover:bg-(--chip)">
+                        <X className="h-5 w-5" />
+                    </button>
+                </div>
+                <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-white p-4">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={src} alt={row.pattern ? `${row.pattern} pattern` : row.productName} className="max-h-[60vh] w-full object-contain" />
+                </div>
+                <div className="flex gap-2 border-t border-(--line) p-4">
+                    <button type="button" onClick={download} className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-(--brand) px-3 py-2 text-sm font-semibold text-white">
+                        <Download className="h-4 w-4" aria-hidden="true" />
+                        Download
+                    </button>
+                    <button type="button" onClick={() => void copy()} className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-(--line) px-3 py-2 text-sm font-semibold hover:bg-(--chip)">
+                        {copied ? <CheckCircle2 className="h-4 w-4 text-(--accent)" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
+                        {copied ? "Copied" : "Copy name"}
+                    </button>
+                </div>
+            </div>
+        </div>
     );
 }
 
@@ -509,6 +576,7 @@ export function SalesStockBrowser({
     const uid = user?.uid ?? "";
     const searchInputRef = useRef<HTMLInputElement>(null);
     const [historyRow, setHistoryRow] = useState<SalesStockRow | null>(null);
+    const [imageRow, setImageRow] = useState<SalesStockRow | null>(null);
     const [incomingRow, setIncomingRow] = useState<SalesStockRow | null>(null);
     const isMobile = useIsMobile();
     // The cart line whose unit price is being typed; the price field stays tucked away until the small pencil is used.
@@ -893,7 +961,21 @@ export function SalesStockBrowser({
     function renderPatternImage(row: SalesStockRow, size: "thumb" | "large") {
         const src = row.patternId !== null ? patternImages[row.patternId] : "";
         const box = size === "thumb" ? "h-12 w-12" : "h-32 w-full";
-        return <LazyPatternImage patternId={row.patternId} src={src ?? ""} box={box} alt={row.pattern ? `${row.pattern} pattern` : "Pattern"} onVisible={markPatternVisible} />;
+        const image = <LazyPatternImage patternId={row.patternId} src={src ?? ""} box={box} alt={row.pattern ? `${row.pattern} pattern` : "Pattern"} onVisible={markPatternVisible} />;
+        if (!src) return image;
+        return (
+            <button
+                type="button"
+                onClick={(event) => {
+                    event.stopPropagation();
+                    setImageRow(row);
+                }}
+                className={`${size === "thumb" ? "shrink-0" : "block w-full"} cursor-zoom-in rounded-lg`}
+                aria-label="View image"
+            >
+                {image}
+            </button>
+        );
     }
 
     function goToPage(next: number) {
@@ -2559,6 +2641,9 @@ export function SalesStockBrowser({
             ) : null}
             {incomingRow ? <IncomingShipmentsModal row={incomingRow} onClose={() => setIncomingRow(null)} /> : null}
             {historyRow ? <ProductHistoryModal row={historyRow} onClose={() => setHistoryRow(null)} /> : null}
+            {imageRow && imageRow.patternId !== null && patternImages[imageRow.patternId] ? (
+                <ProductImageModal row={imageRow} src={patternImages[imageRow.patternId]} onClose={() => setImageRow(null)} />
+            ) : null}
         </div>
     );
 }

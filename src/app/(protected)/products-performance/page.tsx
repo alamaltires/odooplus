@@ -33,6 +33,8 @@ type PurchaseOrderOption = {
     name: string;
     vendorName: string;
     dateOrder: string;
+    /** First receipt date; empty until the order has been received. */
+    receiveDate: string;
 };
 
 type ProductOption = {
@@ -661,10 +663,10 @@ export default function ProductsPerformancePage() {
             setSelectedPurchaseOrder(resolvedPurchaseOrder);
             if (resolvedPurchaseOrder) {
                 setPoQuery(resolvedPurchaseOrder.name);
-                if (resolvedPurchaseOrder.dateOrder.length >= 10) {
-                    const poDate = resolvedPurchaseOrder.dateOrder.slice(0, 10);
-                    effectiveStartDate = poDate;
-                    effectiveEndDate = endDate < poDate ? todayISO() : endDate;
+                if (resolvedPurchaseOrder.receiveDate.length >= 10) {
+                    const receiveDate = resolvedPurchaseOrder.receiveDate.slice(0, 10);
+                    effectiveStartDate = receiveDate;
+                    effectiveEndDate = endDate < receiveDate ? todayISO() : endDate;
                     setStartDate(effectiveStartDate);
                     setEndDate(effectiveEndDate);
                 }
@@ -704,9 +706,11 @@ export default function ProductsPerformancePage() {
                 ratioValues: selectedRatios.map((item) => item.id),
                 startDate: effectiveStartDate,
                 endDate: effectiveEndDate,
-                dateBasis,
+                // A purchase order is always measured on receiving + invoice dates.
+                dateBasis: resolvedPurchaseOrder ? "transaction" : dateBasis,
             });
 
+            if (data.startDate) setStartDate(data.startDate);
             setReport(data);
         } catch (generateError) {
             setReportError(
@@ -821,9 +825,9 @@ export default function ProductsPerformancePage() {
                     <h1 className="font-display text-3xl">Products Performance</h1>
                     <p className="mt-1 text-sm text-(--ink-soft)">
                         Scan a purchase order, product, brand, or category — or mix them — to see how much sold and
-                        how much is left in stock, between two dates. Selecting a purchase order starts the date
-                        range from its order date, and the figures cover this product across every purchase order
-                        (Odoo can&apos;t reliably trace individual units back to one specific order).
+                        how much is left in stock, between two dates. Selecting a purchase order measures that
+                        order on its own: the report starts on the day it was received, uses receiving + invoice dates, counts
+                        only what that order brought in, and shows whether it is profitable up to the end date.
                     </p>
                 </div>
                 <TrendingUp className="h-8 w-8 text-(--brand)" aria-hidden="true" />
@@ -879,17 +883,17 @@ export default function ProductsPerformancePage() {
                                                         setSelectedPurchaseOrder(po);
                                                         setPoQuery(po.name);
                                                         setPoMenuOpen(false);
-                                                        if (po.dateOrder.length >= 10) {
-                                                            const poDate = po.dateOrder.slice(0, 10);
-                                                            setStartDate(poDate);
-                                                            setEndDate((current) => (current < poDate ? todayISO() : current));
+                                                        if (po.receiveDate.length >= 10) {
+                                                            const receiveDate = po.receiveDate.slice(0, 10);
+                                                            setStartDate(receiveDate);
+                                                            setEndDate((current) => (current < receiveDate ? todayISO() : current));
                                                         }
                                                     }}
                                                     className="w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-(--chip)"
                                                 >
                                                     <span className="font-medium">{po.name}</span>
                                                     <span className="ml-2 text-(--ink-soft)">
-                                                        {po.vendorName} · {po.dateOrder.slice(0, 10)}
+                                                        {po.vendorName} · {po.receiveDate ? `received ${po.receiveDate.slice(0, 10)}` : "not received yet"}
                                                     </span>
                                                 </button>
                                             </li>
@@ -1346,7 +1350,7 @@ export default function ProductsPerformancePage() {
                             />
                             {selectedPurchaseOrder ? (
                                 <p className="mt-1 text-xs text-(--ink-soft)">
-                                    Locked to {selectedPurchaseOrder.name}&apos;s order date. Clear the purchase order to edit it.
+                                    Locked to the day {selectedPurchaseOrder.name} was received{selectedPurchaseOrder.receiveDate ? "" : " (not received yet)"}. Clear the purchase order to edit it.
                                 </p>
                             ) : null}
                         </label>
@@ -1366,7 +1370,8 @@ export default function ProductsPerformancePage() {
                     <label className="block">
                         <span className="mb-2 block text-sm font-medium">Date Basis</span>
                         <Select2
-                            value={dateBasis}
+                            value={selectedPurchaseOrder ? "transaction" : dateBasis}
+                            disabled={Boolean(selectedPurchaseOrder)}
                             onChange={(next) => setDateBasis(next as "order" | "transaction")}
                             options={[
                                 { value: "order", label: "Default (Purchase Order + Sales Order date)" },
@@ -1374,7 +1379,9 @@ export default function ProductsPerformancePage() {
                             ]}
                         />
                         <p className="mt-1 text-xs text-(--ink-soft)">
-                            {dateBasis === "order"
+                            {selectedPurchaseOrder
+                                ? "Fixed to Receiving + Invoice date while a purchase order is selected."
+                                : dateBasis === "order"
                                 ? "Scopes by the order's own date — when the PO or SO was placed, regardless of when goods moved or invoices were raised."
                                 : "Scopes by when goods were actually received (purchases) and when the customer invoice was raised (sales) — a PO placed in one month but received the next counts toward the month it was received."}
                         </p>
@@ -1481,6 +1488,47 @@ export default function ProductsPerformancePage() {
                         </article>
                     </div>
                     )}
+
+                    {report.purchaseOrderDetails ? (() => {
+                        const { salesValue, purchaseValue, stockValue } = report.totals;
+                        // Sales so far + what is still on the shelf (at cost) - what the order cost.
+                        const profit = salesValue + stockValue - purchaseValue;
+                        const recovered = purchaseValue > 0 ? (salesValue / purchaseValue) * 100 : 0;
+                        const profitable = profit > 0;
+                        return (
+                            <div className={`rounded-2xl border p-5 ${profitable ? "border-emerald-300 bg-emerald-50" : "border-red-300 bg-red-50"}`}>
+                                <div className="flex flex-wrap items-center justify-between gap-3">
+                                    <div>
+                                        <h2 className="font-display text-2xl">{report.purchaseOrderDetails.name}: {profitable ? "Profitable so far" : "Not profitable yet"}</h2>
+                                        <p className="mt-1 text-sm text-(--ink-soft)">
+                                            Received {report.startDate} → {report.endDate}. Sales from the receive date, against what this order cost and what is left of it in stock.
+                                        </p>
+                                    </div>
+                                    <p className={`font-display text-3xl ${profitable ? "text-emerald-700" : "text-red-700"}`}>
+                                        {profit > 0 ? "+" : ""}{formatCurrency(profit, report.currencyCode)}
+                                    </p>
+                                </div>
+                                <dl className="mt-4 grid gap-4 sm:grid-cols-4">
+                                    <div>
+                                        <dt className="text-xs text-(--ink-soft)">Order cost</dt>
+                                        <dd className="text-lg font-semibold tabular-nums">{formatCurrency(purchaseValue, report.currencyCode)}</dd>
+                                    </div>
+                                    <div>
+                                        <dt className="text-xs text-(--ink-soft)">Sales since received</dt>
+                                        <dd className="text-lg font-semibold tabular-nums">{formatCurrency(salesValue, report.currencyCode)}</dd>
+                                    </div>
+                                    <div>
+                                        <dt className="text-xs text-(--ink-soft)">Left in stock (at cost)</dt>
+                                        <dd className="text-lg font-semibold tabular-nums">{formatCurrency(stockValue, report.currencyCode)}</dd>
+                                    </div>
+                                    <div>
+                                        <dt className="text-xs text-(--ink-soft)">Cost recovered by sales</dt>
+                                        <dd className="text-lg font-semibold tabular-nums">{recovered.toFixed(1)}%</dd>
+                                    </div>
+                                </dl>
+                            </div>
+                        );
+                    })() : null}
 
                     {report.unconvertedCurrencyCodes.length > 0 ? (
                         <p className="text-sm text-red-600">

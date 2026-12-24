@@ -119,6 +119,8 @@ type PurchaseOrderOption = {
     name: string;
     vendorName: string;
     dateOrder: string;
+    /** Date the goods of this order were first received (empty until a receipt is validated). */
+    receiveDate: string;
 };
 
 type ProductPerformanceWarehouseStock = {
@@ -7853,7 +7855,7 @@ export async function searchPurchaseOrders(
         "search_read",
         [domain],
         {
-            fields: ["id", "name", "partner_id", "date_order"],
+            fields: ["id", "name", "partner_id", "date_order", "effective_date"],
             order: "date_order desc",
             limit,
             offset,
@@ -7867,6 +7869,7 @@ export async function searchPurchaseOrders(
             name: toDisplayString(order.name) || `PO #${order.id}`,
             vendorName: getRelationalName(order.partner_id),
             dateOrder: toDisplayString(order.date_order),
+            receiveDate: toDisplayString(order.effective_date),
         })),
     };
 }
@@ -7964,10 +7967,12 @@ export async function getProductsPerformanceReport(
     }
 ): Promise<ProductsPerformanceReport> {
     const uid = await authenticate(credentials);
-    const dateBasis = input.dateBasis === "transaction" ? "transaction" : "order";
 
     const purchaseOrderId = Number(input.purchaseOrderId);
     const hasPurchaseOrder = Number.isFinite(purchaseOrderId) && purchaseOrderId > 0;
+    // With a purchase order selected the report always runs on receiving + invoice dates, and starts on the day
+    // this order was received (set below), so it measures this order's own result.
+    const dateBasis = hasPurchaseOrder || input.dateBasis === "transaction" ? "transaction" : "order";
     const productId = Number(input.productId);
     const hasProduct = Number.isFinite(productId) && productId > 0;
     const brandId = Number(input.brandId);
@@ -7989,11 +7994,14 @@ export async function getProductsPerformanceReport(
         throw new Error("Select a purchase order, product, brand, or category.");
     }
 
-    const startDate = input.startDate;
+    let startDate = input.startDate;
     const endDate = input.endDate;
-    if (!startDate || !endDate) {
+    if (!endDate || (!startDate && !hasPurchaseOrder)) {
         throw new Error("Start date and end date are required.");
     }
+    // Lots received by the selected purchase order: the stock column only counts these, so units we already had
+    // before the receipt are ignored.
+    let purchaseOrderLotIds: number[] = [];
 
     // Each active filter narrows the product set independently; the final
     // scope is their intersection (e.g. "brand X from purchase order Y").
@@ -8050,6 +8058,46 @@ export async function getProductsPerformanceReport(
                 ids.add(id);
             }
         }
+
+        // The report starts on the day this order was received (first validated receipt), not its order date.
+        const [receiptMoves, receiptMoveLines, receiptTimeZone] = await Promise.all([
+            executeKw<Array<Record<string, unknown>>>(
+                credentials,
+                uid,
+                "stock.move",
+                "search_read",
+                [[["purchase_line_id.order_id", "=", purchaseOrderId], ["state", "=", "done"]]],
+                { fields: ["date"], limit: 5000 }
+            ),
+            executeKw<Array<Record<string, unknown>>>(
+                credentials,
+                uid,
+                "stock.move.line",
+                "search_read",
+                [[["move_id.purchase_line_id.order_id", "=", purchaseOrderId], ["state", "=", "done"], ["lot_id", "!=", false]]],
+                { fields: ["lot_id"], limit: 50000 }
+            ),
+            getUserTimezone(credentials, uid),
+        ]);
+
+        const firstReceipt = receiptMoves
+            .map((move) => toDisplayString(move.date))
+            .filter(Boolean)
+            .sort()[0];
+        if (!firstReceipt) {
+            throw new Error(`${purchaseOrderDetails?.name ?? "This purchase order"} has not been received yet, so there is nothing to measure.`);
+        }
+        const firstReceiptAt = new Date(`${firstReceipt.replace(" ", "T")}Z`);
+        if (Number.isNaN(firstReceiptAt.getTime())) {
+            throw new Error("Could not read the receive date of this purchase order.");
+        }
+        startDate = new Intl.DateTimeFormat("en-CA", { timeZone: receiptTimeZone || "UTC", year: "numeric", month: "2-digit", day: "2-digit" }).format(firstReceiptAt);
+        if (endDate < startDate) {
+            throw new Error(`The end date is before this purchase order was received (${startDate}).`);
+        }
+        purchaseOrderLotIds = Array.from(
+            new Set(receiptMoveLines.map((line) => getRelationalId(line.lot_id)).filter((id): id is number => typeof id === "number" && id > 0))
+        );
 
         if (ids.size === 0) {
             return emptyProductsPerformanceReport(startDate, endDate);
@@ -8319,6 +8367,7 @@ export async function getProductsPerformanceReport(
                 ["product_id", "in", finalProductIds],
                 ["state", "=", "done"],
                 ["purchase_line_id", "!=", false],
+                ...(hasPurchaseOrder ? [["purchase_line_id.order_id", "=", purchaseOrderId]] : []),
                 ["date", ">=", from],
                 ["date", "<=", to],
             ]],
@@ -8430,6 +8479,7 @@ export async function getProductsPerformanceReport(
         [[
             ["product_id", "in", finalProductIds],
             ["location_id.usage", "=", "internal"],
+            ...(hasPurchaseOrder && purchaseOrderLotIds.length > 0 ? [["lot_id", "in", purchaseOrderLotIds]] : []),
         ]],
         {
             fields: ["product_id", "quantity", "warehouse_id", "lot_id", "company_id"],
