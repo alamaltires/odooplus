@@ -103,6 +103,8 @@ export default function ProductRequestsPage() {
     const isAdmin = role === "admin";
 
     const [activeTab, setActiveTab] = useState<"search" | "requests" | "pricelist" | "orders" | "invoices">("search");
+    // Set when jumping from a sales order to its invoices, so My Invoices opens filtered by that order number.
+    const [invoiceSearch, setInvoiceSearch] = useState("");
 
     // --- Search state ---
     const [query, setQuery] = useState("");
@@ -322,7 +324,10 @@ export default function ProductRequestsPage() {
                 </button>
                 <button
                     type="button"
-                    onClick={() => setActiveTab("invoices")}
+                    onClick={() => {
+                        setInvoiceSearch("");
+                        setActiveTab("invoices");
+                    }}
                     className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium transition ${
                         activeTab === "invoices"
                             ? "border-(--brand) text-(--brand)"
@@ -368,7 +373,15 @@ export default function ProductRequestsPage() {
                     />
                 </div>
             ) : activeTab === "orders" || activeTab === "invoices" ? (
-                <MyDocuments key={activeTab} kind={activeTab} />
+                <MyDocuments
+                    key={`${activeTab}:${invoiceSearch}`}
+                    kind={activeTab}
+                    initialSearch={activeTab === "invoices" ? invoiceSearch : ""}
+                    onShowInvoices={(orderName) => {
+                        setInvoiceSearch(orderName);
+                        setActiveTab("invoices");
+                    }}
+                />
             ) : activeTab === "pricelist" ? (
                 <div className="mt-6">
                     <PriceListRequest />

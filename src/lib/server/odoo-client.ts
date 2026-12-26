@@ -14573,6 +14573,60 @@ export async function getPriceListRequest(credentials: OdooCredentials, input: P
     return { pricelists, rows, totalMatched: matchedIds.length, truncated, diagnostics };
 }
 
+/** The lot picked on sale order lines, with its lot year, keyed by sale order line id. Never throws: a missing lot just means no label. */
+async function lotInfoForSaleLines(credentials: OdooCredentials, uid: number, saleLineIds: number[]): Promise<Map<number, { lotName: string; lotYear: string }>> {
+    const result = new Map<number, { lotName: string; lotYear: string }>();
+    const ids = Array.from(new Set(saleLineIds.filter((id) => Number.isFinite(id) && id > 0)));
+    if (ids.length === 0) return result;
+    try {
+        const lineMeta = await getModelFieldsMeta(credentials, uid, "sale.order.line");
+        if (!lineMeta.lot_id) return result;
+        const lines = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "sale.order.line", "read", [ids], { fields: ["lot_id", "product_id"] });
+        const lotIds = Array.from(new Set(lines.map((line) => getRelationalId(line.lot_id)).filter((id): id is number => Boolean(id))));
+        if (lotIds.length === 0) return result;
+        const resolved = await resolveLotYearAndPattern(credentials, uid).catch(() => null);
+        const yearHit = resolved?.lotYear ?? null;
+        const yearText = (record: Record<string, unknown> | undefined) =>
+            yearHit && resolved ? toDisplayString(normalizeFieldValue(record?.[yearHit.field], resolved.metas[yearHit.source][yearHit.field], "text")) : "";
+
+        const lotRelation = String(lineMeta.lot_id.relation || "stock.lot");
+        const lots = await executeKw<Array<Record<string, unknown>>>(credentials, uid, lotRelation, "read", [lotIds], {
+            fields: ["name", ...(yearHit?.source === "lot" ? [yearHit.field] : [])],
+        }).catch(() => [] as Array<Record<string, unknown>>);
+        const lotById = new Map(lots.map((lot) => [Number(lot.id), lot]));
+
+        const productIds = Array.from(new Set(lines.map((line) => getRelationalId(line.product_id)).filter((id): id is number => Boolean(id))));
+        const productById = new Map<number, Record<string, unknown>>();
+        if (yearHit?.source === "product" && productIds.length > 0) {
+            const products = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "product.product", "read", [productIds], { fields: [yearHit.field] }).catch(() => [] as Array<Record<string, unknown>>);
+            for (const product of products) productById.set(Number(product.id), product);
+        }
+        const quantByLotProduct = new Map<string, Record<string, unknown>>();
+        if (yearHit?.source === "quant") {
+            const quants = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "stock.quant", "search_read", [[["lot_id", "in", lotIds]]], {
+                fields: ["lot_id", "product_id", yearHit.field],
+                limit: 5000,
+            }).catch(() => [] as Array<Record<string, unknown>>);
+            for (const quant of quants) {
+                const key = `${getRelationalId(quant.lot_id)}|${getRelationalId(quant.product_id)}`;
+                if (!quantByLotProduct.has(key) || !yearText(quantByLotProduct.get(key))) quantByLotProduct.set(key, quant);
+            }
+        }
+
+        for (const line of lines) {
+            const lotId = getRelationalId(line.lot_id);
+            if (!lotId) continue;
+            const productId = getRelationalId(line.product_id) ?? 0;
+            const lot = lotById.get(lotId);
+            const record = yearHit?.source === "lot" ? lot : yearHit?.source === "product" ? productById.get(productId) : quantByLotProduct.get(`${lotId}|${productId}`);
+            result.set(Number(line.id), { lotName: toDisplayString(lot?.name) || getRelationalName(line.lot_id), lotYear: yearText(record) });
+        }
+    } catch {
+        // The lot label is a nicety; the document still opens without it.
+    }
+    return result;
+}
+
 export type MyDocumentRow = {
     id: number;
     name: string;
@@ -14590,6 +14644,10 @@ export type MyDocumentRow = {
     stateCode: string;
     /** Orders only: whether the order is locked (Odoo's `locked` flag, or the legacy "done" state). */
     locked: boolean;
+    /** Orders only: "invoiced" (fully), "partial", "none" (confirmed, nothing posted yet), "" (quotation / cancelled). */
+    invoiceState: "invoiced" | "partial" | "none" | "";
+    /** Orders only: how many posted invoices / credit notes belong to the order. */
+    invoiceCount: number;
 };
 
 const SELECTION_LABELS: Record<string, string> = {
@@ -14627,13 +14685,14 @@ export async function getMyDocuments(
         );
     }
     if (search) {
-        domain.push("|", ["name", "ilike", search], ["partner_id", "ilike", search]);
+        // Invoices are also found by their source document (the sales order number).
+        domain.push(...(isOrders ? ["|", ["name", "ilike", search], ["partner_id", "ilike", search]] : ["|", "|", ["name", "ilike", search], ["partner_id", "ilike", search], ["invoice_origin", "ilike", search]]));
     }
 
     const model = isOrders ? "sale.order" : "account.move";
     const hasLockedField = isOrders ? Boolean((await getModelFieldsMeta(credentials, uid, "sale.order")).locked) : false;
     const fields = isOrders
-        ? ["name", "partner_id", "date_order", "amount_total", "state", "company_id", "currency_id", ...(hasLockedField ? ["locked"] : [])]
+        ? ["name", "partner_id", "date_order", "amount_total", "state", "company_id", "currency_id", "invoice_status", "invoice_ids", ...(hasLockedField ? ["locked"] : [])]
         : ["name", "partner_id", "invoice_date", "invoice_date_due", "amount_total", "amount_residual", "state", "payment_state", "move_type", "company_id", "currency_id"];
 
     const [totalCount, records] = await Promise.all([
@@ -14646,9 +14705,24 @@ export async function getMyDocuments(
         }),
     ]);
 
+    // Which of each order's invoices are posted (drafts are not shown in My Invoices).
+    const postedInvoiceIds = new Set<number>();
+    if (isOrders) {
+        const allInvoiceIds = Array.from(new Set(records.flatMap((record) => (Array.isArray(record.invoice_ids) ? (record.invoice_ids as unknown[]).map(Number) : []))));
+        if (allInvoiceIds.length > 0) {
+            const posted = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "account.move", "search_read", [[["id", "in", allInvoiceIds], ["state", "=", "posted"]]], { fields: ["id"], limit: allInvoiceIds.length }).catch(
+                () => [] as Array<Record<string, unknown>>
+            );
+            for (const move of posted) postedInvoiceIds.add(Number(move.id));
+        }
+    }
+
     const rows = records.map((record): MyDocumentRow => {
         const state = toDisplayString(record.state);
         const paymentState = toDisplayString(record.payment_state);
+        const invoiceCount = isOrders && Array.isArray(record.invoice_ids) ? (record.invoice_ids as unknown[]).filter((id) => postedInvoiceIds.has(Number(id))).length : 0;
+        const invoiceState: MyDocumentRow["invoiceState"] =
+            !isOrders || (state !== "sale" && state !== "done") ? "" : invoiceCount === 0 ? "none" : toDisplayString(record.invoice_status) === "invoiced" ? "invoiced" : "partial";
         return {
             id: Number(record.id),
             name: toDisplayString(record.name),
@@ -14664,6 +14738,8 @@ export async function getMyDocuments(
             isCredit: record.move_type === "out_refund",
             stateCode: state,
             locked: isOrders && (record.locked === true || state === "done"),
+            invoiceState,
+            invoiceCount,
         };
     });
     return { rows, totalCount };
@@ -14871,6 +14947,9 @@ export type MyInvoiceDetails = {
         kind: "product" | "section" | "note";
         productName: string;
         description: string;
+        /** The lot picked for the line and its year, when the line came from a sales order line with a lot. */
+        lotName: string;
+        lotYear: string;
         quantity: number;
         priceUnit: number;
         discount: number;
@@ -14926,10 +15005,13 @@ export async function getMyInvoiceDetails(
         credentials, uid, "account.move.line", "search_read",
         [[["move_id", "=", invoiceId], ["display_type", "in", ["product", "line_section", "line_note"]]]],
         {
-            fields: only(lineMeta, ["display_type", "product_id", "name", "quantity", "price_unit", "discount", "price_subtotal", "price_total", "sequence"]),
+            fields: only(lineMeta, ["display_type", "product_id", "name", "quantity", "price_unit", "discount", "price_subtotal", "price_total", "sequence", "sale_line_ids"]),
             order: "sequence asc, id asc",
         }
     );
+    // The lot is picked on the sales order line the invoice line came from.
+    const firstSaleLineOf = (line: Record<string, unknown>) => (Array.isArray(line.sale_line_ids) && line.sale_line_ids.length > 0 ? Number(line.sale_line_ids[0]) : 0);
+    const lotBySaleLine = await lotInfoForSaleLines(credentials, uid, lines.map(firstSaleLineOf));
 
     const state = toDisplayString(invoice.state);
     const paymentState = toDisplayString(invoice.payment_state);
@@ -14961,6 +15043,8 @@ export async function getMyInvoiceDetails(
                 kind: displayType === "line_section" ? "section" : displayType === "line_note" ? "note" : "product",
                 productName: getRelationalName(line.product_id),
                 description: toDisplayString(line.name),
+                lotName: lotBySaleLine.get(firstSaleLineOf(line))?.lotName ?? "",
+                lotYear: lotBySaleLine.get(firstSaleLineOf(line))?.lotYear ?? "",
                 quantity: Number(line.quantity ?? 0),
                 priceUnit: Number(line.price_unit ?? 0),
                 discount: Number(line.discount ?? 0),
@@ -14998,6 +15082,8 @@ export type MyOrderDetails = {
         kind: "product" | "section" | "note";
         productName: string;
         description: string;
+        lotName: string;
+        lotYear: string;
         quantity: number;
         delivered: number | null;
         invoiced: number | null;
@@ -15048,6 +15134,7 @@ export async function getMyOrderDetails(
         order: "sequence asc, id asc",
     });
 
+    const lotBySaleLine = await lotInfoForSaleLines(credentials, uid, lines.map((line) => Number(line.id)));
     const state = toDisplayString(order.state);
     return {
         id: orderId,
@@ -15078,6 +15165,8 @@ export async function getMyOrderDetails(
                 productName: getRelationalName(line.product_id),
                 description: toDisplayString(line.name),
                 route: getRelationalName(line.route_id),
+                lotName: lotBySaleLine.get(Number(line.id))?.lotName ?? "",
+                lotYear: lotBySaleLine.get(Number(line.id))?.lotYear ?? "",
                 quantity: Number(line.product_uom_qty ?? 0),
                 delivered: line.qty_delivered === undefined ? null : Number(line.qty_delivered),
                 invoiced: line.qty_invoiced === undefined ? null : Number(line.qty_invoiced),

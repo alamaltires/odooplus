@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Lock, LockOpen, Pencil, Search, Truck, X } from "lucide-react";
+import { FileText, Lock, LockOpen, Pencil, Search, Truck, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { handOffToCart } from "@/lib/cart-handoff";
 import { useAuth } from "@/lib/auth-context";
@@ -39,8 +39,18 @@ function formatAmount(value: number, currency: string) {
 }
 
 /** The signed-in user's own sales orders or invoices, as a searchable, paged list. */
-export function MyDocuments({ kind }: { kind: "orders" | "quotations" | "invoices" }) {
-    const [search, setSearch] = useState("");
+export function MyDocuments({
+    kind,
+    initialSearch = "",
+    onShowInvoices,
+}: {
+    kind: "orders" | "quotations" | "invoices";
+    /** Starts the list already filtered, e.g. by the sales order number when coming from an order. */
+    initialSearch?: string;
+    /** Orders only: opens My Invoices filtered by the given order number. */
+    onShowInvoices?: (orderName: string) => void;
+}) {
+    const [search, setSearch] = useState(initialSearch);
     const [page, setPage] = useState(1);
     const [status, setStatus] = useState<StatusFilter>(kind === "invoices" ? "all" : "quotation");
     const [openOrder, setOpenOrder] = useState<{ id: number; name: string } | null>(null);
@@ -95,7 +105,7 @@ export function MyDocuments({ kind }: { kind: "orders" | "quotations" | "invoice
                             setSearch(event.target.value);
                             setPage(1);
                         }}
-                        placeholder={`${noun[0].toUpperCase()}${noun.slice(1)} number or customer`}
+                        placeholder={isOrders ? `${noun[0].toUpperCase()}${noun.slice(1)} number or customer` : "Invoice, sales order or customer"}
                         className="w-64 rounded-xl border border-(--line) bg-white py-2 pl-9 pr-3 text-sm"
                     />
                 </div>
@@ -181,6 +191,28 @@ export function MyDocuments({ kind }: { kind: "orders" | "quotations" | "invoice
                                             </span>
                                         )
                                     ) : null}
+                                    {isOrders && row.invoiceState ? (
+                                        row.invoiceState === "none" ? (
+                                            <span className="ml-1.5 inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-xs font-medium text-(--ink-soft) ring-1 ring-inset ring-(--line)" title="No posted invoice for this order yet">
+                                                <FileText className="h-3 w-3" aria-hidden="true" />
+                                                Not invoiced
+                                            </span>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                onClick={() => onShowInvoices?.(row.name)}
+                                                disabled={!onShowInvoices}
+                                                className={`ml-1.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium hover:underline ${
+                                                    row.invoiceState === "invoiced" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
+                                                }`}
+                                                title="Open the invoice in My Invoices"
+                                            >
+                                                <FileText className="h-3 w-3" aria-hidden="true" />
+                                                {row.invoiceState === "invoiced" ? "Invoiced" : "Partly invoiced"}
+                                                {row.invoiceCount > 1 ? ` (${row.invoiceCount})` : ""}
+                                            </button>
+                                        )
+                                    ) : null}
                                 </td>
                                 <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{formatAmount(row.amountTotal, row.currencyCode)}</td>
                                 {isOrders ? null : (
@@ -221,6 +253,17 @@ export function MyDocuments({ kind }: { kind: "orders" | "quotations" | "invoice
 
 function money(value: number, currency: string) {
     return formatAmount(value, currency);
+}
+
+/** The lot of an order / invoice line with its year, e.g. "LOT-123 (2026)". */
+function LotChip({ name, year }: { name: string; year: string }) {
+    if (!name && !year) return null;
+    return (
+        <p className="mt-1 inline-block rounded-full bg-(--chip) px-2 py-0.5 text-[11px] font-medium text-(--ink-soft)">
+            Lot {name}
+            {year ? ` (${year})` : ""}
+        </p>
+    );
 }
 
 function Info({ label, value }: { label: string; value: string }) {
@@ -410,6 +453,7 @@ export function OrderModal({
                                                         {line.productName && line.description && line.description !== line.productName ? (
                                                             <p className="mt-0.5 whitespace-pre-line text-xs text-(--ink-soft)">{line.description.replace(line.productName, "").trim()}</p>
                                                         ) : null}
+                                                        <LotChip name={line.lotName} year={line.lotYear} />
                                                         {line.route ? (
                                                             <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-(--chip) px-2 py-0.5 text-[11px] font-medium text-(--ink-soft)">
                                                                 <Truck className="h-3 w-3" aria-hidden="true" />
@@ -592,6 +636,7 @@ export function InvoiceModal({ invoice, onClose, load = getMyInvoiceDetails }: {
                                                         {line.productName && line.description && line.description !== line.productName ? (
                                                             <p className="mt-0.5 whitespace-pre-line text-xs text-(--ink-soft)">{line.description.replace(line.productName, "").trim()}</p>
                                                         ) : null}
+                                                        <LotChip name={line.lotName} year={line.lotYear} />
                                                     </td>
                                                     <td className="px-3 py-2 text-right tabular-nums">{line.quantity.toLocaleString("en-US", { maximumFractionDigits: 2 })}</td>
                                                     <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{money(line.priceUnit, "")}</td>

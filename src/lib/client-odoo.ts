@@ -1285,6 +1285,9 @@ export type MyDocumentRow = {
     isCredit: boolean;
     stateCode: string;
     locked: boolean;
+    /** Orders only: fully invoiced, partly, nothing posted yet, or "" for quotations / cancelled. */
+    invoiceState: "invoiced" | "partial" | "none" | "";
+    invoiceCount: number;
 };
 
 export function getMyDocuments(input: { kind: "orders" | "quotations" | "invoices"; status?: "all" | "quotation" | "confirmed" | "cancelled"; search?: string; limit?: number; offset?: number }) {
@@ -1354,6 +1357,8 @@ export type MyOrderDetails = {
         kind: "product" | "section" | "note";
         productName: string;
         description: string;
+        lotName: string;
+        lotYear: string;
         /** The saved route (Odoo's route_id) of the line. */
         route: string;
         quantity: number;
@@ -1397,6 +1402,8 @@ export type MyInvoiceDetails = {
         kind: "product" | "section" | "note";
         productName: string;
         description: string;
+        lotName: string;
+        lotYear: string;
         quantity: number;
         priceUnit: number;
         discount: number;
