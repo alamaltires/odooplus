@@ -152,18 +152,18 @@ function LazyPatternImage({ patternId, src, box, alt, onVisible }: { patternId: 
     );
 }
 
-/** The text the copy button puts on the clipboard: the product name with its lot year, e.g. "215/55R17 FORTUNE FSR602 94 V Thailand Lot-2026". */
+/** The text the copy button puts on the clipboard: the product name with its lot year, e.g. "215/55R17 FORTUNE FSR602 94 V Thailand (2026)". */
 function copyLabelOf(row: SalesStockRow) {
     const base = (row.copyName || [row.productName, row.country].filter(Boolean).join(" ")).trim();
-    const lot = row.lotYear ? `Lot-${row.lotYear}` : "";
+    if (!row.lotYear) return base;
+    const lot = `(${row.lotYear})`;
     // The Odoo "copy name" may not carry the lot year, so always make sure it is there.
-    if (!lot || base.toLowerCase().includes(lot.toLowerCase()) || base.includes(`Lot ${row.lotYear}`)) return base;
+    if (base.includes(lot)) return base;
     return `${base} ${lot}`;
 }
 
-/** The product's pattern picture, full size, with Download and Copy buttons. */
+/** The product's pattern picture, full size, with a Download button. */
 function ProductImageModal({ row, src, onClose }: { row: SalesStockRow; src: string; onClose: () => void }) {
-    const [copied, setCopied] = useState(false);
     const label = copyLabelOf(row);
 
     useEffect(() => {
@@ -173,16 +173,6 @@ function ProductImageModal({ row, src, onClose }: { row: SalesStockRow; src: str
         window.addEventListener("keydown", onKeyDown);
         return () => window.removeEventListener("keydown", onKeyDown);
     }, [onClose]);
-
-    async function copy() {
-        try {
-            await navigator.clipboard.writeText(label);
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 1500);
-        } catch {
-            // Clipboard can be blocked; nothing else to do.
-        }
-    }
 
     function download() {
         const fileName = `${label.replace(/[\\/:*?"<>|]+/g, "-").trim() || "product"}.png`;
@@ -211,10 +201,6 @@ function ProductImageModal({ row, src, onClose }: { row: SalesStockRow; src: str
                     <button type="button" onClick={download} className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-(--brand) px-3 py-2 text-sm font-semibold text-white">
                         <Download className="h-4 w-4" aria-hidden="true" />
                         Download
-                    </button>
-                    <button type="button" onClick={() => void copy()} className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-(--line) px-3 py-2 text-sm font-semibold hover:bg-(--chip)">
-                        {copied ? <CheckCircle2 className="h-4 w-4 text-(--accent)" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
-                        {copied ? "Copied" : "Copy name"}
                     </button>
                 </div>
             </div>
