@@ -154,7 +154,11 @@ function LazyPatternImage({ patternId, src, box, alt, onVisible }: { patternId: 
 
 /** The text the copy button puts on the clipboard: the product name with its lot year, e.g. "215/55R17 FORTUNE FSR602 94 V Thailand Lot-2026". */
 function copyLabelOf(row: SalesStockRow) {
-    return row.copyName || [row.productName, row.country, row.lotYear && `Lot-${row.lotYear}`].filter(Boolean).join(" ");
+    const base = (row.copyName || [row.productName, row.country].filter(Boolean).join(" ")).trim();
+    const lot = row.lotYear ? `Lot-${row.lotYear}` : "";
+    // The Odoo "copy name" may not carry the lot year, so always make sure it is there.
+    if (!lot || base.toLowerCase().includes(lot.toLowerCase()) || base.includes(`Lot ${row.lotYear}`)) return base;
+    return `${base} ${lot}`;
 }
 
 /** The product's pattern picture, full size, with Download and Copy buttons. */
@@ -1203,7 +1207,7 @@ export function SalesStockBrowser({
 
     async function copyName(row: SalesStockRow) {
         try {
-            await navigator.clipboard.writeText(row.copyName || row.productName);
+            await navigator.clipboard.writeText(copyLabelOf(row));
             setCopiedId(row.id);
             window.setTimeout(() => setCopiedId((current) => (current === row.id ? null : current)), 1500);
         } catch {
@@ -1539,7 +1543,7 @@ export function SalesStockBrowser({
                                 }}
                                 className="mt-0.5 shrink-0 text-(--ink-soft) hover:text-(--brand)"
                                 aria-label="Copy name"
-                                title={row.copyName || row.productName}
+                                title={copyLabelOf(row)}
                             >
                                 {copiedId === row.id ? <CheckCircle2 className="h-3.5 w-3.5 text-(--accent)" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
                             </button>
@@ -2115,7 +2119,7 @@ export function SalesStockBrowser({
                                     <div className="mb-3">{renderPatternImage(row, "large")}</div>
                                     <div className="flex items-start justify-between gap-2">
                                         <h3 className="text-base font-bold leading-snug">{row.productName}</h3>
-                                        <button type="button" onClick={() => void copyName(row)} className="shrink-0 text-(--ink-soft) hover:text-(--brand)" aria-label="Copy name" title={row.copyName || row.productName}>
+                                        <button type="button" onClick={() => void copyName(row)} className="shrink-0 text-(--ink-soft) hover:text-(--brand)" aria-label="Copy name" title={copyLabelOf(row)}>
                                             {copiedId === row.id ? <CheckCircle2 className="h-4 w-4 text-(--accent)" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
                                         </button>
                                     </div>

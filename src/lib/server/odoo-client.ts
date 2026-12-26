@@ -15708,3 +15708,160 @@ export async function getPaymentTracking(
         counts: { bills: items.filter((item) => item.kind === "bill").length, drafts: draftCount, orders: orderCount },
     };
 }
+
+/** Pricelists a company can use: its own and the shared ones. */
+export async function listCompanyPricelists(
+    credentials: OdooCredentials,
+    companyId: number
+): Promise<Array<{ id: number; name: string; currency: string; companyId: number | null }>> {
+    const uid = await authenticate(credentials);
+    const lists = await executeKw<Array<Record<string, unknown>>>(
+        credentials,
+        uid,
+        "product.pricelist",
+        "search_read",
+        [["|", ["company_id", "=", false], ["company_id", "=", companyId]]],
+        { fields: ["id", "name", "currency_id", "company_id"], limit: 200, order: "name asc" }
+    );
+    return lists.map((list) => ({
+        id: Number(list.id),
+        name: toDisplayString(list.name) || `Pricelist #${list.id}`,
+        currency: getRelationalName(list.currency_id),
+        companyId: getRelationalId(list.company_id),
+    }));
+}
+
+/**
+ * Unit prices straight from a pricelist's fixed-price rules, never from the product's own sales price.
+ * The pricelist is the one given, otherwise the company's "Retail" list. A product with no rule gets no entry.
+ */
+export async function getPricelistPrices(
+    credentials: OdooCredentials,
+    input: { companyId: number; pricelistId: number | null; productIds: number[] }
+): Promise<{ pricelistId: number | null; pricelistName: string; currency: string; prices: Record<string, number> }> {
+    const lists = await listCompanyPricelists(credentials, input.companyId);
+    const retail = (list: { name: string }) => /retail/i.test(list.name);
+    const list =
+        (input.pricelistId ? lists.find((candidate) => candidate.id === input.pricelistId) : undefined) ??
+        lists.find((candidate) => retail(candidate) && candidate.companyId === input.companyId) ??
+        lists.find(retail);
+    const productIds = Array.from(new Set(input.productIds.map(Number).filter((id) => Number.isFinite(id) && id > 0)));
+    if (!list) return { pricelistId: null, pricelistName: "", currency: "", prices: {} };
+    if (productIds.length === 0) return { pricelistId: list.id, pricelistName: list.name, currency: list.currency, prices: {} };
+
+    const uid = await authenticate(credentials);
+    const products = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "product.product", "read", [productIds], {
+        fields: ["id", "product_tmpl_id"],
+        context: { active_test: false },
+    });
+    const templateByProduct = new Map<number, number>();
+    for (const product of products) {
+        const templateId = getRelationalId(product.product_tmpl_id);
+        if (templateId) templateByProduct.set(Number(product.id), templateId);
+    }
+    const templateIds = Array.from(new Set(templateByProduct.values()));
+
+    const today = new Date().toISOString().slice(0, 10);
+    const items = await executeKw<Array<Record<string, unknown>>>(
+        credentials,
+        uid,
+        "product.pricelist.item",
+        "search_read",
+        [[
+            ["pricelist_id", "=", list.id],
+            ["compute_price", "=", "fixed"],
+            "|",
+            ["product_id", "in", productIds],
+            "&",
+            ["product_id", "=", false],
+            ["product_tmpl_id", "in", templateIds],
+        ]],
+        { fields: ["product_id", "product_tmpl_id", "fixed_price", "min_quantity", "date_start", "date_end"], limit: 5000 }
+    );
+
+    // A rule that is in date and has the smallest minimum quantity wins; a rule for the exact variant beats one for its template.
+    const best = new Map<number, { price: number; variant: boolean; minQty: number }>();
+    for (const item of items) {
+        const start = toDisplayString(item.date_start).slice(0, 10);
+        const end = toDisplayString(item.date_end).slice(0, 10);
+        if ((start && start > today) || (end && end < today)) continue;
+        const variantId = getRelationalId(item.product_id);
+        const templateId = getRelationalId(item.product_tmpl_id);
+        const targets = variantId ? [variantId] : productIds.filter((id) => templateByProduct.get(id) === templateId);
+        const entry = { price: Number(item.fixed_price ?? 0), variant: Boolean(variantId), minQty: Number(item.min_quantity ?? 0) };
+        for (const id of targets) {
+            const current = best.get(id);
+            if (!current || (entry.variant && !current.variant) || (entry.variant === current.variant && entry.minQty < current.minQty)) best.set(id, entry);
+        }
+    }
+
+    return {
+        pricelistId: list.id,
+        pricelistName: list.name,
+        currency: list.currency,
+        prices: Object.fromEntries(Array.from(best.entries()).map(([id, entry]) => [String(id), Number(entry.price.toFixed(2))])),
+    };
+}
+
+/** Odoo customers that look like this phone number or name, to link a job order without typing. */
+export async function findCustomerMatches(
+    credentials: OdooCredentials,
+    input: { phone: string; name: string }
+): Promise<Array<{ id: number; name: string; phone: string; matchedBy: "phone" | "name" }>> {
+    const uid = await authenticate(credentials);
+    const meta = await getModelFieldsMeta(credentials, uid, "res.partner");
+    const phoneFields = ["phone", "mobile", "phone_sanitized"].filter((field) => field in meta);
+    const read = ["name", ...phoneFields];
+
+    const digits = input.phone.replace(/\D/g, "");
+    const tail = digits.slice(-9);
+    const results = new Map<number, { id: number; name: string; phone: string; matchedBy: "phone" | "name" }>();
+    const pick = (record: Record<string, unknown>) => phoneFields.map((field) => toDisplayString(record[field])).find((value) => value && value !== "false") ?? "";
+
+    if (tail.length >= 7 && phoneFields.length > 0) {
+        // Numbers are stored in many shapes ("050 123 4567", "+971501234567"): try the plain tail and the usual groupings.
+        const variants = Array.from(new Set([tail, `${tail.slice(0, 2)} ${tail.slice(2, 5)} ${tail.slice(5)}`, `${tail.slice(0, 2)}-${tail.slice(2, 5)}-${tail.slice(5)}`]));
+        const terms: unknown[][] = [];
+        for (const field of phoneFields) for (const variant of variants) terms.push([field, "ilike", variant]);
+        const domain: unknown[] = [...Array(terms.length - 1).fill("|"), ...terms];
+        const records = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "res.partner", "search_read", [domain], { fields: read, limit: 6 });
+        for (const record of records) results.set(Number(record.id), { id: Number(record.id), name: toDisplayString(record.name), phone: pick(record), matchedBy: "phone" });
+    }
+
+    const name = input.name.trim();
+    if (name.length >= 3) {
+        const records = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "res.partner", "search_read", [[["name", "ilike", name]]], { fields: read, limit: 5 });
+        for (const record of records) {
+            if (!results.has(Number(record.id))) results.set(Number(record.id), { id: Number(record.id), name: toDisplayString(record.name), phone: pick(record), matchedBy: "name" });
+        }
+    }
+    return Array.from(results.values());
+}
+
+/** Creates a customer (contact) in Odoo from a job order. */
+export async function createCustomerFromJob(credentials: OdooCredentials, input: { name: string; phone: string }): Promise<{ id: number; name: string }> {
+    const uid = await authenticate(credentials);
+    const meta = await getModelFieldsMeta(credentials, uid, "res.partner");
+    const values: Record<string, unknown> = { name: input.name.trim() };
+    values["mobile" in meta ? "mobile" : "phone"] = input.phone.startsWith("+") ? input.phone : `+${input.phone}`;
+    if ("customer_rank" in meta) values.customer_rank = 1;
+    const id = await executeKw<number>(credentials, uid, "res.partner", "create", [values]);
+    return { id, name: values.name as string };
+}
+
+/** Customer reference and internal note on a sales order, so the car and the job card are visible in Odoo. */
+export async function writeSaleOrderDetails(
+    credentials: OdooCredentials,
+    input: { orderId: number; companyId: number; clientRef: string; noteLines: string[] }
+): Promise<void> {
+    const uid = await authenticate(credentials);
+    const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    await executeKw<boolean>(
+        credentials,
+        uid,
+        "sale.order",
+        "write",
+        [[input.orderId], { client_order_ref: input.clientRef, note: `<p>${input.noteLines.map(escape).join("<br/>")}</p>` }],
+        { context: { allowed_company_ids: [input.companyId], force_company: input.companyId } }
+    );
+}

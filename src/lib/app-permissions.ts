@@ -22,6 +22,7 @@ export const APP_DEFINITIONS: Array<{ href: string; label: string }> = [
     { href: "/sales-targets", label: "Sales Targets" },
     { href: "/payment-followup", label: "Payment Followup" },
     { href: "/payment-tracking", label: "Payment Tracking" },
+    { href: "/car-service", label: "Car Service" },
     { href: "/assistant", label: "Assistant" },
     { href: "/settings", label: "Settings" },
 ];

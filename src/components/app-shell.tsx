@@ -4,7 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useCallback, useRef, useState } from "react";
-import { CalendarClock, ClipboardList, UserCheck, HandCoins, LayoutDashboard, LogOut, Menu, PackageSearch, Percent, Pin, PinOff, Ship, Sparkles, ScanSearch, Settings, ShoppingBasket, Tag, Target, TrendingUp, UserSearch, Users, BookUser, X, type LucideIcon } from "lucide-react";
+import { Car, CalendarClock, ClipboardList, UserCheck, HandCoins, LayoutDashboard, LogOut, Menu, PackageSearch, Percent, Pin, PinOff, Ship, Sparkles, ScanSearch, Settings, ShoppingBasket, Tag, Target, TrendingUp, UserSearch, Users, BookUser, X, type LucideIcon } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useSandboxMode } from "@/lib/sandbox-mode";
 import { CompanySelector } from "@/components/company-selector";
@@ -30,6 +30,7 @@ const ICONS: Record<string, LucideIcon> = {
     "/sales-targets": Target,
     "/payment-followup": HandCoins,
     "/payment-tracking": CalendarClock,
+    "/car-service": Car,
     "/assistant": Sparkles,
     "/settings": Settings,
 };
@@ -205,8 +206,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
     );
 
+    // The nav scrollbar is hidden: in the folded rail it took ~15 px of the 47 px column and cut the icons. Scrolling still works.
     const renderNav = (full: boolean, desktop: boolean) => (
-        <nav className="flex-1 space-y-1 overflow-y-auto overflow-x-hidden px-3">
+        <nav className="flex-1 space-y-1 overflow-y-auto overflow-x-hidden px-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {visibleLinks.map((link, index) => {
                 const active = pathname.startsWith(link.href);
                 const Icon = link.icon;
@@ -227,7 +229,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                                 window.dispatchEvent(new Event("pending-orders-reset-to-first-page"));
                             }
                         }}
-                        className={`group flex items-center rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors ${active
+                        className={`group flex items-center rounded-xl py-2.5 text-sm font-medium transition-colors ${full ? "px-3.5" : "justify-center px-0"} ${active
                             ? "bg-(--brand) text-white shadow-[0_8px_20px_rgba(229,26,39,0.24)]"
                             : "text-(--ink) hover:bg-(--chip)"
                             }`}
