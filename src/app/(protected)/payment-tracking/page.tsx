@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, CalendarClock, ChevronDown, ChevronRight, Download, Pause, RefreshCw } from "lucide-react";
+import { CalendarClock, ChevronDown, ChevronRight, Download, Pause, RefreshCw } from "lucide-react";
 import { getPaymentPlan, getPaymentTracking, savePaymentBudget, savePaymentPlanEntry } from "@/lib/client-odoo";
 import { writeWorkbook } from "@/lib/client-activity";
 import type { PayItem, PaymentPlan, PaymentTrackingResponse, PlanEntry } from "@/lib/payment-tracking";
@@ -54,9 +54,8 @@ export default function PaymentTrackingPage() {
     const [plan, setPlan] = useState<(PaymentPlan & { canEdit: boolean }) | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
-    const [poAnchor, setPoAnchor] = useState<"arrival" | "order">("arrival");
-    const [includeOrders, setIncludeOrders] = useState(true);
-    const [includeDrafts, setIncludeDrafts] = useState(true);
+    const [includeOrders, setIncludeOrders] = useState(false);
+    const [includeDrafts, setIncludeDrafts] = useState(false);
     const [view, setView] = useState<View>("months");
     const [selected, setSelected] = useState<string>("auto");
     const [search, setSearch] = useState("");
@@ -68,7 +67,7 @@ export default function PaymentTrackingPage() {
         setLoading(true);
         setError(null);
         try {
-            const [result, saved] = await Promise.all([getPaymentTracking({ poAnchor, includeOrders, includeDrafts }), getPaymentPlan()]);
+            const [result, saved] = await Promise.all([getPaymentTracking({ includeOrders, includeDrafts }), getPaymentPlan()]);
             setData(result);
             setPlan(saved);
         } catch (loadError) {
@@ -76,7 +75,7 @@ export default function PaymentTrackingPage() {
         } finally {
             setLoading(false);
         }
-    }, [poAnchor, includeOrders, includeDrafts]);
+    }, [includeOrders, includeDrafts]);
 
     useEffect(() => {
         void load();
@@ -141,32 +140,6 @@ export default function PaymentTrackingPage() {
 
     const activeKey = selected === "auto" ? thisMonth : selected;
     const maxBar = Math.max(1, ...["overdue", ...months, "later"].map((key) => bucketTotal(key)), ...months.map((month) => plan?.budgets[month] ?? 0));
-
-    const insights = useMemo(() => {
-        const notes: Array<{ text: string; tone: "warn" | "info" }> = [];
-        if (!data) return notes;
-        const heaviest = months.map((month) => ({ month, total: bucketTotal(month) })).sort((a, b) => b.total - a.total)[0];
-        if (heaviest && heaviest.total > 0) notes.push({ text: `Heaviest month ahead: ${monthLabel(heaviest.month, true)} with AED ${full.format(heaviest.total)}.`, tone: "info" });
-        const byVendor = new Map<number, { name: string; total: number }>();
-        for (const row of visibleRows) {
-            if (row.hold || row.effective < today || row.effective > addDays(today, 90)) continue;
-            const entry = byVendor.get(row.vendorId) ?? { name: row.vendorName, total: 0 };
-            entry.total += row.amount;
-            byVendor.set(row.vendorId, entry);
-        }
-        const ninety = Array.from(byVendor.values()).reduce((sum, vendor) => sum + vendor.total, 0);
-        const top = Array.from(byVendor.values()).sort((a, b) => b.total - a.total)[0];
-        if (top && ninety > 0) notes.push({ text: `${top.name} is ${Math.round((top.total / ninety) * 100)}% of the next 90 days (AED ${full.format(top.total)}).`, tone: "info" });
-        if (kpis.overdue > 0) notes.push({ text: `AED ${full.format(kpis.overdue)} is already overdue to ${kpis.overdueVendors} vendor${kpis.overdueVendors === 1 ? "" : "s"}; the oldest by ${kpis.oldestOverdue} days.`, tone: "warn" });
-        for (const month of months) {
-            const budget = plan?.budgets[month];
-            if (budget !== undefined && bucketTotal(month) > budget) notes.push({ text: `${monthLabel(month, true)} needs AED ${full.format(bucketTotal(month) - budget)} more than the cash set aside.`, tone: "warn" });
-        }
-        if (kpis.estimated > 0) notes.push({ text: `AED ${full.format(kpis.estimated)} of what is ahead is an estimate (open purchase orders and draft bills that are not posted yet).`, tone: "info" });
-        if (data.creditsApplied > 0 || data.creditsLeft > 0) notes.push({ text: `Vendor credit already reduces what you owe by AED ${full.format(data.creditsApplied)}${data.creditsLeft > 0 ? `; another AED ${full.format(data.creditsLeft)} is unused credit` : ""}.`, tone: "info" });
-        return notes;
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [data, plan, visibleRows, months, kpis]);
 
     async function savePlan(key: string, entry: PlanEntry | null) {
         setSaving(true);
@@ -264,16 +237,6 @@ export default function PaymentTrackingPage() {
                             <CalendarClock className="h-5 w-5 text-(--brand)" aria-hidden="true" />
                             {headline}
                         </p>
-                        {insights.length > 0 ? (
-                            <ul className="mt-3 space-y-1 text-sm">
-                                {insights.map((note) => (
-                                    <li key={note.text} className={`flex items-start gap-2 ${note.tone === "warn" ? "text-red-700" : "text-(--ink-soft)"}`}>
-                                        {note.tone === "warn" ? <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /> : <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-(--brand)" aria-hidden="true" />}
-                                        {note.text}
-                                    </li>
-                                ))}
-                            </ul>
-                        ) : null}
                         {data.unconverted.length > 0 ? <p className="mt-3 text-xs text-amber-700">No exchange rate for {data.unconverted.join(", ")}: those amounts are shown unconverted.</p> : null}
                     </div>
 
@@ -298,21 +261,17 @@ export default function PaymentTrackingPage() {
                             <span className="mb-1 block text-xs text-(--ink-soft)">Find a vendor, bill or PO</span>
                             <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="e.g. Hankook or PO00123" className="w-full rounded-xl border border-(--line) bg-white px-3 py-2" />
                         </label>
-                        <label className="flex items-center gap-2">
-                            <input type="checkbox" checked={includeOrders} onChange={(event) => setIncludeOrders(event.target.checked)} /> Open purchase orders
-                        </label>
-                        <label className="flex items-center gap-2">
-                            <input type="checkbox" checked={includeDrafts} onChange={(event) => setIncludeDrafts(event.target.checked)} /> Draft bills
-                        </label>
-                        {includeOrders ? (
-                            <label className="block">
-                                <span className="mb-1 block text-xs text-(--ink-soft)">Count PO payment terms from</span>
-                                <select value={poAnchor} onChange={(event) => setPoAnchor(event.target.value as "arrival" | "order")} className="rounded-xl border border-(--line) bg-white px-3 py-2">
-                                    <option value="arrival">Expected arrival</option>
-                                    <option value="order">Order date</option>
-                                </select>
-                            </label>
-                        ) : null}
+                        {[
+                            { label: "Open purchase orders", on: includeOrders, set: setIncludeOrders },
+                            { label: "Draft bills", on: includeDrafts, set: setIncludeDrafts },
+                        ].map((toggle) => (
+                            <button key={toggle.label} type="button" role="switch" aria-checked={toggle.on} onClick={() => toggle.set((current) => !current)} className="flex items-center gap-3 pb-2 text-sm font-medium">
+                                <span className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-300 ${toggle.on ? "bg-(--brand)" : "bg-(--line)"}`}>
+                                    <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform duration-300 ${toggle.on ? "translate-x-5.5" : "translate-x-0.5"}`} />
+                                </span>
+                                {toggle.label}
+                            </button>
+                        ))}
                     </div>
 
                     {view === "months" ? (
@@ -407,7 +366,7 @@ export default function PaymentTrackingPage() {
                     {view === "vendors" ? <VendorMatrix rows={visibleRows.filter((row) => !row.hold)} months={months} onPick={(month) => { setSelected(month); setView("months"); }} /> : null}
 
                     <p className="mt-4 text-xs text-(--ink-soft)">
-                        Bills are exact: every unpaid instalment in Odoo&apos;s vendor ledger, with vendor credit (advances, refunds) already set against the oldest ones. Draft bills and open purchase orders are estimates: an order is counted for what has not been billed yet, split by its payment term and counted from the date chosen above; a date already in the past is moved to today. Changing a date or putting a payment on hold here only changes this plan, not Odoo.
+                        Bills are exact: every unpaid instalment in Odoo&apos;s vendor ledger, with vendor credit (advances, refunds) already set against the oldest ones. When a bill&apos;s purchase order has a Bill of Lading date (or else a vendor invoice date), its instalments are re-dated from that date, each by its own payment term line. Draft bills and open purchase orders are estimates: an order is counted for what has not been billed yet, split by its payment term and counted from its Bill of Lading date, else its vendor invoice date, else its order date; a date already in the past is moved to today. Changing a date or putting a payment on hold here only changes this plan, not Odoo.
                     </p>
                 </>
             ) : null}
@@ -462,6 +421,7 @@ function ItemRow({ row, today, currency, canEdit, editing, saving, onEdit, onSav
                     <span className={`mr-2 rounded-full px-2 py-0.5 text-xs font-semibold ${KIND_STYLE[row.kind]}`}>{KIND_LABEL[row.kind]}</span>
                     <span className="font-medium">{row.ref}</span>
                     {row.installment ? <span className="ml-1 text-xs text-(--ink-soft)">({row.installment})</span> : null}
+                    {row.basis ? <span className="ml-2 rounded-full bg-(--chip) px-2 py-0.5 text-[11px] font-medium text-(--ink-soft)">{row.basis} date</span> : null}
                     <span className="block text-xs text-(--ink-soft)">{[row.supplierRef, row.companyName].filter(Boolean).join(" · ")}</span>
                     {row.note ? <span className="block text-xs italic text-(--ink-soft)">{row.note}</span> : null}
                 </td>

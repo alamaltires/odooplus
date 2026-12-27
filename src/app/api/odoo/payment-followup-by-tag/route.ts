@@ -8,11 +8,12 @@ export async function POST(request: Request) {
         const { credentials } = await getOdooCredentialsFromRequest(request);
         const ownUserId = await getOwnSalespersonScope(request, credentials);
         const companyIds = await getCompanyIdsFromRequest(request);
-        const { tagId, asOfDate, dateBasis, agingSystem } = (await request.json()) as {
+        const { tagId, asOfDate, dateBasis, agingSystem, currency } = (await request.json()) as {
             tagId: number;
             asOfDate?: string;
             dateBasis?: "due" | "invoice";
             agingSystem?: "day" | "month";
+            currency?: string;
         };
 
         const scope = await getCustomerTagScope(request);
@@ -21,7 +22,7 @@ export async function POST(request: Request) {
         }
 
         const report = await runWithCompanyIds(companyIds, () =>
-            getPaymentFollowupForTag(credentials, { tagId, asOfDate, dateBasis, agingSystem, ownUserId })
+            getPaymentFollowupForTag(credentials, { tagId, asOfDate, dateBasis, agingSystem, currency, ownUserId })
         );
 
         return NextResponse.json(report);

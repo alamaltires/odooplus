@@ -34,13 +34,14 @@ export type PayItem = {
     movedToToday: boolean;
     /** "1/3" for the first of three instalments of a payment term. */
     installment: string;
+    /** Which date a purchase order's terms were counted from, when it is the Bill of lading or Vendor invoice date ("" = the chosen default). */
+    basis: string;
 };
 
 export type PaymentTrackingResponse = {
     asOf: string;
     currency: string;
     unconverted: string[];
-    poAnchor: "arrival" | "order";
     items: PayItem[];
     /** Vendor credit (advances, refunds) that was set against what we owe. */
     creditsApplied: number;

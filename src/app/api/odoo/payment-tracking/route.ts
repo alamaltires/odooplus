@@ -10,12 +10,11 @@ export async function POST(request: Request) {
         await assertPaymentTrackingAccess(request);
         const { credentials } = await getOdooCredentialsFromRequest(request);
         const companyIds = await getCompanyIdsFromRequest(request);
-        const body = (await request.json().catch(() => ({}))) as { poAnchor?: string; includeOrders?: boolean; includeDrafts?: boolean };
+        const body = (await request.json().catch(() => ({}))) as { includeOrders?: boolean; includeDrafts?: boolean };
         const result = await runWithCompanyIds(companyIds, () =>
             getPaymentTracking(credentials, {
-                poAnchor: body.poAnchor === "order" ? "order" : "arrival",
-                includeOrders: body.includeOrders !== false,
-                includeDrafts: body.includeDrafts !== false,
+                includeOrders: body.includeOrders === true,
+                includeDrafts: body.includeDrafts === true,
             })
         );
         return NextResponse.json(result);

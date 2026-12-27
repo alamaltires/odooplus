@@ -839,6 +839,8 @@ export function getPaymentFollowupBySalesperson(input: {
     asOfDate?: string;
     dateBasis?: "due" | "invoice";
     agingSystem?: "day" | "month";
+    /** USD, AED or SYP; the company currency when empty. */
+    currency?: string;
 }) {
     return post<PaymentFollowupReport>("/api/odoo/payment-followup-by-salesperson", input);
 }
@@ -848,6 +850,8 @@ export function getPaymentFollowupByCustomer(input: {
     asOfDate?: string;
     dateBasis?: "due" | "invoice";
     agingSystem?: "day" | "month";
+    /** USD, AED or SYP; the company currency when empty. */
+    currency?: string;
 }) {
     return post<PaymentFollowupReport>("/api/odoo/payment-followup-by-customer", input);
 }
@@ -857,6 +861,8 @@ export function getPaymentFollowupByTag(input: {
     asOfDate?: string;
     dateBasis?: "due" | "invoice";
     agingSystem?: "day" | "month";
+    /** USD, AED or SYP; the company currency when empty. */
+    currency?: string;
 }) {
     return post<PaymentFollowupReport>("/api/odoo/payment-followup-by-tag", input);
 }
@@ -1561,7 +1567,7 @@ export function deleteMsrpBulkJob(jobId: string) {
 // Payment Tracking (what we owe vendors)
 // ---------------------------------------------------------------------------
 
-export function getPaymentTracking(input: { poAnchor: "arrival" | "order"; includeOrders: boolean; includeDrafts: boolean }) {
+export function getPaymentTracking(input: { includeOrders: boolean; includeDrafts: boolean }) {
     return post<import("@/lib/payment-tracking").PaymentTrackingResponse>("/api/odoo/payment-tracking", input);
 }
 

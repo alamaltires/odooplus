@@ -8,16 +8,17 @@ export async function POST(request: Request) {
         const { credentials } = await getOdooCredentialsFromRequest(request);
         const ownUserId = await getOwnSalespersonScope(request, credentials);
         const companyIds = await getCompanyIdsFromRequest(request);
-        const { customerId, asOfDate, dateBasis, agingSystem } = (await request.json()) as {
+        const { customerId, asOfDate, dateBasis, agingSystem, currency } = (await request.json()) as {
             customerId: number;
             asOfDate?: string;
             dateBasis?: "due" | "invoice";
             agingSystem?: "day" | "month";
+            currency?: string;
         };
         await assertCustomerInScope(ownUserId, credentials, customerId, await getIncludeUnassigned(request));
 
         const report = await runWithCompanyIds(companyIds, () =>
-            getPaymentFollowupForCustomer(credentials, { customerId, asOfDate, dateBasis, agingSystem })
+            getPaymentFollowupForCustomer(credentials, { customerId, asOfDate, dateBasis, agingSystem, currency })
         );
 
         return NextResponse.json(report);

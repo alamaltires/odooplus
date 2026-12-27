@@ -1081,6 +1081,8 @@ export default function PaymentFollowupPage() {
     const [asOfDate, setAsOfDate] = useState(todayISO);
     const [dateBasis, setDateBasis] = useState<"due" | "invoice">("invoice");
     const [agingSystem, setAgingSystem] = useState<AgingSystem>("month");
+    // "" = the selected company's own currency.
+    const [currency, setCurrency] = useState("");
 
     const [selectedSalespersonId, setSelectedSalespersonId] = useState("");
     const [selectedCustomerId, setSelectedCustomerId] = useState("");
@@ -1155,19 +1157,21 @@ export default function PaymentFollowupPage() {
         try {
             const data =
                 mode === "tag"
-                    ? await getPaymentFollowupByTag({ tagId: Number(selectedTagId), asOfDate, dateBasis, agingSystem })
+                    ? await getPaymentFollowupByTag({ tagId: Number(selectedTagId), asOfDate, dateBasis, agingSystem, currency })
                     : mode === "salesperson"
                     ? await getPaymentFollowupBySalesperson({
                         salespersonId: Number(selectedSalespersonId),
                         asOfDate,
                         dateBasis,
                         agingSystem,
+                        currency,
                     })
                     : await getPaymentFollowupByCustomer({
                         customerId: Number(selectedCustomerId),
                         asOfDate,
                         dateBasis,
                         agingSystem,
+                        currency,
                     });
 
             setReport(data);
@@ -1429,6 +1433,20 @@ export default function PaymentFollowupPage() {
                             </button>
                         </div>
                     </div>
+
+                    <div className="block">
+                        <span className="mb-2 block text-sm font-medium">Currency</span>
+                        <select
+                            value={currency}
+                            onChange={(event) => setCurrency(event.target.value)}
+                            className="w-full rounded-xl border border-(--line) bg-white px-3 py-2.5 text-sm"
+                        >
+                            <option value="">Company Default</option>
+                            <option value="USD">USD</option>
+                            <option value="AED">AED</option>
+                            <option value="SYP">SYP</option>
+                        </select>
+                    </div>
                     </div>
 
                     <div className="flex justify-end">
@@ -1565,7 +1583,7 @@ export default function PaymentFollowupPage() {
                             <div className="mb-2 flex items-center justify-between">
                                 <h2 className="font-display text-lg">Aged Receivables</h2>
                                 <p className="flex items-center gap-1.5 text-xs text-(--ink-soft)">
-                                    <Calendar className="h-3.5 w-3.5" aria-hidden="true" /> Aged by {report.dateBasis === "invoice" ? "Invoice Date" : "Due Date"}, by {report.agingSystem === "month" ? "Month" : "Day"} · As of {report.asOfDate}
+                                    <Calendar className="h-3.5 w-3.5" aria-hidden="true" /> Aged by {report.dateBasis === "invoice" ? "Invoice Date" : "Due Date"}, by {report.agingSystem === "month" ? "Month" : "Day"} · As of {report.asOfDate} · Amounts in {report.currencyCode}
                                 </p>
                             </div>
                             <AgingMatrix

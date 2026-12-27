@@ -5977,6 +5977,35 @@ async function getPdcReceivableMatches(
  * 3. Pending post-dated cheques from whichever PDC addon (if any) is
  *    installed — see `getPdcModelInfo`.
  */
+/** The currencies the payment follow-up can be shown in, besides the company's own. */
+const PAYMENT_FOLLOWUP_CURRENCIES = ["USD", "AED", "SYP"];
+
+/**
+ * The currency the follow-up is expressed in: the requested one (USD / AED / SYP), or, when none is asked for,
+ * the currency of the selected company (the first one when several are selected, else the user's own company).
+ */
+async function resolveFollowupCurrency(credentials: OdooCredentials, uid: number, requested?: string) {
+    const code = (requested ?? "").trim().toUpperCase();
+    const homeCompanyId = await getHomeCompanyId(credentials, uid);
+    const [homeCompany] = homeCompanyId
+        ? await runWithoutCompanyRestriction(() => executeKw<Array<Record<string, unknown>>>(credentials, uid, "res.company", "read", [[homeCompanyId]], { fields: ["currency_id"] }))
+        : [];
+    const homeCurrencyId = getRelationalId(homeCompany?.currency_id);
+    if (code) {
+        if (!PAYMENT_FOLLOWUP_CURRENCIES.includes(code)) throw new Error(`Unsupported currency ${code}.`);
+        const [currency] = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "res.currency", "search_read", [[["name", "=", code]]], { fields: ["id", "name"], limit: 1, context: { active_test: false } });
+        if (!currency) throw new Error(`The currency ${code} is not set up in Odoo.`);
+        return { id: Number(currency.id), code, homeCompanyId, homeCurrencyId };
+    }
+    const selectedCompanyId = companyContextStorage.getStore()?.[0] ?? homeCompanyId;
+    const [company] = selectedCompanyId
+        ? await runWithoutCompanyRestriction(() => executeKw<Array<Record<string, unknown>>>(credentials, uid, "res.company", "read", [[selectedCompanyId]], { fields: ["currency_id"] }))
+        : [];
+    const companyCurrencyId = getRelationalId(company?.currency_id) ?? homeCurrencyId;
+    if (!companyCurrencyId) throw new Error("The company currency could not be found.");
+    return { id: companyCurrencyId, code: getRelationalName(company?.currency_id) || TARGET_CURRENCY_CODE, homeCompanyId, homeCurrencyId };
+}
+
 async function buildPaymentFollowupReport(
     credentials: OdooCredentials,
     uid: number,
@@ -5985,9 +6014,12 @@ async function buildPaymentFollowupReport(
     salesperson: SalespersonOption | null,
     asOfDate: string,
     dateBasis: "due" | "invoice",
-    agingSystem: "day" | "month"
+    agingSystem: "day" | "month",
+    requestedCurrency?: string
 ): Promise<PaymentFollowupReport> {
     const todayStr = asOfDate;
+    const target = await resolveFollowupCurrency(credentials, uid, requestedCurrency);
+    const targetCode = target.code;
     const todayMs = new Date(`${todayStr}T00:00:00Z`).getTime();
 
     if (customerIds.length === 0) {
@@ -5997,7 +6029,7 @@ async function buildPaymentFollowupReport(
             asOfDate: todayStr,
             dateBasis,
             agingSystem,
-            currencyCode: TARGET_CURRENCY_CODE,
+            currencyCode: targetCode,
             pdcModuleDetected: false,
             pdcDebug: null,
             pdcRawMatchCount: null,
@@ -6295,22 +6327,24 @@ async function buildPaymentFollowupReport(
         }
     }
 
-    const primaryCurrencyId = await getPrimaryCurrencyId(
-        credentials,
-        uid,
-        Array.from(currencyIdsSeen).map((currencyId) => ({ currencyId }))
-    );
-    const homeCompanyId = await getHomeCompanyId(credentials, uid);
-    const nonPrimaryCurrencyIds = Array.from(currencyIdsSeen).filter((id) => id !== primaryCurrencyId);
-    const rateByCurrencyId = homeCompanyId && nonPrimaryCurrencyIds.length > 0
-        ? await getCurrencyRatesToHomeCurrency(credentials, uid, homeCompanyId, nonPrimaryCurrencyIds, todayStr)
+    // Everything is converted with the exchange rates configured in Odoo (rates are against the user's own
+    // company currency), into the chosen currency.
+    currencyIdsSeen.add(target.id);
+    const nonHomeCurrencyIds = Array.from(currencyIdsSeen).filter((id) => id !== target.homeCurrencyId);
+    const rateByCurrencyId = target.homeCompanyId && nonHomeCurrencyIds.length > 0
+        ? await getCurrencyRatesToHomeCurrency(credentials, uid, target.homeCompanyId, nonHomeCurrencyIds, todayStr)
         : new Map<number, number>();
-    const multiplierByCurrencyId = buildCurrencyMultipliers(primaryCurrencyId, rateByCurrencyId);
+    const homeMultiplierByCurrencyId = buildCurrencyMultipliers(target.homeCurrencyId, rateByCurrencyId);
+    const targetMultiplierOrNone = homeMultiplierByCurrencyId.get(target.id);
+    if (typeof targetMultiplierOrNone !== "number" || !(targetMultiplierOrNone > 0)) {
+        throw new Error(`There is no exchange rate for ${targetCode} in Odoo (Accounting > Currencies), so the amounts can't be shown in it.`);
+    }
+    const targetMultiplier: number = targetMultiplierOrNone;
 
     function toHomeAmount(amount: number, currencyId: number | null): number {
         if (!currencyId) return amount;
-        const multiplier = multiplierByCurrencyId.get(currencyId);
-        return typeof multiplier === "number" ? amount * multiplier : amount;
+        const multiplier = homeMultiplierByCurrencyId.get(currencyId);
+        return typeof multiplier === "number" ? (amount * multiplier) / targetMultiplier : amount;
     }
 
     const rowByCustomerId = new Map<number, PaymentFollowupCustomerRow>();
@@ -6341,7 +6375,7 @@ async function buildPaymentFollowupReport(
             city: summary.city,
             paymentTerm: record ? getRelationalName(record.property_payment_term_id) : "",
             creditLimit: record && "credit_limit" in record ? Number(record.credit_limit ?? 0) || 0 : null,
-            currencyCode: TARGET_CURRENCY_CODE,
+            currencyCode: targetCode,
             totalInvoiceDue: 0,
             totalUnapplied: 0,
             totalPdcPending: 0,
@@ -6377,7 +6411,6 @@ async function buildPaymentFollowupReport(
         if (!customerId) continue;
 
         const currencyId = getRelationalId(invoice.currency_id);
-        const currencyCode = getRelationalName(invoice.currency_id) || TARGET_CURRENCY_CODE;
         const moveType = invoice.move_type === "out_refund" ? "out_refund" : "out_invoice";
         const residual = Number(invoice.amount_residual ?? 0);
         const invoiceDate = normalizeOdooDate(invoice.invoice_date);
@@ -6400,9 +6433,9 @@ async function buildPaymentFollowupReport(
             invoiceDate,
             dueDate,
             paymentTermsName: getRelationalName(invoice.invoice_payment_term_id) || "-",
-            amountTotal: Number(Number(invoice.amount_total ?? 0).toFixed(2)),
-            amountResidual: Number(residual.toFixed(2)),
-            currencyCode,
+            amountTotal: Number(toHomeAmount(Number(invoice.amount_total ?? 0), currencyId).toFixed(2)),
+            amountResidual: Number(toHomeAmount(residual, currencyId).toFixed(2)),
+            currencyCode: targetCode,
             daysOverdue,
             agingBucket: bucket,
         });
@@ -6466,9 +6499,9 @@ async function buildPaymentFollowupReport(
             invoiceDate: billInvoiceDate,
             dueDate: billDueDate,
             paymentTermsName: getRelationalName(bill.invoice_payment_term_id) || "-",
-            amountTotal: Number(Number(bill.amount_total ?? 0).toFixed(2)),
-            amountResidual: Number(residual.toFixed(2)),
-            currencyCode: currencyId ? getRelationalName(bill.currency_id) || TARGET_CURRENCY_CODE : TARGET_CURRENCY_CODE,
+            amountTotal: Number(toHomeAmount(Number(bill.amount_total ?? 0), currencyId).toFixed(2)),
+            amountResidual: Number(toHomeAmount(residual, currencyId).toFixed(2)),
+            currencyCode: targetCode,
             daysOverdue: billDaysOverdue,
             agingBucket: getAgingBucket(billDaysOverdue),
         });
@@ -6489,9 +6522,11 @@ async function buildPaymentFollowupReport(
         if (!customerId) continue;
 
         const currencyId = getRelationalId(line.currency_id);
-        const currencyCode = currencyId ? getRelationalName(line.currency_id) || TARGET_CURRENCY_CODE : TARGET_CURRENCY_CODE;
+        const currencyCode = targetCode;
         const amount = Math.abs(Number((currencyId ? line.amount_currency : line.balance) ?? line.balance ?? 0));
         const balance = Number(line.balance ?? 0);
+        // What is shown in the lists: the amount in the chosen currency.
+        const shownAmount = Number(toHomeAmount(amount, currencyId).toFixed(2));
         const row = ensureRow(customerId);
 
         if (balance < 0) {
@@ -6503,7 +6538,7 @@ async function buildPaymentFollowupReport(
                 date: normalizeOdooDate(line.date),
                 journalName: getRelationalName(move?.journal_id) || "-",
                 reference: toDisplayString(move?.ref) || toDisplayString(move?.name) || "-",
-                amount: Number(amount.toFixed(2)),
+                amount: shownAmount,
                 currencyCode,
             });
             row.totalUnapplied = Number((row.totalUnapplied + toHomeAmount(amount, currencyId)).toFixed(2));
@@ -6522,8 +6557,8 @@ async function buildPaymentFollowupReport(
                 invoiceDate: creditDate,
                 dueDate: creditDate,
                 paymentTermsName: toDisplayString(move?.ref) || "-",
-                amountTotal: Number(amount.toFixed(2)),
-                amountResidual: Number(amount.toFixed(2)),
+                amountTotal: shownAmount,
+                amountResidual: shownAmount,
                 currencyCode,
                 daysOverdue: creditDaysOverdue,
                 agingBucket: getAgingBucket(creditDaysOverdue),
@@ -6554,8 +6589,8 @@ async function buildPaymentFollowupReport(
             invoiceDate: entryDate,
             dueDate: entryDate,
             paymentTermsName: toDisplayString(move?.ref) || "-",
-            amountTotal: Number(amount.toFixed(2)),
-            amountResidual: Number(amount.toFixed(2)),
+            amountTotal: shownAmount,
+            amountResidual: shownAmount,
             currencyCode,
             daysOverdue,
             agingBucket: bucket,
@@ -6571,9 +6606,7 @@ async function buildPaymentFollowupReport(
             const customerId = Number(pdcCanonicalMap.get(rawPartnerId)?.id ?? rawPartnerId);
 
             const currencyId = pdcInfo.currencyField ? getRelationalId(record[pdcInfo.currencyField]) : null;
-            const currencyCode = currencyId
-                ? getRelationalName(record[pdcInfo.currencyField as string]) || TARGET_CURRENCY_CODE
-                : TARGET_CURRENCY_CODE;
+            const currencyCode = targetCode;
             const amount = Number(record[pdcInfo.amountField] ?? 0);
             // A Selection field's raw stored value is a short internal code
             // ("draft") distinct from what it displays ("Registered") — read
@@ -6615,13 +6648,13 @@ async function buildPaymentFollowupReport(
                 id: Number(record.id),
                 number: toDisplayString(record[pdcInfo.numberField]) || `#${record.id}`,
                 date: normalizeOdooDate(record[pdcInfo.dateField]),
-                amount: Number(amount.toFixed(2)),
+                amount: Number(toHomeAmount(amount, currencyId).toFixed(2)),
                 currencyCode,
                 state: displayState,
                 bankName: pdcInfo.bankField ? getRelationalName(record[pdcInfo.bankField]) || toDisplayString(record[pdcInfo.bankField]) : "",
                 isPending,
                 isDeposited,
-                pendingAmount: Number(pendingAmount.toFixed(2)),
+                pendingAmount: Number(toHomeAmount(pendingAmount, currencyId).toFixed(2)),
                 receivableMatched: receivableMatch && !isCancelled ? receivableMatch.matched : null,
             });
 
@@ -6827,7 +6860,7 @@ async function buildPaymentFollowupReport(
         asOfDate: todayStr,
         dateBasis,
         agingSystem,
-        currencyCode: TARGET_CURRENCY_CODE,
+        currencyCode: targetCode,
         pdcModuleDetected: Boolean(pdcInfo),
         pdcDebug: pdcInfo ? null : pdcDebug,
         pdcRawMatchCount,
@@ -6848,6 +6881,8 @@ export async function getPaymentFollowupForSalesperson(
         asOfDate?: string;
         dateBasis?: "due" | "invoice";
         agingSystem?: "day" | "month";
+        /** USD, AED or SYP; the company's own currency when empty. */
+        currency?: string;
     }
 ): Promise<PaymentFollowupReport> {
     const uid = await authenticate(credentials);
@@ -6894,7 +6929,8 @@ export async function getPaymentFollowupForSalesperson(
         salesperson,
         resolveAsOfDate(input.asOfDate),
         input.dateBasis === "invoice" ? "invoice" : "due",
-        input.agingSystem === "month" ? "month" : "day"
+        input.agingSystem === "month" ? "month" : "day",
+        input.currency
     );
 }
 
@@ -6905,6 +6941,7 @@ export async function getPaymentFollowupForTag(
         asOfDate?: string;
         dateBasis?: "due" | "invoice";
         agingSystem?: "day" | "month";
+        currency?: string;
         /** Only customers assigned to this Odoo user (salesperson role). */
         ownUserId?: number | null;
     }
@@ -6937,7 +6974,8 @@ export async function getPaymentFollowupForTag(
         null,
         resolveAsOfDate(input.asOfDate),
         input.dateBasis === "invoice" ? "invoice" : "due",
-        input.agingSystem === "month" ? "month" : "day"
+        input.agingSystem === "month" ? "month" : "day",
+        input.currency
     );
 }
 
@@ -6948,6 +6986,8 @@ export async function getPaymentFollowupForCustomer(
         asOfDate?: string;
         dateBasis?: "due" | "invoice";
         agingSystem?: "day" | "month";
+        /** USD, AED or SYP; the company's own currency when empty. */
+        currency?: string;
     }
 ): Promise<PaymentFollowupReport> {
     const uid = await authenticate(credentials);
@@ -6968,7 +7008,8 @@ export async function getPaymentFollowupForCustomer(
         null,
         resolveAsOfDate(input.asOfDate),
         input.dateBasis === "invoice" ? "invoice" : "due",
-        input.agingSystem === "month" ? "month" : "day"
+        input.agingSystem === "month" ? "month" : "day",
+        input.currency
     );
 }
 
@@ -15562,7 +15603,7 @@ export function installmentsOf(total: number, anchor: string, lines: TermLine[])
 
 export async function getPaymentTracking(
     credentials: OdooCredentials,
-    input: { poAnchor: "arrival" | "order"; includeOrders: boolean; includeDrafts: boolean }
+    input: { includeOrders: boolean; includeDrafts: boolean }
 ): Promise<import("@/lib/payment-tracking").PaymentTrackingResponse> {
     type PayItem = import("@/lib/payment-tracking").PayItem;
     const uid = await authenticate(credentials);
@@ -15583,7 +15624,87 @@ export async function getPaymentTracking(
 
     const accountMeta = await executeKw<Record<string, unknown>>(credentials, uid, "account.account", "fields_get", [["account_type"]], { attributes: ["type"] });
     const payableDomain: unknown = accountMeta.account_type ? ["account_id.account_type", "=", "liability_payable"] : ["account_id.user_type_id.type", "=", "payable"];
-    const lineMeta = await executeKw<Record<string, unknown>>(credentials, uid, "account.move.line", "fields_get", [["commercial_partner_id", "amount_residual_currency"]], { attributes: ["type"] });
+    const lineMeta = await executeKw<Record<string, unknown>>(credentials, uid, "account.move.line", "fields_get", [["commercial_partner_id", "amount_residual_currency", "purchase_line_id"]], { attributes: ["type"] });
+
+
+    // Payment terms: each line is a share of the total with its own number of days.
+    const termCache = new Map<number, TermLine[]>();
+    async function loadTermLines(ids: number[]): Promise<Map<number, TermLine[]>> {
+        const missing = Array.from(new Set(ids)).filter((id) => !termCache.has(id));
+        if (missing.length > 0) {
+            const lineFieldMeta = await executeKw<Record<string, unknown>>(credentials, uid, "account.payment.term.line", "fields_get", [], { attributes: ["type"] });
+            const has = (name: string) => name in lineFieldMeta;
+            const wanted = ["payment_id", "value", "value_amount", "nb_days", "days", "delay_type", "option", "days_next_month", "day_of_the_month", "sequence"].filter(has);
+            const rawLines = await searchReadAll(credentials, uid, "account.payment.term.line", [["payment_id", "in", missing]], wanted, { order: "sequence asc, id asc" }).catch(() => [] as Array<Record<string, unknown>>);
+            for (const id of missing) termCache.set(id, []);
+            for (const raw of rawLines) {
+                const termId = getRelationalId(raw.payment_id);
+                if (!termId) continue;
+                const mode = String(raw.delay_type ?? raw.option ?? "");
+                const parsed: TermLine = {
+                    kind: raw.value === "percent" ? "percent" : raw.value === "fixed" ? "fixed" : "balance",
+                    amount: Number(raw.value_amount ?? 0),
+                    days: Number(raw.nb_days ?? raw.days ?? 0),
+                    mode: /end_of_next_month|following_month/.test(mode) && !/on_the/.test(mode) && mode !== "day_following_month" ? "endOfNextMonth" : /on_the|day_following_month/.test(mode) ? "nextMonthOn" : /end_of_month|after_invoice_month/.test(mode) ? "endOfMonth" : "after",
+                    monthDay: Number(raw.days_next_month ?? raw.day_of_the_month ?? 0),
+                };
+                termCache.get(termId)?.push(parsed);
+            }
+        }
+        return termCache;
+    }
+
+    // Purchase orders carry two optional dates: Bill of Lading and Vendor Invoice (found by label). Terms are counted
+    // from the Bill of Lading date, else the vendor invoice date, else from what the page chose / Odoo's own date.
+    const orderMeta = await getModelFieldsMeta(credentials, uid, "purchase.order");
+    const dateFieldByLabel = (pattern: RegExp) =>
+        Object.entries(orderMeta).find(([, meta]) => (meta?.type === "date" || meta?.type === "datetime") && pattern.test(toDisplayString(meta?.string).toLowerCase()))?.[0] ?? null;
+    const billOfLadingField = dateFieldByLabel(/(bill\s+of\s+lading|b\s*\/\s*l)\s*date/);
+    const vendorInvoiceField = dateFieldByLabel(/vendor\s+(invoice|bill)\s+date/);
+
+    /** For vendor bills: the date their purchase order(s) say terms start from (the latest one when several). */
+    async function poAnchorsForMoves(moveIdList: number[]): Promise<Map<number, { date: string; basis: string }>> {
+        const result = new Map<number, { date: string; basis: string }>();
+        if ((!billOfLadingField && !vendorInvoiceField) || moveIdList.length === 0 || !lineMeta.purchase_line_id) return result;
+        try {
+            const links: Array<Record<string, unknown>> = [];
+            for (let index = 0; index < moveIdList.length; index += 1500) {
+                links.push(...(await searchReadAll(credentials, uid, "account.move.line", [["move_id", "in", moveIdList.slice(index, index + 1500)], ["purchase_line_id", "!=", false]], ["move_id", "purchase_line_id"])));
+            }
+            const poLineIds = Array.from(new Set(links.map((link) => getRelationalId(link.purchase_line_id)).filter((id): id is number => Boolean(id))));
+            const poLines = await readInBatches(credentials, uid, "purchase.order.line", poLineIds, ["order_id"]);
+            const orderOfPoLine = new Map(poLines.map((line) => [Number(line.id), getRelationalId(line.order_id)]));
+            const orderIdList = Array.from(new Set(Array.from(orderOfPoLine.values()).filter((id): id is number => Boolean(id))));
+            const orderRows = await readInBatches(credentials, uid, "purchase.order", orderIdList, [billOfLadingField, vendorInvoiceField].filter((name): name is string => Boolean(name)));
+            const datesOfOrder = new Map(
+                orderRows.map((order) => [
+                    Number(order.id),
+                    {
+                        lading: billOfLadingField ? normalizeOdooDate(order[billOfLadingField]).slice(0, 10) : "",
+                        invoice: vendorInvoiceField ? normalizeOdooDate(order[vendorInvoiceField]).slice(0, 10) : "",
+                    },
+                ])
+            );
+            const perMove = new Map<number, { lading: string; invoice: string }>();
+            for (const link of links) {
+                const moveId = getRelationalId(link.move_id);
+                const orderId = orderOfPoLine.get(getRelationalId(link.purchase_line_id) ?? -1);
+                const dates = orderId ? datesOfOrder.get(orderId) : undefined;
+                if (!moveId || !dates) continue;
+                const entry = perMove.get(moveId) ?? { lading: "", invoice: "" };
+                if (dates.lading > entry.lading) entry.lading = dates.lading;
+                if (dates.invoice > entry.invoice) entry.invoice = dates.invoice;
+                perMove.set(moveId, entry);
+            }
+            for (const [moveId, entry] of perMove) {
+                if (entry.lading) result.set(moveId, { date: entry.lading, basis: "Bill of lading" });
+                else if (entry.invoice) result.set(moveId, { date: entry.invoice, basis: "Vendor invoice" });
+            }
+        } catch {
+            // Without the link the bills simply keep Odoo's own dates.
+        }
+        return result;
+    }
 
     // 1. Open payable journal items: every unpaid instalment of every posted vendor bill, plus unspent vendor credit
     //    (advances, refunds). This is what Odoo's own Aged Payable report is built from.
@@ -15597,7 +15718,30 @@ export async function getPaymentTracking(
 
     const moveIds = Array.from(new Set(lines.map((line) => getRelationalId(line.move_id)).filter((id): id is number => Boolean(id))));
     const moves = new Map<number, Record<string, unknown>>();
-    for (const move of await readInBatches(credentials, uid, "account.move", moveIds, ["name", "ref", "move_type", "invoice_payment_term_id"])) moves.set(Number(move.id), move);
+    for (const move of await readInBatches(credentials, uid, "account.move", moveIds, ["name", "ref", "move_type", "invoice_payment_term_id", "amount_total"])) moves.set(Number(move.id), move);
+
+    // Bills whose purchase order has a Bill of Lading / vendor invoice date: their instalments are re-dated from it,
+    // each by its own payment term line. (Only when the bill's instalments match the term, otherwise Odoo's dates stay.)
+    const billAnchors = await poAnchorsForMoves(moveIds);
+    const redatedLine = new Map<number, { date: string; basis: string }>();
+    if (billAnchors.size > 0) {
+        const anchoredIds = Array.from(billAnchors.keys());
+        const allPayable: Array<Record<string, unknown>> = [];
+        for (let index = 0; index < anchoredIds.length; index += 1500) {
+            allPayable.push(...(await searchReadAll(credentials, uid, "account.move.line", [["move_id", "in", anchoredIds.slice(index, index + 1500)], payableDomain], ["id", "move_id", "date_maturity"])));
+        }
+        const termsOfBills = await loadTermLines(anchoredIds.map((id) => getRelationalId(moves.get(id)?.invoice_payment_term_id)).filter((id): id is number => Boolean(id)));
+        const byMove = new Map<number, Array<Record<string, unknown>>>();
+        for (const line of allPayable) byMove.set(getRelationalId(line.move_id) ?? 0, [...(byMove.get(getRelationalId(line.move_id) ?? 0) ?? []), line]);
+        for (const [moveId, anchor] of billAnchors) {
+            const move = moves.get(moveId);
+            const termId = getRelationalId(move?.invoice_payment_term_id);
+            const original = (byMove.get(moveId) ?? []).sort((a, b) => toDisplayString(a.date_maturity).localeCompare(toDisplayString(b.date_maturity)) || Number(a.id) - Number(b.id));
+            const schedule = installmentsOf(Number(move?.amount_total ?? 0) || 1, anchor.date, termId ? termsOfBills.get(termId) ?? [] : []);
+            if (schedule.length !== original.length) continue;
+            original.forEach((line, index) => redatedLine.set(Number(line.id), { date: schedule[index].date, basis: anchor.basis }));
+        }
+    }
 
     const charges: PayItem[] = [];
     const creditByVendor = new Map<number, number>();
@@ -15618,7 +15762,8 @@ export async function getPaymentTracking(
         const move = moves.get(getRelationalId(line.move_id) ?? -1);
         const currencyName = getRelationalName(line.currency_id);
         const foreign = Number(line.amount_residual_currency ?? 0);
-        const due = normalizeOdooDate(line.date_maturity).slice(0, 10) || normalizeOdooDate(line.date).slice(0, 10) || today;
+        const redated = redatedLine.get(Number(line.id));
+        const due = redated?.date || normalizeOdooDate(line.date_maturity).slice(0, 10) || normalizeOdooDate(line.date).slice(0, 10) || today;
         charges.push({
             key: `bill:${line.id}`,
             kind: "bill",
@@ -15639,6 +15784,7 @@ export async function getPaymentTracking(
             estimated: false,
             movedToToday: false,
             installment: "",
+            basis: redated?.basis ?? "",
         });
     }
 
@@ -15652,6 +15798,8 @@ export async function getPaymentTracking(
             [["move_type", "in", ["in_invoice", "in_refund"]], ["state", "=", "draft"], ["partner_id", "!=", false], ...companyScope],
             ["id", "name", "ref", "move_type", "partner_id", "company_id", "currency_id", "invoice_date", "invoice_date_due", "invoice_payment_term_id", "amount_total", ...(lineMeta.commercial_partner_id ? ["commercial_partner_id"] : [])]
         );
+        const draftAnchors = await poAnchorsForMoves(drafts.map((draft) => Number(draft.id)));
+        const draftTerms = await loadTermLines(drafts.map((draft) => getRelationalId(draft.invoice_payment_term_id)).filter((id): id is number => Boolean(id)));
         for (const draft of drafts) {
             const companyId = getRelationalId(draft.company_id);
             if (!inScope(companyId)) continue;
@@ -15668,26 +15816,33 @@ export async function getPaymentTracking(
             const due = normalizeOdooDate(draft.invoice_date_due).slice(0, 10) || normalizeOdooDate(draft.invoice_date).slice(0, 10) || today;
             const currencyName = getRelationalName(draft.currency_id);
             draftCount += 1;
-            charges.push({
-                key: `draft:${draft.id}`,
-                kind: "draft",
-                vendorId,
-                vendorName: "",
-                ref: toDisplayString(draft.name) && toDisplayString(draft.name) !== "/" ? toDisplayString(draft.name) : "Draft bill",
-                supplierRef: toDisplayString(draft.ref),
-                recordId: Number(draft.id),
-                companyId,
-                companyName: companyName(companyId),
-                dueDate: due < today ? today : due,
-                amount: total,
-                gross: total,
-                creditApplied: 0,
-                foreignAmount: currencyName && currencyName !== money.targetCurrencyCode ? Number(draft.amount_total ?? 0) : null,
-                foreignCurrency: currencyName && currencyName !== money.targetCurrencyCode ? currencyName : "",
-                term: getRelationalName(draft.invoice_payment_term_id),
-                estimated: true,
-                movedToToday: due < today,
-                installment: "",
+            const anchor = draftAnchors.get(Number(draft.id));
+            const termId = getRelationalId(draft.invoice_payment_term_id);
+            // With a Bill of Lading / vendor invoice date the draft is split by its payment term from that date.
+            const split = anchor ? installmentsOf(total, anchor.date, termId ? draftTerms.get(termId) ?? [] : []) : [{ date: due, amount: total }];
+            split.forEach((part, index) => {
+                charges.push({
+                    key: split.length > 1 ? `draft:${draft.id}:${index + 1}` : `draft:${draft.id}`,
+                    kind: "draft",
+                    vendorId,
+                    vendorName: "",
+                    ref: toDisplayString(draft.name) && toDisplayString(draft.name) !== "/" ? toDisplayString(draft.name) : "Draft bill",
+                    supplierRef: toDisplayString(draft.ref),
+                    recordId: Number(draft.id),
+                    companyId,
+                    companyName: companyName(companyId),
+                    dueDate: part.date < today ? today : part.date,
+                    amount: part.amount,
+                    gross: part.amount,
+                    creditApplied: 0,
+                    foreignAmount: currencyName && currencyName !== money.targetCurrencyCode ? Number(draft.amount_total ?? 0) * (part.amount / total) : null,
+                    foreignCurrency: currencyName && currencyName !== money.targetCurrencyCode ? currencyName : "",
+                    term: getRelationalName(draft.invoice_payment_term_id),
+                    estimated: true,
+                    movedToToday: part.date < today,
+                    installment: split.length > 1 ? `${index + 1}/${split.length}` : "",
+                    basis: anchor?.basis ?? "",
+                });
             });
         }
     }
@@ -15700,7 +15855,7 @@ export async function getPaymentTracking(
             uid,
             "purchase.order",
             [["state", "in", ["purchase", "done"]], ["invoice_status", "!=", "invoiced"], ...companyScope],
-            ["id", "name", "partner_id", "partner_ref", "company_id", "currency_id", "date_order", "date_planned", "payment_term_id"]
+            ["id", "name", "partner_id", "partner_ref", "company_id", "currency_id", "date_order", "date_planned", "payment_term_id", ...[billOfLadingField, vendorInvoiceField].filter((name): name is string => Boolean(name))]
         );
         const orderIds = orders.map((order) => Number(order.id));
         const orderLines: Array<Record<string, unknown>> = [];
@@ -15716,28 +15871,7 @@ export async function getPaymentTracking(
             if (orderId) unbilledByOrder.set(orderId, (unbilledByOrder.get(orderId) ?? 0) + Number(line.price_total ?? 0) * (1 - billedShare));
         }
 
-        // Payment terms: each line is a share of the total with its own number of days.
-        const termIds = Array.from(new Set(orders.map((order) => getRelationalId(order.payment_term_id)).filter((id): id is number => Boolean(id))));
-        const termLines = new Map<number, TermLine[]>();
-        if (termIds.length > 0) {
-            const lineFieldMeta = await executeKw<Record<string, unknown>>(credentials, uid, "account.payment.term.line", "fields_get", [], { attributes: ["type"] });
-            const has = (name: string) => name in lineFieldMeta;
-            const wanted = ["payment_id", "value", "value_amount", "nb_days", "days", "delay_type", "option", "days_next_month", "day_of_the_month", "sequence"].filter(has);
-            const rawLines = await searchReadAll(credentials, uid, "account.payment.term.line", [["payment_id", "in", termIds]], wanted, { order: "sequence asc, id asc" }).catch(() => [] as Array<Record<string, unknown>>);
-            for (const raw of rawLines) {
-                const termId = getRelationalId(raw.payment_id);
-                if (!termId) continue;
-                const mode = String(raw.delay_type ?? raw.option ?? "");
-                const parsed: TermLine = {
-                    kind: raw.value === "percent" ? "percent" : raw.value === "fixed" ? "fixed" : "balance",
-                    amount: Number(raw.value_amount ?? 0),
-                    days: Number(raw.nb_days ?? raw.days ?? 0),
-                    mode: /end_of_next_month|following_month/.test(mode) && !/on_the/.test(mode) && mode !== "day_following_month" ? "endOfNextMonth" : /on_the|day_following_month/.test(mode) ? "nextMonthOn" : /end_of_month|after_invoice_month/.test(mode) ? "endOfMonth" : "after",
-                    monthDay: Number(raw.days_next_month ?? raw.day_of_the_month ?? 0),
-                };
-                termLines.set(termId, [...(termLines.get(termId) ?? []), parsed]);
-            }
-        }
+        const termLines = await loadTermLines(orders.map((order) => getRelationalId(order.payment_term_id)).filter((id): id is number => Boolean(id)));
 
         for (const order of orders) {
             const companyId = getRelationalId(order.company_id);
@@ -15748,8 +15882,10 @@ export async function getPaymentTracking(
             if (!vendorId || unbilled < 0.5) continue;
             vendorNames.set(vendorId, getRelationalName(order.partner_id) || `Vendor #${vendorId}`);
             const ordered = normalizeOdooDate(order.date_order).slice(0, 10) || today;
-            const planned = normalizeOdooDate(order.date_planned).slice(0, 10);
-            const anchor = input.poAnchor === "order" ? ordered : planned || ordered;
+            const ladingDate = billOfLadingField ? normalizeOdooDate(order[billOfLadingField]).slice(0, 10) : "";
+            const vendorInvoiceDate = vendorInvoiceField ? normalizeOdooDate(order[vendorInvoiceField]).slice(0, 10) : "";
+            const basis = ladingDate ? "Bill of lading" : vendorInvoiceDate ? "Vendor invoice" : "";
+            const anchor = ladingDate || vendorInvoiceDate || ordered;
             const termId = getRelationalId(order.payment_term_id);
             const split = installmentsOf(unbilled, anchor, termId ? termLines.get(termId) ?? [] : []);
             const currencyName = getRelationalName(order.currency_id);
@@ -15775,6 +15911,7 @@ export async function getPaymentTracking(
                     estimated: true,
                     movedToToday: part.date < today,
                     installment: split.length > 1 ? `${index + 1}/${split.length}` : "",
+                    basis,
                 });
             });
         }
@@ -15811,7 +15948,6 @@ export async function getPaymentTracking(
         asOf: today,
         currency: money.targetCurrencyCode,
         unconverted: Array.from(money.unconverted),
-        poAnchor: input.poAnchor,
         items,
         creditsApplied: Number(creditsApplied.toFixed(2)),
         creditsLeft: Number(creditsLeft.toFixed(2)),
