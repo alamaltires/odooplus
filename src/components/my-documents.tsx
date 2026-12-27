@@ -1,13 +1,27 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { FileText, Lock, LockOpen, Pencil, Search, Truck, X } from "lucide-react";
+import { Fragment, useEffect, useState } from "react";
+import { ArrowDown, ArrowUp, ChevronsUpDown, FileText, Lock, LockOpen, Pencil, Search, Truck, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { handOffToCart } from "@/lib/cart-handoff";
 import { useAuth } from "@/lib/auth-context";
 import { confirmMyOrder, getMyDocuments, getMyInvoiceDetails, getMyOrderDetails, getQuotationForCart, type MyDocumentRow, type MyInvoiceDetails, type MyOrderDetails } from "@/lib/client-odoo";
 
 const PAGE_SIZE = 30;
+// While grouping, more rows are loaded at once so the groups are not cut at the page edge.
+const GROUPED_PAGE_SIZE = 200;
+
+type GroupBy = "none" | "customer" | "status" | "month" | "invoice";
+
+function groupLabel(row: MyDocumentRow, groupBy: GroupBy, isOrders: boolean) {
+    if (groupBy === "customer") return row.customer || "No customer";
+    if (groupBy === "month") {
+        const date = new Date(row.date);
+        return Number.isNaN(date.getTime()) ? "No date" : date.toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+    }
+    if (groupBy === "invoice") return row.invoiceState === "invoiced" ? "Invoiced" : row.invoiceState === "partial" ? "Partly invoiced" : row.invoiceState === "none" ? "Not invoiced" : "Not a sales order yet";
+    return (isOrders ? row.state : row.paymentState || row.state) || "No status";
+}
 
 type StatusFilter = "all" | "quotation" | "confirmed" | "cancelled";
 
@@ -51,6 +65,8 @@ export function MyDocuments({
     onShowInvoices?: (orderName: string) => void;
 }) {
     const [search, setSearch] = useState(initialSearch);
+    const [sort, setSort] = useState<{ key: string; dir: "asc" | "desc" } | null>(null);
+    const [groupBy, setGroupBy] = useState<GroupBy>("none");
     const [page, setPage] = useState(1);
     const [status, setStatus] = useState<StatusFilter>(kind === "invoices" ? "all" : "quotation");
     const [openOrder, setOpenOrder] = useState<{ id: number; name: string } | null>(null);
@@ -60,6 +76,7 @@ export function MyDocuments({
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const isOrders = kind !== "invoices";
+    const pageSize = groupBy === "none" ? PAGE_SIZE : GROUPED_PAGE_SIZE;
     const noun = kind === "quotations" ? "quotation" : kind === "orders" ? "order" : "invoice";
 
     useEffect(() => {
@@ -67,7 +84,7 @@ export function MyDocuments({
         const timer = window.setTimeout(() => {
             setLoading(true);
             setError(null);
-            getMyDocuments({ kind, status, search: search.trim(), limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE })
+            getMyDocuments({ kind, status, search: search.trim(), limit: pageSize, offset: (page - 1) * pageSize, sortKey: sort?.key, sortDir: sort?.dir })
                 .then((data) => {
                     if (stale) return;
                     setRows(data.rows);
@@ -84,71 +101,30 @@ export function MyDocuments({
             stale = true;
             window.clearTimeout(timer);
         };
-    }, [kind, status, search, page]);
+    }, [kind, status, search, page, sort, pageSize]);
 
-    const pageCount = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
+    function changeSort(key: string) {
+        setSort((current) => (current?.key !== key ? { key, dir: "asc" } : current.dir === "asc" ? { key, dir: "desc" } : null));
+        setPage(1);
+    }
 
-    return (
-        <div className="mt-6 rounded-2xl border border-(--line) bg-(--card) p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                    <h2 className="font-display text-xl">{isOrders ? "My Sales Orders" : "My Invoices"}</h2>
-                    <p className="mt-1 text-sm text-(--ink-soft)">
-                        {isOrders ? "Your quotations and sales orders, newest first. Colours show the status." : "Posted invoices and credit notes where you are the salesperson, newest first."}
-                    </p>
-                </div>
-                <div className="relative">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)" aria-hidden="true" />
-                    <input
-                        value={search}
-                        onChange={(event) => {
-                            setSearch(event.target.value);
-                            setPage(1);
-                        }}
-                        placeholder={isOrders ? `${noun[0].toUpperCase()}${noun.slice(1)} number or customer` : "Invoice, sales order or customer"}
-                        className="w-64 rounded-xl border border-(--line) bg-white py-2 pl-9 pr-3 text-sm"
-                    />
-                </div>
-            </div>
+    const pageCount = Math.max(1, Math.ceil(totalCount / pageSize));
 
-            {isOrders ? (
-                <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Status">
-                    {STATUS_FILTERS.map((item) => (
-                        <button
-                            key={item.key}
-                            type="button"
-                            onClick={() => {
-                                setStatus(item.key);
-                                setPage(1);
-                            }}
-                            aria-pressed={status === item.key}
-                            className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
-                                status === item.key ? "border-(--brand) bg-[rgba(229,26,39,0.08)] text-(--brand)" : "border-(--line) bg-white text-(--ink-soft) hover:bg-(--chip)"
-                            }`}
-                        >
-                            {item.label}
-                        </button>
-                    ))}
-                </div>
-            ) : null}
+    // Grouping works on the rows that are loaded (a bigger page is loaded while grouped).
+    const groups = (() => {
+        if (groupBy === "none") return [{ key: "all", label: "", rows, total: 0, currency: "" }];
+        const map = new Map<string, { key: string; label: string; rows: MyDocumentRow[]; total: number; currency: string }>();
+        for (const row of rows) {
+            const label = groupLabel(row, groupBy, isOrders);
+            const group = map.get(label) ?? { key: label, label, rows: [], total: 0, currency: row.currencyCode };
+            group.rows.push(row);
+            group.total += row.amountTotal;
+            map.set(label, group);
+        }
+        return Array.from(map.values());
+    })();
 
-            {error ? <p className="mt-4 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
-
-            <div className={`mt-4 overflow-x-auto rounded-xl border border-(--line) transition-opacity ${loading ? "opacity-60" : ""}`}>
-                <table className="min-w-full border-collapse text-left text-sm">
-                    <thead className="bg-(--chip) text-xs text-(--ink-soft)">
-                        <tr>
-                            <th className="px-3 py-2.5 font-medium">{noun[0].toUpperCase() + noun.slice(1)}</th>
-                            <th className="px-3 py-2.5 font-medium">Customer</th>
-                            <th className="px-3 py-2.5 font-medium">Date</th>
-                            {isOrders ? null : <th className="px-3 py-2.5 font-medium">Due</th>}
-                            <th className="px-3 py-2.5 font-medium">Status</th>
-                            <th className="px-3 py-2.5 text-right font-medium">Total</th>
-                            {isOrders ? null : <th className="px-3 py-2.5 text-right font-medium">Due amount</th>}
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {rows.map((row) => (
+    const renderRow = (row: MyDocumentRow) => (
                             <tr key={row.id} className={`border-t border-l-4 border-(--line)/70 ${(STATE_STYLES[row.stateCode] ?? STATE_STYLES.posted).bar}`}>
                                 <td className="whitespace-nowrap px-3 py-2.5 font-semibold">
                                     <button
@@ -191,34 +167,108 @@ export function MyDocuments({
                                             </span>
                                         )
                                     ) : null}
-                                    {isOrders && row.invoiceState ? (
-                                        row.invoiceState === "none" ? (
-                                            <span className="ml-1.5 inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-xs font-medium text-(--ink-soft) ring-1 ring-inset ring-(--line)" title="No posted invoice for this order yet">
-                                                <FileText className="h-3 w-3" aria-hidden="true" />
-                                                Not invoiced
-                                            </span>
-                                        ) : (
-                                            <button
-                                                type="button"
-                                                onClick={() => onShowInvoices?.(row.name)}
-                                                disabled={!onShowInvoices}
-                                                className={`ml-1.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium hover:underline ${
-                                                    row.invoiceState === "invoiced" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
-                                                }`}
-                                                title="Open the invoice in My Invoices"
-                                            >
-                                                <FileText className="h-3 w-3" aria-hidden="true" />
-                                                {row.invoiceState === "invoiced" ? "Invoiced" : "Partly invoiced"}
-                                                {row.invoiceCount > 1 ? ` (${row.invoiceCount})` : ""}
-                                            </button>
-                                        )
-                                    ) : null}
+                                    {isOrders ? <InvoiceTag state={row.invoiceState} count={row.invoiceCount} onClick={onShowInvoices ? () => onShowInvoices(row.name) : undefined} /> : null}
                                 </td>
                                 <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{formatAmount(row.amountTotal, row.currencyCode)}</td>
                                 {isOrders ? null : (
                                     <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{formatAmount(row.amountResidual ?? 0, row.currencyCode)}</td>
                                 )}
                             </tr>
+    );
+
+    return (
+        <div className="mt-6 rounded-2xl border border-(--line) bg-(--card) p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h2 className="font-display text-xl">{isOrders ? "My Sales Orders" : "My Invoices"}</h2>
+                    <p className="mt-1 text-sm text-(--ink-soft)">
+                        {isOrders ? "Your quotations and sales orders, newest first. Colours show the status." : "Posted invoices and credit notes where you are the salesperson, newest first."}
+                    </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-2 text-xs text-(--ink-soft)">
+                    Group by
+                    <select
+                        value={groupBy}
+                        onChange={(event) => {
+                            setGroupBy(event.target.value as GroupBy);
+                            setPage(1);
+                        }}
+                        className="rounded-xl border border-(--line) bg-white px-2.5 py-2 text-sm text-(--ink)"
+                    >
+                        <option value="none">No grouping</option>
+                        <option value="customer">Customer</option>
+                        <option value="status">{isOrders ? "Status" : "Payment status"}</option>
+                        <option value="month">Month</option>
+                        {isOrders ? <option value="invoice">Invoiced or not</option> : null}
+                    </select>
+                </label>
+                <div className="relative">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)" aria-hidden="true" />
+                    <input
+                        value={search}
+                        onChange={(event) => {
+                            setSearch(event.target.value);
+                            setPage(1);
+                        }}
+                        placeholder={isOrders ? `${noun[0].toUpperCase()}${noun.slice(1)} number or customer` : "Invoice, sales order or customer"}
+                        className="w-64 rounded-xl border border-(--line) bg-white py-2 pl-9 pr-3 text-sm"
+                    />
+                </div>
+                </div>
+            </div>
+
+            {isOrders ? (
+                <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Status">
+                    {STATUS_FILTERS.map((item) => (
+                        <button
+                            key={item.key}
+                            type="button"
+                            onClick={() => {
+                                setStatus(item.key);
+                                setPage(1);
+                            }}
+                            aria-pressed={status === item.key}
+                            className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
+                                status === item.key ? "border-(--brand) bg-[rgba(229,26,39,0.08)] text-(--brand)" : "border-(--line) bg-white text-(--ink-soft) hover:bg-(--chip)"
+                            }`}
+                        >
+                            {item.label}
+                        </button>
+                    ))}
+                </div>
+            ) : null}
+
+            {error ? <p className="mt-4 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
+
+            <div className={`mt-4 overflow-x-auto rounded-xl border border-(--line) transition-opacity ${loading ? "opacity-60" : ""}`}>
+                <table className="min-w-full border-collapse text-left text-sm">
+                    <thead className="bg-(--chip) text-xs text-(--ink-soft)">
+                        <tr>
+                            <SortHead label={noun[0].toUpperCase() + noun.slice(1)} sortKey="name" sort={sort} onSort={changeSort} />
+                            <SortHead label="Customer" sortKey="customer" sort={sort} onSort={changeSort} />
+                            <SortHead label="Date" sortKey="date" sort={sort} onSort={changeSort} />
+                            {isOrders ? null : <SortHead label="Due" sortKey="dueDate" sort={sort} onSort={changeSort} />}
+                            <SortHead label="Status" sortKey="status" sort={sort} onSort={changeSort} />
+                            <SortHead label="Total" sortKey="total" sort={sort} onSort={changeSort} right />
+                            {isOrders ? null : <SortHead label="Due amount" sortKey="due" sort={sort} onSort={changeSort} right />}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {groups.map((group) => (
+                            <Fragment key={group.key}>
+                                {groupBy !== "none" ? (
+                                    <tr className="border-t border-(--line) bg-(--chip)">
+                                        <td colSpan={isOrders ? 5 : 7} className="px-3 py-2 text-xs font-semibold">
+                                            {group.label}
+                                            <span className="ml-2 font-normal text-(--ink-soft)">
+                                                {group.rows.length} {noun}{group.rows.length === 1 ? "" : "s"} · {formatAmount(group.total, group.currency)}
+                                            </span>
+                                        </td>
+                                    </tr>
+                                ) : null}
+                                {group.rows.map((row) => renderRow(row))}
+                            </Fragment>
                         ))}
                         {!loading && rows.length === 0 ? (
                             <tr>
@@ -245,9 +295,21 @@ export function MyDocuments({
                     </div>
                 ) : null}
             </div>
-            {openOrder ? <OrderModal order={openOrder} canConfirm canEdit onClose={() => setOpenOrder(null)} /> : null}
+            {openOrder ? <OrderModal order={openOrder} canConfirm canEdit onShowInvoices={onShowInvoices} onClose={() => setOpenOrder(null)} /> : null}
             {openInvoice ? <InvoiceModal invoice={openInvoice} onClose={() => setOpenInvoice(null)} /> : null}
         </div>
+    );
+}
+
+function SortHead({ label, sortKey, sort, onSort, right = false }: { label: string; sortKey: string; sort: { key: string; dir: "asc" | "desc" } | null; onSort: (key: string) => void; right?: boolean }) {
+    const active = sort?.key === sortKey;
+    return (
+        <th className={`px-3 py-2.5 font-medium ${right ? "text-right" : ""}`} aria-sort={active ? (sort?.dir === "asc" ? "ascending" : "descending") : "none"}>
+            <button type="button" onClick={() => onSort(sortKey)} className={`inline-flex items-center gap-1 hover:text-(--ink) ${active ? "text-(--ink)" : ""}`} title="Sort">
+                {label}
+                {active ? sort?.dir === "asc" ? <ArrowUp className="h-3 w-3" aria-hidden="true" /> : <ArrowDown className="h-3 w-3" aria-hidden="true" /> : <ChevronsUpDown className="h-3 w-3 opacity-40" aria-hidden="true" />}
+            </button>
+        </th>
     );
 }
 
@@ -263,6 +325,32 @@ function LotChip({ name, year }: { name: string; year: string }) {
             Lot {name}
             {year ? ` (${year})` : ""}
         </p>
+    );
+}
+
+/** Whether a sales order is invoiced. Invoiced / partly invoiced can be clicked to open its invoices. */
+function InvoiceTag({ state, count, onClick, className = "ml-1.5" }: { state: "invoiced" | "partial" | "none" | ""; count: number; onClick?: () => void; className?: string }) {
+    if (!state) return null;
+    if (state === "none") {
+        return (
+            <span className={`${className} inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-xs font-medium text-(--ink-soft) ring-1 ring-inset ring-(--line)`} title="No posted invoice for this order yet">
+                <FileText className="h-3 w-3" aria-hidden="true" />
+                Not invoiced
+            </span>
+        );
+    }
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            disabled={!onClick}
+            className={`${className} inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${onClick ? "hover:underline" : ""} ${state === "invoiced" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}
+            title={onClick ? "Open the invoice in My Invoices" : undefined}
+        >
+            <FileText className="h-3 w-3" aria-hidden="true" />
+            {state === "invoiced" ? "Invoiced" : "Partly invoiced"}
+            {count > 1 ? ` (${count})` : ""}
+        </button>
     );
 }
 
@@ -282,6 +370,7 @@ export function OrderModal({
     canEdit: canEditProp = false,
     others = [],
     onSwitch,
+    onShowInvoices,
 }: {
     order: { id: number; name: string };
     onClose: () => void;
@@ -292,6 +381,8 @@ export function OrderModal({
     /** Other orders that were created together, shown as tabs. */
     others?: Array<{ id: number; name: string }>;
     onSwitch?: (id: number) => void;
+    /** Makes the Invoiced tag clickable: opens My Invoices filtered by this order. */
+    onShowInvoices?: (orderName: string) => void;
 }) {
     const router = useRouter();
     const { role } = useAuth();
@@ -382,6 +473,7 @@ export function OrderModal({
                                 </span>
                             )
                         ) : null}
+                        {data ? <InvoiceTag state={data.invoiceState} count={data.invoiceCount} className="px-2.5" onClick={onShowInvoices ? () => onShowInvoices(order.name) : undefined} /> : null}
                     </div>
                     <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1 text-(--ink-soft) hover:bg-(--chip)">
                         <X className="h-5 w-5" />
@@ -511,9 +603,6 @@ export function OrderModal({
                     ) : null}
                 </div>
 
-                {readOnlyForMe && canConfirmProp && isEditable ? (
-                    <div className="border-t border-(--line) bg-(--chip)/40 px-5 py-3 text-sm text-(--ink-soft)">This order was created by someone else, so you can view it but not confirm or edit it.</div>
-                ) : null}
                 {(canConfirm || canEdit) && data && (isEditable || confirmError) ? (
                     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-(--line) bg-(--chip)/40 px-5 py-3">
                         <p className={`text-sm ${confirmError || editError ? "text-red-600" : "text-(--ink-soft)"}`}>

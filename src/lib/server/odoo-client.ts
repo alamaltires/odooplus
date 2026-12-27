@@ -14658,7 +14658,7 @@ const SELECTION_LABELS: Record<string, string> = {
 /** The signed-in user's own sales orders (`kind: "orders"`), quotations (`"quotations"`) or customer invoices (`kind: "invoices"`), newest first. */
 export async function getMyDocuments(
     credentials: OdooCredentials,
-    input: { kind: "orders" | "quotations" | "invoices"; status?: "all" | "quotation" | "confirmed" | "cancelled"; search?: string; limit?: number; offset?: number; includeUnassigned?: boolean; tagFilter?: CustomerTagFilter; seeAll?: boolean }
+    input: { kind: "orders" | "quotations" | "invoices"; status?: "all" | "quotation" | "confirmed" | "cancelled"; search?: string; limit?: number; offset?: number; includeUnassigned?: boolean; tagFilter?: CustomerTagFilter; seeAll?: boolean; sortKey?: string; sortDir?: "asc" | "desc" }
 ): Promise<{ rows: MyDocumentRow[]; totalCount: number }> {
     const uid = await authenticate(credentials);
     const limit = Number.isFinite(input.limit) ? Math.max(1, Math.min(200, Number(input.limit))) : 30;
@@ -14699,7 +14699,14 @@ export async function getMyDocuments(
         executeKw<number>(credentials, uid, model, "search_count", [domain]),
         executeKw<Array<Record<string, unknown>>>(credentials, uid, model, "search_read", [domain], {
             fields,
-            order: isOrders ? "date_order desc, id desc" : "invoice_date desc, id desc",
+            order: (() => {
+                const sortable: Record<string, string> = isOrders
+                    ? { name: "name", customer: "partner_id", date: "date_order", status: "state", total: "amount_total" }
+                    : { name: "name", customer: "partner_id", date: "invoice_date", dueDate: "invoice_date_due", status: "payment_state", total: "amount_total", due: "amount_residual" };
+                const field = input.sortKey ? sortable[input.sortKey] : undefined;
+                if (!field) return isOrders ? "date_order desc, id desc" : "invoice_date desc, id desc";
+                return `${field} ${input.sortDir === "asc" ? "asc" : "desc"}, id desc`;
+            })(),
             limit,
             offset,
         }),
@@ -15066,6 +15073,9 @@ export type MyOrderDetails = {
     locked: boolean;
     /** Whether the signed-in user created this order (customer service may only change those). */
     createdByMe: boolean;
+    /** Fully invoiced, partly, nothing posted yet, or "" for quotations / cancelled orders. */
+    invoiceState: "invoiced" | "partial" | "none" | "";
+    invoiceCount: number;
     salesperson: string;
     team: string;
     customerRef: string;
@@ -15112,7 +15122,7 @@ export async function getMyOrderDetails(
     const [order] = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "sale.order", "search_read", [[["id", "=", orderId], ...(options.anySalesperson ? [] : [options.includeUnassigned ? ["user_id", "in", [uid, false]] : ["user_id", "=", uid]])]], {
         fields: only(orderMeta, [
             "name", "state", "locked", "create_uid", "partner_id", "date_order", "validity_date", "user_id", "team_id", "client_order_ref", "payment_term_id",
-            "pricelist_id", "company_id", "currency_id", "amount_untaxed", "amount_tax", "amount_total", "note",
+            "pricelist_id", "company_id", "currency_id", "amount_untaxed", "amount_tax", "amount_total", "note", "invoice_status", "invoice_ids",
         ]),
         limit: 1,
     });
@@ -15136,6 +15146,15 @@ export async function getMyOrderDetails(
 
     const lotBySaleLine = await lotInfoForSaleLines(credentials, uid, lines.map((line) => Number(line.id)));
     const state = toDisplayString(order.state);
+    const orderInvoiceIds = Array.isArray(order.invoice_ids) ? (order.invoice_ids as unknown[]).map(Number) : [];
+    const postedInvoices =
+        orderInvoiceIds.length > 0
+            ? await executeKw<Array<Record<string, unknown>>>(credentials, uid, "account.move", "search_read", [[["id", "in", orderInvoiceIds], ["state", "=", "posted"]]], { fields: ["id"], limit: orderInvoiceIds.length }).catch(
+                  () => [] as Array<Record<string, unknown>>
+              )
+            : [];
+    const invoiceState: MyOrderDetails["invoiceState"] =
+        state !== "sale" && state !== "done" ? "" : postedInvoices.length === 0 ? "none" : toDisplayString(order.invoice_status) === "invoiced" ? "invoiced" : "partial";
     return {
         id: orderId,
         name: toDisplayString(order.name),
@@ -15146,6 +15165,8 @@ export async function getMyOrderDetails(
         validUntil: normalizeOdooDate(order.validity_date),
         locked: order.locked === true || state === "done",
         createdByMe: getRelationalId(order.create_uid) === uid,
+        invoiceState,
+        invoiceCount: postedInvoices.length,
         salesperson: getRelationalName(order.user_id),
         team: getRelationalName(order.team_id),
         customerRef: toDisplayString(order.client_order_ref),

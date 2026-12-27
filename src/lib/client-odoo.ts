@@ -1290,7 +1290,7 @@ export type MyDocumentRow = {
     invoiceCount: number;
 };
 
-export function getMyDocuments(input: { kind: "orders" | "quotations" | "invoices"; status?: "all" | "quotation" | "confirmed" | "cancelled"; search?: string; limit?: number; offset?: number }) {
+export function getMyDocuments(input: { kind: "orders" | "quotations" | "invoices"; status?: "all" | "quotation" | "confirmed" | "cancelled"; search?: string; limit?: number; offset?: number; sortKey?: string; sortDir?: "asc" | "desc" }) {
     return post<{ rows: MyDocumentRow[]; totalCount: number }>("/api/odoo/my-documents", input);
 }
 
@@ -1334,6 +1334,8 @@ export type MyOrderDetails = {
     id: number;
     /** Whether the signed-in user created this order (customer service may only change those). */
     createdByMe: boolean;
+    invoiceState: "invoiced" | "partial" | "none" | "";
+    invoiceCount: number;
     name: string;
     state: string;
     stateCode: string;
