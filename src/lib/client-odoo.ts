@@ -293,6 +293,10 @@ export function getProductsPerformanceReport(input: {
             sold: { qty: number; sales: number; cost: number; margin: number; marginPercent: number };
             stock: { qty: number; cost: number; pricedQty: number; pricedCost: number; sellValue: number; margin: number; marginPercent: number; unpricedQty: number; unpricedCost: number };
         } | null;
+        orderCheck: {
+    lines: Array<{ productId: number; productName: string; ordered: number; received: number; unitCost: number; soldGross: number; returned: number; sold: number; left: number; other: number }>;
+    sales: Array<{ orderId: number; orderName: string; customer: string; date: string; state: string; productName: string; qty: number; unitPrice: number; value: number }>;
+} | null;
     }>("/api/odoo/products-performance", input);
 }
 

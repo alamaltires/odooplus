@@ -156,6 +156,25 @@ type ProductPerformanceRow = {
     stockMargin?: number | null;
 };
 
+/** The check behind a purchase order report: what it bought against what sold, and which sales orders took its units. */
+type ProductsPerformanceOrderCheck = {
+    lines: Array<{
+        productId: number;
+        productName: string;
+        ordered: number;
+        received: number;
+        unitCost: number;
+        /** Delivered to customers (this order's own units), customer returns, and the net of the two. */
+        soldGross: number;
+        returned: number;
+        sold: number;
+        left: number;
+        /** Received but neither sold nor on hand: returned to the vendor, written off, or not tracked by lot. */
+        other: number;
+    }>;
+    sales: Array<{ orderId: number; orderName: string; customer: string; date: string; state: string; productName: string; qty: number; unitPrice: number; value: number }>;
+};
+
 type ProductsPerformanceOrderMargin = {
     sold: { qty: number; sales: number; cost: number; margin: number; marginPercent: number };
     stock: {
@@ -201,6 +220,7 @@ type ProductsPerformanceReport = {
     purchaseOrderDetails: ProductsPerformancePurchaseOrderDetails | null;
     /** Purchase order mode only: margin of what sold and of what is left, at this order's own cost. */
     orderMargin: ProductsPerformanceOrderMargin | null;
+    orderCheck: ProductsPerformanceOrderCheck | null;
 };
 
 type SalespersonOption = {
@@ -7968,6 +7988,7 @@ function emptyProductsPerformanceReport(startDate: string, endDate: string): Pro
         unconvertedCurrencyCodes: [],
         purchaseOrderDetails: null,
         orderMargin: null,
+        orderCheck: null,
     };
 }
 
@@ -8089,6 +8110,8 @@ export async function getProductsPerformanceReport(
     // Lots received by the selected purchase order: the stock column only counts these, so units we already had
     // before the receipt are ignored.
     let purchaseOrderLotIds: number[] = [];
+    // The stock move lines that received this order: its own units, told apart from other receipts of the same lot.
+    let purchaseOrderReceiptLines: Array<Record<string, unknown>> = [];
 
     // Each active filter narrows the product set independently; the final
     // scope is their intersection (e.g. "brand X from purchase order Y").
@@ -8162,7 +8185,7 @@ export async function getProductsPerformanceReport(
                 "stock.move.line",
                 "search_read",
                 [[["move_id.purchase_line_id.order_id", "=", purchaseOrderId], ["state", "=", "done"], ["lot_id", "!=", false]]],
-                { fields: ["lot_id"], limit: 50000 }
+                { fields: ["lot_id", "product_id", "quantity", "qty_done", "date"], limit: 50000 }
             ),
             getUserTimezone(credentials, uid),
         ]);
@@ -8182,6 +8205,7 @@ export async function getProductsPerformanceReport(
         if (endDate < startDate) {
             throw new Error(`The end date is before this purchase order was received (${startDate}).`);
         }
+        purchaseOrderReceiptLines = receiptMoveLines;
         purchaseOrderLotIds = Array.from(
             new Set(receiptMoveLines.map((line) => getRelationalId(line.lot_id)).filter((id): id is number => typeof id === "number" && id > 0))
         );
@@ -8344,30 +8368,117 @@ export async function getProductsPerformanceReport(
     const unconvertedCurrencyCodes = new Set<string>();
     const soldQtyByProductId = new Map<number, number>();
     const salesValueByProductId = new Map<number, number>();
+    // Purchase order mode: units of this order still on hand (its own batches only).
+    const purchaseOrderRemainingByProductId = new Map<number, number>();
+    const orderCheckSold = new Map<number, { gross: number; returned: number }>();
+    const orderCheckSales = new Map<string, { orderId: number; productName: string; qty: number; value: number }>();
 
     if (hasPurchaseOrder && purchaseOrderLotIds.length > 0) {
-        // Sales of exactly the units this purchase order brought in: deliveries of its lots to customers (minus
-        // customer returns of those lots), priced from the sales order line each delivery belongs to.
-        const lotMoveFields = ["move_id", "product_id", "quantity", "qty_done", "lot_id"];
-        const [deliveredLines, returnedLines] = await Promise.all([
-            searchReadAll(
-                credentials,
-                uid,
-                "stock.move.line",
-                [["lot_id", "in", purchaseOrderLotIds], ["state", "=", "done"], ["location_dest_id.usage", "=", "customer"], ["date", ">=", from], ["date", "<=", to]],
-                lotMoveFields
-            ),
-            searchReadAll(
-                credentials,
-                uid,
-                "stock.move.line",
-                [["lot_id", "in", purchaseOrderLotIds], ["state", "=", "done"], ["location_id.usage", "=", "customer"], ["date", ">=", from], ["date", "<=", to]],
-                lotMoveFields
-            ),
+        // A lot is often shared: the same lot (e.g. a year batch) of a product is received on several purchase orders.
+        // So the units of this order are told apart by first-in-first-out: every receipt of the lot becomes a batch, and
+        // each delivery to a customer uses up the oldest batches first. Only the part of a delivery that came out of THIS
+        // order's batches counts as its sale; customer returns go back to the batches they came from.
+        const lotLineFields = ["move_id", "product_id", "quantity", "qty_done", "lot_id", "date"];
+        const lotLinesWhere = (extra: unknown[]) => [["lot_id", "in", purchaseOrderLotIds], ["state", "=", "done"], ["date", "<=", to], ...extra];
+        const [inboundLines, deliveredLines, returnedLines, otherOutLines] = await Promise.all([
+            searchReadAll(credentials, uid, "stock.move.line", lotLinesWhere([["location_id.usage", "in", ["supplier", "inventory", "production"]], ["location_dest_id.usage", "=", "internal"]]), lotLineFields),
+            searchReadAll(credentials, uid, "stock.move.line", lotLinesWhere([["location_dest_id.usage", "=", "customer"]]), lotLineFields),
+            searchReadAll(credentials, uid, "stock.move.line", lotLinesWhere([["location_id.usage", "=", "customer"]]), lotLineFields),
+            searchReadAll(credentials, uid, "stock.move.line", lotLinesWhere([["location_id.usage", "=", "internal"], ["location_dest_id.usage", "in", ["supplier", "inventory", "production"]]]), lotLineFields),
         ]);
+        const lineQty = (line: Record<string, unknown>) => Number(line.quantity ?? line.qty_done ?? 0);
+        const ownReceiptLineIds = new Set(purchaseOrderReceiptLines.map((line) => Number(line.id)));
+
+        type LotEvent = { kind: "in" | "delivery" | "return" | "other"; line: Record<string, unknown>; key: string; qty: number; ownBatch: boolean };
+        const events: LotEvent[] = [];
+        const keyOf = (line: Record<string, unknown>) => `${getRelationalId(line.product_id)}|${getRelationalId(line.lot_id)}`;
+        for (const line of inboundLines) events.push({ kind: "in", line, key: keyOf(line), qty: lineQty(line), ownBatch: ownReceiptLineIds.has(Number(line.id)) });
+        // This order's own receipts always count, even if the location rules above did not list them.
+        const listedInbound = new Set(inboundLines.map((line) => Number(line.id)));
+        for (const line of purchaseOrderReceiptLines) if (!listedInbound.has(Number(line.id))) events.push({ kind: "in", line, key: keyOf(line), qty: lineQty(line), ownBatch: true });
+        for (const line of deliveredLines) events.push({ kind: "delivery", line, key: keyOf(line), qty: lineQty(line), ownBatch: false });
+        for (const line of returnedLines) events.push({ kind: "return", line, key: keyOf(line), qty: lineQty(line), ownBatch: false });
+        for (const line of otherOutLines) events.push({ kind: "other", line, key: keyOf(line), qty: lineQty(line), ownBatch: false });
+        const order = { in: 0, return: 1, delivery: 2, other: 2 } as const;
+        events.sort((a, b) => toDisplayString(a.line.date).localeCompare(toDisplayString(b.line.date)) || order[a.kind] - order[b.kind] || Number(a.line.id) - Number(b.line.id));
+
+        type Batch = { left: number; own: boolean };
+        // `openings`: units of a lot that are on the shelf but have no receipt on record (older stock): they are the
+        // oldest batch, so they are used up before this order's own units.
+        const simulate = (openings: Map<string, number>) => {
+        const batchesByKey = new Map<string, Batch[]>();
+        for (const [key, qty] of openings) batchesByKey.set(key, [{ left: qty, own: false }]);
+        const consumedByKey = new Map<string, Array<{ batch: Batch; qty: number }>>();
+        // Per customer movement inside the report period: how many of its units came from this order.
+        const ownShare: Array<{ line: Record<string, unknown>; sign: 1 | -1; ownQty: number }> = [];
+        for (const event of events) {
+            if (!(event.qty > 0)) continue;
+            const batches = batchesByKey.get(event.key) ?? [];
+            batchesByKey.set(event.key, batches);
+            if (event.kind === "in") {
+                batches.push({ left: event.qty, own: event.ownBatch });
+                continue;
+            }
+            const inPeriod = toDisplayString(event.line.date) >= from;
+            if (event.kind === "return") {
+                // A returned unit goes back into the batch it was last taken from.
+                const consumed = consumedByKey.get(event.key) ?? [];
+                let toGive = event.qty;
+                let ownBack = 0;
+                while (toGive > 1e-9 && consumed.length > 0) {
+                    const top = consumed[consumed.length - 1];
+                    const give = Math.min(toGive, top.qty);
+                    top.batch.left += give;
+                    top.qty -= give;
+                    toGive -= give;
+                    if (top.batch.own) ownBack += give;
+                    if (top.qty <= 1e-9) consumed.pop();
+                }
+                if (inPeriod && ownBack > 0) ownShare.push({ line: event.line, sign: -1, ownQty: ownBack });
+                continue;
+            }
+            let toTake = event.qty;
+            let ownTaken = 0;
+            for (const batch of batches) {
+                if (toTake <= 1e-9) break;
+                if (batch.left <= 1e-9) continue;
+                const take = Math.min(toTake, batch.left);
+                batch.left -= take;
+                toTake -= take;
+                if (batch.own) ownTaken += take;
+                if (event.kind === "delivery") {
+                    const consumed = consumedByKey.get(event.key) ?? [];
+                    consumed.push({ batch, qty: take });
+                    consumedByKey.set(event.key, consumed);
+                }
+            }
+            if (event.kind === "delivery" && inPeriod && ownTaken > 0) ownShare.push({ line: event.line, sign: 1, ownQty: ownTaken });
+        }
+        return { ownShare, batchesByKey };
+        };
+        let simulated = simulate(new Map());
+        if (endDate >= todayStr) {
+            // What is on the shelf now, per product and lot: any surplus over the recorded receipts is older stock.
+            const shelf = await searchReadAll(credentials, uid, "stock.quant", [["lot_id", "in", purchaseOrderLotIds], ["location_id.usage", "=", "internal"], ["quantity", ">", 0]], ["product_id", "lot_id", "quantity"]);
+            const onShelf = new Map<string, number>();
+            for (const quant of shelf) onShelf.set(keyOf(quant), (onShelf.get(keyOf(quant)) ?? 0) + Number(quant.quantity ?? 0));
+            const openings = new Map<string, number>();
+            for (const [key, quantity] of onShelf) {
+                const tracked = (simulated.batchesByKey.get(key) ?? []).reduce((sum, batch) => sum + batch.left, 0);
+                if (quantity - tracked > 1e-6) openings.set(key, quantity - tracked);
+            }
+            if (openings.size > 0) simulated = simulate(openings);
+        }
+        const { ownShare, batchesByKey } = simulated;
+        // What is left of this order's own units, per product (after every movement up to the end date).
+        for (const [key, batches] of batchesByKey) {
+            const left = batches.filter((batch) => batch.own).reduce((sum, batch) => sum + batch.left, 0);
+            const productKey = Number(key.split("|")[0]);
+            if (left > 1e-9) purchaseOrderRemainingByProductId.set(productKey, (purchaseOrderRemainingByProductId.get(productKey) ?? 0) + left);
+        }
 
         const moveIds = Array.from(
-            new Set([...deliveredLines, ...returnedLines].map((line) => getRelationalId(line.move_id)).filter((id): id is number => typeof id === "number" && id > 0))
+            new Set(ownShare.map((entry) => getRelationalId(entry.line.move_id)).filter((id): id is number => typeof id === "number" && id > 0))
         );
         const moves = moveIds.length
             ? await executeKw<Array<Record<string, unknown>>>(credentials, uid, "stock.move", "read", [moveIds], { fields: ["sale_line_id"] })
@@ -8381,35 +8492,40 @@ export async function getProductsPerformanceReport(
         const saleLineIds = Array.from(new Set(saleLineIdByMoveId.values()));
         const saleLineRecords = saleLineIds.length
             ? await executeKw<Array<Record<string, unknown>>>(credentials, uid, "sale.order.line", "read", [saleLineIds], {
-                  fields: ["product_uom_qty", "price_subtotal", "currency_id"],
+                  fields: ["product_uom_qty", "price_subtotal", "currency_id", "order_id", "product_id"],
               })
             : [];
         const saleLineById = new Map(saleLineRecords.map((line) => [Number(line.id), line]));
         await ensureCurrencyMultipliers(saleLineRecords.map((line) => getRelationalId(line.currency_id)));
 
-        const addSales = (lines: Array<Record<string, unknown>>, sign: 1 | -1) => {
-            for (const line of lines) {
-                const id = getRelationalId(line.product_id);
-                const saleLineId = saleLineIdByMoveId.get(getRelationalId(line.move_id) ?? 0);
-                const saleLine = saleLineId ? saleLineById.get(saleLineId) : undefined;
-                if (!id || !saleLine) continue;
+        for (const { line, sign, ownQty } of ownShare) {
+            const id = getRelationalId(line.product_id);
+            const saleLineId = saleLineIdByMoveId.get(getRelationalId(line.move_id) ?? 0);
+            const saleLine = saleLineId ? saleLineById.get(saleLineId) : undefined;
+            if (!id || !saleLine) continue;
 
-                const qty = Number(line.quantity ?? line.qty_done ?? 0);
-                soldQtyByProductId.set(id, (soldQtyByProductId.get(id) ?? 0) + sign * qty);
+            soldQtyByProductId.set(id, (soldQtyByProductId.get(id) ?? 0) + sign * ownQty);
+            const checkSold = orderCheckSold.get(id) ?? { gross: 0, returned: 0 };
+            if (sign === 1) checkSold.gross += ownQty;
+            else checkSold.returned += ownQty;
+            orderCheckSold.set(id, checkSold);
 
-                const currencyId = getRelationalId(saleLine.currency_id);
-                const multiplier = currencyId ? multiplierByCurrencyId.get(currencyId) : undefined;
-                if (multiplier === undefined) {
-                    if (currencyId) unconvertedCurrencyCodes.add(getRelationalName(saleLine.currency_id) || "?");
-                    continue;
-                }
-                const orderedQty = Number(saleLine.product_uom_qty ?? 0);
-                const unitPrice = orderedQty > 0 ? Number(saleLine.price_subtotal ?? 0) / orderedQty : 0;
-                salesValueByProductId.set(id, (salesValueByProductId.get(id) ?? 0) + sign * qty * unitPrice * multiplier);
+            const currencyId = getRelationalId(saleLine.currency_id);
+            const multiplier = currencyId ? multiplierByCurrencyId.get(currencyId) : undefined;
+            const saleOrderId = getRelationalId(saleLine.order_id) ?? 0;
+            const orderedQty = Number(saleLine.product_uom_qty ?? 0);
+            const unitPrice = orderedQty > 0 ? Number(saleLine.price_subtotal ?? 0) / orderedQty : 0;
+            const checkKey = `${saleOrderId}|${id}`;
+            const checkSale = orderCheckSales.get(checkKey) ?? { orderId: saleOrderId, productName: getRelationalName(saleLine.product_id) || getRelationalName(line.product_id), qty: 0, value: 0 };
+            checkSale.qty += sign * ownQty;
+            checkSale.value += multiplier === undefined ? 0 : sign * ownQty * unitPrice * multiplier;
+            orderCheckSales.set(checkKey, checkSale);
+            if (multiplier === undefined) {
+                if (currencyId) unconvertedCurrencyCodes.add(getRelationalName(saleLine.currency_id) || "?");
+                continue;
             }
-        };
-        addSales(deliveredLines, 1);
-        addSales(returnedLines, -1);
+            salesValueByProductId.set(id, (salesValueByProductId.get(id) ?? 0) + sign * ownQty * unitPrice * multiplier);
+        }
     } else if (dateBasis === "transaction") {
         // Same "product"-only display_type filter as margin analytics:
         // Anglo-Saxon COGS contra-lines get posted on the invoice's own
@@ -8718,12 +8834,20 @@ export async function getProductsPerformanceReport(
             const purchaseValue = Number((purchaseValueByProductId.get(id) ?? 0).toFixed(2));
             const averagePurchasePrice = purchasedQty > 0 ? Number((purchaseValue / purchasedQty).toFixed(2)) : 0;
 
-            const stockByWarehouse = Array.from(stockByProductId.get(id)?.entries() ?? [])
-                .map(([warehouseId, value]) => ({
-                    warehouseId,
-                    warehouseName: value.warehouseName,
-                    quantity: Number(value.quantity.toFixed(2)),
-                }))
+            const lotStockByWarehouse = Array.from(stockByProductId.get(id)?.entries() ?? []).map(([warehouseId, value]) => ({
+                warehouseId,
+                warehouseName: value.warehouseName,
+                quantity: Number(value.quantity.toFixed(2)),
+            }));
+            const lotOnHand = lotStockByWarehouse.reduce((sum, warehouse) => sum + warehouse.quantity, 0);
+            // Purchase order mode: the lot's shelf also holds units of other orders, so only this order's share counts
+            // (what is left of its own batches), spread over the warehouses in proportion to where the lot sits.
+            const ownLeft = purchaseOrderRemainingByProductId.get(id) ?? 0;
+            const stockByWarehouse = (hasPurchaseOrder
+                ? lotStockByWarehouse.map((warehouse) => ({ ...warehouse, quantity: Number((lotOnHand > 0 ? (warehouse.quantity / lotOnHand) * Math.min(ownLeft, lotOnHand) : 0).toFixed(2)) }))
+                : lotStockByWarehouse
+            )
+                .filter((warehouse) => !hasPurchaseOrder || warehouse.quantity > 0)
                 .sort((a, b) => b.quantity - a.quantity);
 
             const totalStock = Number(
@@ -8813,6 +8937,59 @@ export async function getProductsPerformanceReport(
           })()
         : null;
 
+    let orderCheck: ProductsPerformanceOrderCheck | null = null;
+    if (hasPurchaseOrder) {
+        const poLineRecords = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "purchase.order.line", "search_read", [[["order_id", "=", purchaseOrderId], ["display_type", "=", false]]], {
+            fields: ["product_id", "product_qty"],
+            limit: 5000,
+        }).catch(() => [] as Array<Record<string, unknown>>);
+        const orderedByProduct = new Map<number, number>();
+        for (const line of poLineRecords) {
+            const id = getRelationalId(line.product_id);
+            if (id) orderedByProduct.set(id, (orderedByProduct.get(id) ?? 0) + Number(line.product_qty ?? 0));
+        }
+        const saleOrderIds = Array.from(new Set(Array.from(orderCheckSales.values()).map((sale) => sale.orderId).filter((id) => id > 0)));
+        const saleOrders = saleOrderIds.length
+            ? await executeKw<Array<Record<string, unknown>>>(credentials, uid, "sale.order", "read", [saleOrderIds], { fields: ["name", "partner_id", "date_order", "state"] }).catch(() => [] as Array<Record<string, unknown>>)
+            : [];
+        const saleOrderById = new Map(saleOrders.map((order) => [Number(order.id), order]));
+        orderCheck = {
+            lines: rows.map((row) => {
+                const checkSold = orderCheckSold.get(row.productId) ?? { gross: 0, returned: 0 };
+                const received = row.purchasedQty;
+                return {
+                    productId: row.productId,
+                    productName: row.productName,
+                    ordered: Number((orderedByProduct.get(row.productId) ?? 0).toFixed(2)),
+                    received,
+                    unitCost: row.unitCost ?? 0,
+                    soldGross: Number(checkSold.gross.toFixed(2)),
+                    returned: Number(checkSold.returned.toFixed(2)),
+                    sold: row.soldQty,
+                    left: row.totalStock,
+                    other: Number((received - row.soldQty - row.totalStock).toFixed(2)),
+                };
+            }),
+            sales: Array.from(orderCheckSales.values())
+                .filter((sale) => Math.abs(sale.qty) > 1e-9)
+                .map((sale) => {
+                    const order = saleOrderById.get(sale.orderId);
+                    return {
+                        orderId: sale.orderId,
+                        orderName: toDisplayString(order?.name) || `Order #${sale.orderId}`,
+                        customer: getRelationalName(order?.partner_id),
+                        date: toDisplayString(order?.date_order),
+                        state: toDisplayString(order?.state),
+                        productName: sale.productName,
+                        qty: Number(sale.qty.toFixed(2)),
+                        unitPrice: sale.qty !== 0 ? Number((sale.value / sale.qty).toFixed(2)) : 0,
+                        value: Number(sale.value.toFixed(2)),
+                    };
+                })
+                .sort((a, b) => b.date.localeCompare(a.date) || a.orderName.localeCompare(b.orderName)),
+        };
+    }
+
     return {
         startDate,
         endDate,
@@ -8830,6 +9007,7 @@ export async function getProductsPerformanceReport(
         unconvertedCurrencyCodes: Array.from(unconvertedCurrencyCodes),
         purchaseOrderDetails,
         orderMargin,
+        orderCheck,
     };
 }
 

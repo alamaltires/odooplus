@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight, Download, Search, TrendingUp, X } from "luci
 import { useAuth } from "@/lib/auth-context";
 import { Select2 } from "@/components/select2";
 import { resolveExactNameMatch } from "@/lib/combobox-match";
+import { PurchaseOrderCheckModal } from "@/components/po-check-modal";
 import { writeWorkbook } from "@/lib/client-activity";
 import {
     getProductBrands,
@@ -73,6 +74,11 @@ type ReportRow = {
     stockMargin?: number | null;
 };
 
+type OrderCheck = {
+    lines: Array<{ productId: number; productName: string; ordered: number; received: number; unitCost: number; soldGross: number; returned: number; sold: number; left: number; other: number }>;
+    sales: Array<{ orderId: number; orderName: string; customer: string; date: string; state: string; productName: string; qty: number; unitPrice: number; value: number }>;
+};
+
 type OrderMargin = {
     sold: { qty: number; sales: number; cost: number; margin: number; marginPercent: number };
     stock: { qty: number; cost: number; pricedQty: number; pricedCost: number; sellValue: number; margin: number; marginPercent: number; unpricedQty: number; unpricedCost: number };
@@ -98,6 +104,7 @@ type Report = {
     unconvertedCurrencyCodes: string[];
     purchaseOrderDetails: PurchaseOrderDetails | null;
     orderMargin: OrderMargin | null;
+    orderCheck: OrderCheck | null;
 };
 
 type SortColumn =
@@ -233,6 +240,7 @@ export default function ProductsPerformancePage() {
     const [productOffset, setProductOffset] = useState(0);
     const [productHasMore, setProductHasMore] = useState(false);
     const [selectedProducts, setSelectedProducts] = useState<ProductOption[]>([]);
+    const [poCheckOpen, setPoCheckOpen] = useState(false);
 
     const [startDate, setStartDate] = useState(() => {
         const now = new Date();
@@ -1543,7 +1551,7 @@ export default function ProductsPerformancePage() {
                         return (
                             <div className="space-y-3">
                                 <p className="text-sm text-(--ink-soft)">
-                                    {report.purchaseOrderDetails.name}, {report.startDate} → {report.endDate}. Everything is measured at this order&apos;s own cost per unit. Other purchases of the same products are not mixed in.
+                                    {report.purchaseOrderDetails.name}, {report.startDate} → {report.endDate}. Everything is measured at this order&apos;s own cost per unit. Other purchases of the same products are not mixed in: when a lot is shared with other orders, its sales are split first-in-first-out, so this order never shows more sold than it bought.
                                 </p>
                                 <div className="grid gap-4 lg:grid-cols-2">
                                     <div className={`rounded-2xl border p-5 ${tone(sold.margin)}`}>
@@ -1590,6 +1598,41 @@ export default function ProductsPerformancePage() {
                                         ) : null}
                                     </div>
                                 </div>
+                                {(() => {
+                                    const left = report.rows.filter((row) => row.totalStock > 0.005).sort((a, b) => (b.stockCost ?? 0) - (a.stockCost ?? 0));
+                                    if (left.length === 0) return null;
+                                    return (
+                                        <div className="overflow-x-auto rounded-2xl border border-(--line) bg-(--card)">
+                                            <p className="px-5 pt-4 text-sm font-medium">Remaining stock by product ({left.length})</p>
+                                            <table className="mt-2 min-w-full border-collapse text-left text-sm">
+                                                <thead className="bg-(--chip) text-xs text-(--ink-soft)">
+                                                    <tr>
+                                                        <th className="px-4 py-2 font-medium">Product</th>
+                                                        <th className="px-4 py-2 text-right font-medium">Left</th>
+                                                        <th className="px-4 py-2 text-right font-medium">Unit cost</th>
+                                                        <th className="px-4 py-2 text-right font-medium">Cost of remaining</th>
+                                                        <th className="px-4 py-2 text-right font-medium">Sold price (avg)</th>
+                                                        <th className="px-4 py-2 text-right font-medium">Margin on remaining</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {left.map((row) => (
+                                                        <tr key={row.productId} className="border-t border-(--line)/70">
+                                                            <td className="px-4 py-2 font-medium">{row.productName}</td>
+                                                            <td className="px-4 py-2 text-right tabular-nums">{formatNumber(row.totalStock)}</td>
+                                                            <td className="px-4 py-2 text-right tabular-nums">{formatCurrency(row.unitCost ?? 0, code)}</td>
+                                                            <td className="px-4 py-2 text-right tabular-nums">{formatCurrency(row.stockCost ?? 0, code)}</td>
+                                                            <td className="px-4 py-2 text-right tabular-nums">{row.soldQty > 0 ? formatCurrency(row.averageSellingPrice, code) : <span className="text-(--ink-soft)">no sale yet</span>}</td>
+                                                            <td className={`px-4 py-2 text-right font-medium tabular-nums ${row.stockMargin === null || row.stockMargin === undefined ? "text-(--ink-soft)" : row.stockMargin >= 0 ? "text-emerald-700" : "text-red-700"}`}>
+                                                                {row.stockMargin === null || row.stockMargin === undefined ? "not priced yet" : signed(row.stockMargin)}
+                                                            </td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    );
+                                })()}
                             </div>
                         );
                     })() : null}
@@ -1599,6 +1642,26 @@ export default function ProductsPerformancePage() {
                             No exchange rate is configured for {report.unconvertedCurrencyCodes.join(", ")} at your
                             home company — sales in those currencies are excluded from the sales value above.
                         </p>
+                    ) : null}
+
+                    {report.purchaseOrderDetails && report.orderCheck ? (
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-(--line) bg-(--card) p-5">
+                            <p className="text-sm text-(--ink-soft)">Check what {report.purchaseOrderDetails.name} bought against what sold, and open the sales orders behind it.</p>
+                            <button type="button" onClick={() => setPoCheckOpen(true)} className="rounded-xl bg-(--brand) px-4 py-2 text-sm font-semibold text-white">
+                                Open purchase order check
+                            </button>
+                        </div>
+                    ) : null}
+
+                    {poCheckOpen && report.purchaseOrderDetails && report.orderCheck ? (
+                        <PurchaseOrderCheckModal
+                            poName={report.purchaseOrderDetails.name}
+                            currency={report.currencyCode}
+                            startDate={report.startDate}
+                            endDate={report.endDate}
+                            check={report.orderCheck}
+                            onClose={() => setPoCheckOpen(false)}
+                        />
                     ) : null}
 
                     {report.purchaseOrderDetails ? (

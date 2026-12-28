@@ -5,7 +5,7 @@ import { ArrowDown, ArrowUp, ChevronsUpDown, FileText, Lock, LockOpen, Pencil, S
 import { useRouter } from "next/navigation";
 import { handOffToCart } from "@/lib/cart-handoff";
 import { useAuth } from "@/lib/auth-context";
-import { confirmMyOrder, getMyDocuments, getMyInvoiceDetails, getMyOrderDetails, getQuotationForCart, type MyDocumentRow, type MyInvoiceDetails, type MyOrderDetails } from "@/lib/client-odoo";
+import { confirmMyOrder, getFollowupOrderDetails, getMyDocuments, getMyInvoiceDetails, getMyOrderDetails, getQuotationForCart, type MyDocumentRow, type MyInvoiceDetails, type MyOrderDetails } from "@/lib/client-odoo";
 
 const PAGE_SIZE = 30;
 // While grouping, more rows are loaded at once so the groups are not cut at the page edge.
@@ -371,8 +371,11 @@ export function OrderModal({
     others = [],
     onSwitch,
     onShowInvoices,
+    anyOrder = false,
 }: {
     order: { id: number; name: string };
+    /** Opens any order the user may see (like the Customer Followup Report), not only their own. */
+    anyOrder?: boolean;
     onClose: () => void;
     /** Shows a Confirm button while the order is still a quotation. */
     canConfirm?: boolean;
@@ -395,7 +398,7 @@ export function OrderModal({
 
     useEffect(() => {
         let cancelled = false;
-        getMyOrderDetails(order.id)
+        (anyOrder ? getFollowupOrderDetails(order.id) : getMyOrderDetails(order.id))
             .then((result) => {
                 if (!cancelled) setData(result.order);
             })
@@ -405,7 +408,7 @@ export function OrderModal({
         return () => {
             cancelled = true;
         };
-    }, [order.id]);
+    }, [order.id, anyOrder]);
 
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
