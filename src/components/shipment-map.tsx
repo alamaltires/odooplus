@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import "leaflet/dist/leaflet.css";
 import { pointAlong, type LatLng } from "@/lib/shipment-route";
+import { useI18n } from "@/lib/i18n/provider";
 
 export type MapShipment = {
     blNumber: string;
@@ -59,6 +60,7 @@ export function ShipmentMap({
     /** Changing `n` flies to that shipment and opens its popup. */
     focus?: { blNumber: string; n: number } | null;
 }) {
+    const { t } = useI18n();
     const containerRef = useRef<HTMLDivElement>(null);
     const mapRef = useRef<{ flyTo: (at: LatLng, zoom: number) => void } | null>(null);
     const markersRef = useRef<Map<string, { getLatLng: () => { lat: number; lng: number }; openPopup: () => void }>>(new Map());
@@ -131,12 +133,12 @@ export function ShipmentMap({
                 marker.bindPopup(
                     `<div style="min-width:190px"><strong>${escapeHtml(shipment.title)}</strong><br/>` +
                         `<span style="color:#64748b">${escapeHtml(shipment.vendor)}</span><br/>` +
-                        `B/L ${escapeHtml(shipment.blNumber)}${shipment.carrier ? ` · ${escapeHtml(shipment.carrier)}` : ""}<br/>` +
-                        `${shipment.vessel ? `Vessel ${escapeHtml(shipment.vessel)}<br/>` : ""}` +
+                        `${escapeHtml(t("smap.bl"))} ${escapeHtml(shipment.blNumber)}${shipment.carrier ? ` · ${escapeHtml(shipment.carrier)}` : ""}<br/>` +
+                        `${shipment.vessel ? `${escapeHtml(t("smap.vessel"))} ${escapeHtml(shipment.vessel)}<br/>` : ""}` +
                         `${escapeHtml(shipment.origin)} → ${escapeHtml(shipment.destination)}<br/>` +
                         `${escapeHtml(shipment.etaText)}<br/>` +
                         `<span style="color:#64748b">${escapeHtml(shipment.positionNote)}</span><br/>` +
-                        `<a href="#" onclick="window.dispatchEvent(new CustomEvent('shipmap-open',{detail:${JSON.stringify(shipment.blNumber)}}));return false;">Show in list</a>` +
+                        `<a href="#" onclick="window.dispatchEvent(new CustomEvent('shipmap-open',{detail:${JSON.stringify(shipment.blNumber)}}));return false;">${escapeHtml(t("smap.showInList"))}</a>` +
                         (vesselUrl ? ` · <a href="${vesselUrl}" target="_blank" rel="noopener noreferrer">VesselFinder</a>` : "") +
                         `</div>`
                 );
@@ -178,7 +180,7 @@ export function ShipmentMap({
             cancelled = true;
             cleanup?.();
         };
-    }, [shipments]);
+    }, [shipments, t]);
 
     // Fly to the focused shipment once it is on the map (it may only appear after
     // the map is rebuilt, e.g. after "Only this shipment"), once per request.
@@ -204,7 +206,7 @@ export function ShipmentMap({
     return (
         <>
             <style>{CSS}</style>
-            <div ref={containerRef} className="h-[34rem] w-full overflow-hidden rounded-2xl border border-(--line)" role="region" aria-label="Shipments map" />
+            <div ref={containerRef} className="h-[34rem] w-full overflow-hidden rounded-2xl border border-(--line)" role="region" aria-label={t("smap.shipmentsMap")} />
         </>
     );
 }

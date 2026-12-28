@@ -2,6 +2,7 @@
 
 import { KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronsUpDown, Loader2, Search } from "lucide-react";
+import { useI18n } from "@/lib/i18n/provider";
 
 export type Select2Option = {
     value: string;
@@ -33,12 +34,12 @@ export function Select2({
     value,
     onChange,
     options,
-    placeholder = "Select...",
-    searchPlaceholder = "Type to search...",
+    placeholder,
+    searchPlaceholder,
     loading = false,
-    loadingText = "Loading...",
-    emptyText = "No options found.",
-    noMatchText = "No matches found.",
+    loadingText,
+    emptyText: emptyTextProp,
+    noMatchText: noMatchTextProp,
     disabled = false,
     className,
 }: {
@@ -54,6 +55,12 @@ export function Select2({
     disabled?: boolean;
     className?: string;
 }) {
+    const { t } = useI18n();
+    const placeholderText = placeholder ?? t("select.placeholder");
+    const searchPlaceholderText = searchPlaceholder ?? t("select.search");
+    const loadingLabel = loadingText ?? t("common.loading");
+    const emptyText = emptyTextProp ?? t("select.empty");
+    const noMatchText = noMatchTextProp ?? t("select.noMatch");
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState("");
     const [highlightedIndex, setHighlightedIndex] = useState(0);
@@ -145,8 +152,8 @@ export function Select2({
     }
 
     const closedLabel = loading
-        ? loadingText
-        : (selectedOption?.label ?? (options.length === 0 ? emptyText : placeholder));
+        ? loadingLabel
+        : (selectedOption?.label ?? (options.length === 0 ? emptyText : placeholderText));
 
     return (
         <div ref={containerRef} className={`relative ${className ?? ""}`}>
@@ -156,7 +163,7 @@ export function Select2({
                 disabled={disabled || loading}
                 aria-haspopup="listbox"
                 aria-expanded={open}
-                className={`flex w-full items-center justify-between gap-2 rounded-xl border border-(--line) bg-white px-4 py-2.5 text-left text-sm transition disabled:cursor-not-allowed disabled:opacity-60 ${open ? "ring-2 ring-(--brand-soft)" : ""
+                className={`flex w-full items-center justify-between gap-2 rounded-xl border border-(--line) bg-white px-4 py-2.5 text-start text-sm transition disabled:cursor-not-allowed disabled:opacity-60 ${open ? "ring-2 ring-(--brand-soft)" : ""
                     }`}
             >
                 <span className={`truncate ${selectedOption ? "text-(--ink)" : "text-(--ink-soft)"}`}>{closedLabel}</span>
@@ -171,7 +178,7 @@ export function Select2({
                 <div className="absolute z-30 mt-2 w-full overflow-hidden rounded-xl border border-(--line) bg-white shadow-lg">
                     <div className="relative border-b border-(--line) p-2">
                         <Search
-                            className="pointer-events-none absolute left-5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-(--ink-soft)"
+                            className="pointer-events-none absolute start-5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-(--ink-soft)"
                             aria-hidden="true"
                         />
                         <input
@@ -179,8 +186,8 @@ export function Select2({
                             value={query}
                             onChange={(event) => setQuery(event.target.value)}
                             onKeyDown={onKeyDown}
-                            placeholder={searchPlaceholder}
-                            className="w-full rounded-lg border border-(--line) bg-white py-1.5 pl-8 pr-3 text-sm focus:outline-none"
+                            placeholder={searchPlaceholderText}
+                            className="w-full rounded-lg border border-(--line) bg-white py-1.5 ps-8 pe-3 text-sm focus:outline-none"
                         />
                     </div>
                     <ul role="listbox" className="max-h-64 overflow-x-hidden overflow-y-auto p-1">
@@ -204,7 +211,7 @@ export function Select2({
                                             event.preventDefault();
                                             selectOption(option);
                                         }}
-                                        className={`flex w-full min-w-0 flex-col items-start rounded-lg px-3 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-40 ${index === highlightedIndex ? "bg-(--chip)" : ""
+                                        className={`flex w-full min-w-0 flex-col items-start rounded-lg px-3 py-2 text-start text-sm disabled:cursor-not-allowed disabled:opacity-40 ${index === highlightedIndex ? "bg-(--chip)" : ""
                                             } ${option.value === value ? "font-medium text-(--brand)" : ""}`}
                                     >
                                         <span className="w-full min-w-0 break-words">{option.label}</span>
@@ -216,9 +223,7 @@ export function Select2({
                             ))
                         )}
                         {truncatedCount > 0 ? (
-                            <li className="px-3 py-2 text-center text-xs text-(--ink-soft)">
-                                Showing {visibleOptions.length} of {filteredOptions.length} — keep typing to narrow down.
-                            </li>
+                            <li className="px-3 py-2 text-center text-xs text-(--ink-soft)">{t("rx.componentsselecttsx226", { p1: visibleOptions.length, p2: filteredOptions.length })}</li>
                         ) : null}
                     </ul>
                 </div>

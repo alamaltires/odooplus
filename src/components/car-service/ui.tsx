@@ -1,6 +1,22 @@
 "use client";
 
 import { Minus, Plus } from "lucide-react";
+import { useI18n } from "@/lib/i18n/provider";
+import type { MessageKey } from "@/lib/i18n/messages/en";
+import type { JobStatus } from "@/lib/car-service-types";
+
+/** Money with two decimals in the active language (Western digits). */
+export function useMoney() {
+    const { formatNumber } = useI18n();
+    return (value: number) => formatNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+export const STATUS_KEYS: Record<JobStatus, MessageKey> = {
+    open: "cs.status.open",
+    in_progress: "cs.status.in_progress",
+    completed: "cs.status.completed",
+    cancelled: "cs.status.cancelled",
+};
 
 export const inputClass =
     "h-14 w-full rounded-xl border border-(--line) bg-white px-4 text-base outline-none focus:border-(--brand) disabled:bg-(--chip)";
@@ -17,13 +33,14 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 
 /** Big +/- counter for quantities: easy to hit with a thumb. */
 export function QtyStepper({ value, onChange, min = 1 }: { value: number; onChange: (next: number) => void; min?: number }) {
+    const { t } = useI18n();
     return (
         <div className="inline-flex items-center overflow-hidden rounded-xl border border-(--line) bg-white">
-            <button type="button" aria-label="Less" onClick={() => onChange(Math.max(min, value - 1))} className="flex h-12 w-12 items-center justify-center active:bg-(--chip)">
+            <button type="button" aria-label={t("cs.less")} onClick={() => onChange(Math.max(min, value - 1))} className="flex h-12 w-12 items-center justify-center active:bg-(--chip)">
                 <Minus className="h-5 w-5" aria-hidden="true" />
             </button>
             <span className="min-w-10 text-center text-base font-semibold tabular-nums">{value}</span>
-            <button type="button" aria-label="More" onClick={() => onChange(value + 1)} className="flex h-12 w-12 items-center justify-center active:bg-(--chip)">
+            <button type="button" aria-label={t("cs.more")} onClick={() => onChange(value + 1)} className="flex h-12 w-12 items-center justify-center active:bg-(--chip)">
                 <Plus className="h-5 w-5" aria-hidden="true" />
             </button>
         </div>
@@ -31,6 +48,7 @@ export function QtyStepper({ value, onChange, min = 1 }: { value: number; onChan
 }
 
 export function PriceInput({ value, onChange }: { value: number; onChange: (next: number) => void }) {
+    const { t } = useI18n();
     return (
         <div className="flex h-12 w-28 items-center rounded-xl border border-(--line) bg-white px-3">
             <input
@@ -41,10 +59,10 @@ export function PriceInput({ value, onChange }: { value: number; onChange: (next
                 value={Number.isFinite(value) ? value : 0}
                 onChange={(event) => onChange(Math.max(0, Number(event.target.value) || 0))}
                 onFocus={(event) => event.target.select()}
-                aria-label="Price"
-                className="w-full bg-transparent text-right text-base tabular-nums outline-none"
+                aria-label={t("cs.price")}
+                className="w-full bg-transparent text-end text-base tabular-nums outline-none"
             />
-            <span className="ml-1 text-xs text-(--ink-soft)">AED</span>
+            <span className="ms-1 text-xs text-(--ink-soft)">{t("cs.aed")}</span>
         </div>
     );
 }

@@ -22,12 +22,13 @@ import {
     PurchaseFromBackorderRow,
     SalesOrderMatch,
 } from "@/types/odoo";
+import { tg } from "@/lib/i18n/provider";
 
 async function getAuthToken(): Promise<string> {
     const auth = getAuth();
     const user = auth.currentUser;
     if (!user) {
-        throw new Error("User not authenticated");
+        throw new Error(tg("err.notAuthenticated"));
     }
 
     return user.getIdToken();
@@ -53,7 +54,7 @@ async function post<T>(path: string, body: Record<string, unknown>, method: "POS
 
     const data = (await response.json()) as T & { error?: string };
     if (!response.ok || data.error) {
-        throw new Error(data.error ?? "Request failed");
+        throw new Error(data.error ?? tg("err.requestFailed"));
     }
 
     return data;
@@ -130,7 +131,7 @@ export async function getPurchaseFromBackorderReport() {
     };
 
     if (!response.ok || data.error) {
-        throw new Error(data.error ?? "Failed to load purchase-from-backorder report.");
+        throw new Error(data.error ?? tg("err.failedLoad"));
     }
 
     return {
@@ -309,7 +310,7 @@ export async function getSystemOdooSettings() {
 
     const data = (await response.json()) as { settings: { url: string; db: string } | null; sandbox?: { url: string; db: string } | null; error?: string };
     if (!response.ok || data.error) {
-        throw new Error(data.error ?? "Failed to load system settings");
+        throw new Error(data.error ?? tg("err.failedLoad"));
     }
 
     return data;
@@ -739,7 +740,7 @@ export async function listProductRequests() {
 
     const data = (await response.json()) as { requests: ProductRequest[]; error?: string };
     if (!response.ok || data.error) {
-        throw new Error(data.error ?? "Failed to load product requests");
+        throw new Error(data.error ?? tg("err.failedLoad"));
     }
 
     return data;
@@ -758,7 +759,7 @@ async function authorizedFetch(path: string, init: RequestInit) {
 
     const data = (await response.json()) as { error?: string } & Record<string, unknown>;
     if (!response.ok || data.error) {
-        throw new Error(data.error ?? "Request failed");
+        throw new Error(data.error ?? tg("err.requestFailed"));
     }
 
     return data;
@@ -1042,7 +1043,7 @@ export async function exportPoTrackingExcel(rows: PoTrackingExportRow[]): Promis
     });
     if (!response.ok) {
         const data = (await response.json().catch(() => ({}))) as { error?: string };
-        throw new Error(data.error ?? "Failed to build the Excel file");
+        throw new Error(data.error ?? tg("err.excelBuild"));
     }
     return response.blob();
 }
@@ -1063,7 +1064,7 @@ export async function getPoTrackingPasswordStatus() {
     const token = await getAuthToken();
     const response = await fetch("/api/system-settings/po-tracking-password", { headers: { Authorization: `Bearer ${token}` } });
     const data = (await response.json()) as { isSet?: boolean; error?: string };
-    if (!response.ok || data.error) throw new Error(data.error ?? "Failed to load");
+    if (!response.ok || data.error) throw new Error(data.error ?? tg("err.failedLoad"));
     return Boolean(data.isSet);
 }
 
@@ -1504,7 +1505,7 @@ export async function transcribeVoice(audio: Blob): Promise<string> {
         body: form,
     });
     const data = (await response.json()) as { text?: string; error?: string };
-    if (!response.ok || data.error) throw new Error(data.error ?? "Transcription failed");
+    if (!response.ok || data.error) throw new Error(data.error ?? tg("err.transcription"));
     return data.text ?? "";
 }
 
@@ -1517,7 +1518,7 @@ export async function fetchSpeechAudio(text: string): Promise<Blob> {
     });
     if (!response.ok) {
         const data = (await response.json().catch(() => ({}))) as { error?: string };
-        throw new Error(data.error ?? "Speech failed");
+        throw new Error(data.error ?? tg("err.speech"));
     }
     return response.blob();
 }

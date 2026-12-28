@@ -10,6 +10,8 @@ import { CustomerFollowupReport } from "@/components/customer-followup-report";
 import type { OdooCustomerActivityOrder, OdooCustomerActivityReport, OdooCustomerOption } from "@/types/odoo";
 import { getDisplayCurrency } from "@/lib/display-currency";
 import { writeWorkbook } from "@/lib/client-activity";
+import { useI18n } from "@/lib/i18n/provider";
+import { fmtDate } from "@/lib/i18n/format";
 
 function todayISO() {
     return new Date().toISOString().slice(0, 10);
@@ -33,7 +35,7 @@ function formatDate(value: string) {
     if (!value) return "-";
     const date = new Date(value.includes("T") || value.length <= 10 ? value : `${value.replace(" ", "T")}Z`);
     if (Number.isNaN(date.getTime())) return value;
-    return date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+    return fmtDate(date, { day: "numeric", month: "short", year: "numeric" });
 }
 
 function daysSince(value: string) {
@@ -59,6 +61,7 @@ function targetTone(percent: number | null) {
 const MONTHS_COLLAPSED = 6;
 
 function CustomerActivityView() {
+    const { t, tn } = useI18n();
     const [customers, setCustomers] = useState<OdooCustomerOption[]>([]);
     const [customersLoading, setCustomersLoading] = useState(true);
     const [customersError, setCustomersError] = useState<string | null>(null);
@@ -75,9 +78,9 @@ function CustomerActivityView() {
     useEffect(() => {
         getCustomers()
             .then((data) => setCustomers(data.customers))
-            .catch((loadError) => setCustomersError(loadError instanceof Error ? loadError.message : "Failed to load customers."))
+            .catch((loadError) => setCustomersError(loadError instanceof Error ? loadError.message : t("custact.failedToLoadCustomers")))
             .finally(() => setCustomersLoading(false));
-    }, []);
+    }, [t]);
 
     async function handleGenerate(event: FormEvent) {
         event.preventDefault();
@@ -90,7 +93,7 @@ function CustomerActivityView() {
             setShowAllMonths(false);
         } catch (generateError) {
             setReport(null);
-            setError(generateError instanceof Error ? generateError.message : "Failed to load customer activity.");
+            setError(generateError instanceof Error ? generateError.message : t("custact.failedToLoadCustomer"));
         } finally {
             setLoading(false);
         }
@@ -111,65 +114,65 @@ function CustomerActivityView() {
         XLSX.utils.book_append_sheet(
             workbook,
             XLSX.utils.json_to_sheet([
-                { Metric: "Customer", Value: report.customer.customerName },
-                { Metric: "Salesperson", Value: report.customer.salespersonName },
-                { Metric: "Period", Value: `${report.startDate} to ${report.endDate}` },
-                { Metric: "Customer Monthly Target", Value: report.customerMonthlyTarget },
-                { Metric: "Target for period", Value: report.totals.targetTotal },
-                { Metric: "Sales in period", Value: report.totals.totalSales },
-                { Metric: "Target achieved %", Value: report.totals.targetPercent ?? "" },
-                { Metric: "Orders", Value: report.totals.orderCount },
-                { Metric: `Net sales ex VAT (${getDisplayCurrency()})`, Value: report.totals.netSales },
-                { Metric: `Delivered revenue ex VAT (${getDisplayCurrency()})`, Value: report.totals.deliveredRevenue },
+                { [t("custact.x.metric")]: t("custact.customer"), [t("custact.x.value")]: report.customer.customerName },
+                { [t("custact.x.metric")]: t("custact.salesperson"), [t("custact.x.value")]: report.customer.salespersonName },
+                { [t("custact.x.metric")]: t("custact.x.period"), [t("custact.x.value")]: t("custact.x.periodValue", { start: report.startDate, end: report.endDate }) },
+                { [t("custact.x.metric")]: t("custact.customerMonthlyTarget"), [t("custact.x.value")]: report.customerMonthlyTarget },
+                { [t("custact.x.metric")]: t("custact.x.targetPeriod"), [t("custact.x.value")]: report.totals.targetTotal },
+                { [t("custact.x.metric")]: t("custact.salesInPeriod"), [t("custact.x.value")]: report.totals.totalSales },
+                { [t("custact.x.metric")]: t("custact.x.achievedPct"), [t("custact.x.value")]: report.totals.targetPercent ?? "" },
+                { [t("custact.x.metric")]: t("spact.orders"), [t("custact.x.value")]: report.totals.orderCount },
+                { [t("custact.x.metric")]: t("custact.x.netSales", { currency: getDisplayCurrency() }), [t("custact.x.value")]: report.totals.netSales },
+                { [t("custact.x.metric")]: t("custact.x.deliveredRev", { currency: getDisplayCurrency() }), [t("custact.x.value")]: report.totals.deliveredRevenue },
                 ...(withGp
                     ? [
-                          { Metric: `Cost of goods (${getDisplayCurrency()})`, Value: report.totals.costOfGoods },
-                          { Metric: `Gross profit (${getDisplayCurrency()})`, Value: report.totals.grossProfit },
-                          { Metric: "GP %", Value: report.totals.gpPercent ?? "" },
+                          { [t("custact.x.metric")]: t("custact.x.cogs", { currency: getDisplayCurrency() }), [t("custact.x.value")]: report.totals.costOfGoods },
+                          { [t("custact.x.metric")]: t("custact.x.gross", { currency: getDisplayCurrency() }), [t("custact.x.value")]: report.totals.grossProfit },
+                          { [t("custact.x.metric")]: t("custact.x.gpPct"), [t("custact.x.value")]: report.totals.gpPercent ?? "" },
                       ]
                     : []),
-                { Metric: "Open quotations", Value: report.totals.openQuotationCount },
+                { [t("custact.x.metric")]: t("custact.openQuotations"), [t("custact.x.value")]: report.totals.openQuotationCount },
             ]),
-            "Summary"
+            t("custact.x.summary")
         );
         XLSX.utils.book_append_sheet(
             workbook,
             XLSX.utils.json_to_sheet(
                 report.months.map((month) => ({
-                    Month: month.label,
-                    Orders: month.orderCount,
-                    Sales: month.sales,
-                    Target: month.target,
-                    "Achieved %": month.target > 0 ? Number(((month.sales / month.target) * 100).toFixed(1)) : "",
-                    "Delivered revenue": month.deliveredRevenue,
+                    [t("custact.x.month")]: month.label,
+                    [t("spact.orders")]: month.orderCount,
+                    [t("custact.x.sales")]: month.sales,
+                    [t("custact.x.target")]: month.target,
+                    [t("custact.x.achieved")]: month.target > 0 ? Number(((month.sales / month.target) * 100).toFixed(1)) : "",
+                    [t("custact.x.deliveredRevenue")]: month.deliveredRevenue,
                     ...(withGp
                         ? {
-                              GP: month.grossProfit,
-                              "GP %": month.deliveredRevenue > 0 ? Number(((month.grossProfit / month.deliveredRevenue) * 100).toFixed(1)) : "",
+                              [t("custact.gp")]: month.grossProfit,
+                              [t("custact.x.gpPct")]: month.deliveredRevenue > 0 ? Number(((month.grossProfit / month.deliveredRevenue) * 100).toFixed(1)) : "",
                           }
                         : {}),
                 }))
             ),
-            "Monthly"
+            t("custact.x.monthly")
         );
         XLSX.utils.book_append_sheet(
             workbook,
             XLSX.utils.json_to_sheet(
                 report.orders.map((order) => ({
-                    Order: order.name,
-                    Date: formatDate(order.date),
-                    Salesperson: order.salespersonName,
-                    Amount: order.amount,
-                    "Delivered revenue (ex VAT)": order.deliveredRevenue,
+                    [t("custact.order")]: order.name,
+                    [t("custact.date")]: formatDate(order.date),
+                    [t("custact.salesperson")]: order.salespersonName,
+                    [t("custact.amount")]: order.amount,
+                    [t("custact.x.deliveredExVat")]: order.deliveredRevenue,
                     ...(withGp
                         ? {
-                              GP: order.grossProfit,
-                              "GP %": order.deliveredRevenue > 0 ? Number(((order.grossProfit / order.deliveredRevenue) * 100).toFixed(1)) : "",
+                              [t("custact.gp")]: order.grossProfit,
+                              [t("custact.x.gpPct")]: order.deliveredRevenue > 0 ? Number(((order.grossProfit / order.deliveredRevenue) * 100).toFixed(1)) : "",
                           }
                         : {}),
                 }))
             ),
-            "Orders"
+            t("custact.x.ordersSheet")
         );
         writeWorkbook(XLSX, workbook, `customer-activity-${sanitizeFileName(report.customer.customerName)}-${report.endDate}.xlsx`);
     }
@@ -180,9 +183,9 @@ function CustomerActivityView() {
         <section>
             <div className="flex items-start justify-between gap-4">
                 <div>
-                    <h1 className="font-display text-3xl">Customer Activity</h1>
+                    <h1 className="font-display text-3xl">{t("custact.customerActivity")}</h1>
                     <p className="mt-1 text-sm text-(--ink-soft)">
-                        Orders and quotations of a customer over a period, measured against their monthly target.
+                        {t("custact.ordersAndQuotationsOf")}
                     </p>
                 </div>
                 <UserSearch className="h-8 w-8 shrink-0 text-(--brand)" aria-hidden="true" />
@@ -191,7 +194,7 @@ function CustomerActivityView() {
             <form onSubmit={handleGenerate} className="mt-6 rounded-2xl border border-(--line) bg-(--card) p-5">
                 <div className="grid gap-4 lg:grid-cols-[2fr_1fr_1fr]">
                     <label className="block">
-                        <span className="mb-2 block text-sm font-medium">Customer</span>
+                        <span className="mb-2 block text-sm font-medium">{t("custact.customer")}</span>
                         <Select2
                             value={customerId}
                             onChange={setCustomerId}
@@ -201,13 +204,13 @@ function CustomerActivityView() {
                                 description: customer.salespersonName || undefined,
                             }))}
                             loading={customersLoading}
-                            loadingText="Loading customers..."
-                            placeholder="Select a customer"
-                            searchPlaceholder="Search customers..."
+                            loadingText={t("custact.loadingCustomers")}
+                            placeholder={t("custact.selectACustomer")}
+                            searchPlaceholder={t("custact.searchCustomers")}
                         />
                     </label>
                     <label className="block">
-                        <span className="mb-2 block text-sm font-medium">Start Date</span>
+                        <span className="mb-2 block text-sm font-medium">{t("custact.startDate")}</span>
                         <input
                             type="date"
                             value={startDate}
@@ -218,7 +221,7 @@ function CustomerActivityView() {
                         />
                     </label>
                     <label className="block">
-                        <span className="mb-2 block text-sm font-medium">End Date</span>
+                        <span className="mb-2 block text-sm font-medium">{t("custact.endDate")}</span>
                         <input
                             type="date"
                             value={endDate}
@@ -230,8 +233,8 @@ function CustomerActivityView() {
                     </label>
                 </div>
                 <div className="mt-4 flex flex-wrap items-center gap-3 text-xs">
-                    <span className="text-(--ink-soft)">Quick range</span>
-                    <div className="inline-flex rounded-full border border-(--line) bg-white p-1" role="group" aria-label="Quick range">
+                    <span className="text-(--ink-soft)">{t("custact.quickRange")}</span>
+                    <div className="inline-flex rounded-full border border-(--line) bg-white p-1" role="group" aria-label={t("custact.quickRange")}>
                         {[3, 6, 12, 24].map((months) => {
                             const active = endDate === todayISO() && startDate === monthsAgoISO(months);
                             return (
@@ -245,7 +248,7 @@ function CustomerActivityView() {
                                     }}
                                     className={`rounded-full px-3.5 py-1.5 font-medium transition ${active ? "bg-(--brand) text-white shadow-sm" : "text-(--ink-soft) hover:bg-(--chip)"}`}
                                 >
-                                    {months} months
+                                    {tn("custact.nMonths", months)}
                                 </button>
                             );
                         })}
@@ -257,7 +260,7 @@ function CustomerActivityView() {
                         disabled={loading || !customerId}
                         className="rounded-xl bg-(--brand) px-5 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                     >
-                        {loading ? "Loading..." : "Generate"}
+                        {loading ? t("custact.loading") : t("custact.generate")}
                     </button>
                     {customersError ? <p className="text-sm text-red-600">{customersError}</p> : null}
                 </div>
@@ -270,7 +273,7 @@ function CustomerActivityView() {
                     <div className="flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-(--line) bg-(--card) p-5">
                         <div>
                             <h2 className="font-display text-2xl">{report.customer.customerName}</h2>
-                            <p className="mt-1 text-sm text-(--ink-soft)">Salesperson: {report.customer.salespersonName || "-"}</p>
+                            <p className="mt-1 text-sm text-(--ink-soft)">{t("custact.salespersonLine", { name: report.customer.salespersonName || "-" })}</p>
                             <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm text-(--ink-soft)">
                                 {report.customer.phone ? (
                                     <span className="inline-flex items-center gap-1.5"><Phone className="h-4 w-4" />{report.customer.phone}</span>
@@ -286,9 +289,9 @@ function CustomerActivityView() {
                                 <div className="min-w-48 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-sky-950">
                                     <p className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-sky-700 uppercase">
                                         <CalendarDays className="h-4 w-4" />
-                                        Payment terms
+                                        {t("custact.paymentTerms")}
                                     </p>
-                                    <p className="mt-1 font-display text-xl">{report.paymentTerm || "Not set"}</p>
+                                    <p className="mt-1 font-display text-xl">{report.paymentTerm || t("common.notSet")}</p>
                                 </div>
                                 {report.creditLimit !== null ? (
                                     (() => {
@@ -306,7 +309,7 @@ function CustomerActivityView() {
                                             <div className={`min-w-64 rounded-2xl border px-4 py-3 ${limit > 0 ? palette.box : "border-(--line) bg-(--chip)"}`}>
                                                 <p className={`flex items-center gap-1.5 text-xs font-semibold tracking-wide uppercase ${limit > 0 ? palette.label : "text-(--ink-soft)"}`}>
                                                     <CreditCard className="h-4 w-4" />
-                                                    Credit limit
+                                                    {t("custact.creditLimit")}
                                                 </p>
                                                 <p className="mt-1 font-display text-xl">{limit > 0 ? formatCurrency(limit) : "None"}</p>
                                                 {limit > 0 && owed !== null && used !== null ? (
@@ -315,8 +318,8 @@ function CustomerActivityView() {
                                                             <div className={`h-2 rounded-full ${palette.bar}`} style={{ width: `${Math.min(100, used)}%` }} />
                                                         </div>
                                                         <p className="mt-1 text-xs">
-                                                            Owes {formatCurrency(owed)} · {formatNumber(used)}% used
-                                                            {over ? ` · over by ${formatCurrency(owed - limit)}` : ""}
+                                                            {t("custact.owes", { owed: formatCurrency(owed), used: formatNumber(used) })}
+                                                            {over ? t("custact.overBy", { value: formatCurrency(owed - limit) }) : ""}
                                                         </p>
                                                     </>
                                                 ) : null}
@@ -332,7 +335,7 @@ function CustomerActivityView() {
                                 className="inline-flex items-center gap-2 rounded-xl border border-(--line) bg-white px-4 py-2 text-sm font-medium"
                             >
                                 <FileText className="h-4 w-4" aria-hidden="true" />
-                                Customer Report
+                                {t("custact.customerReport")}
                             </Link>
                             <button
                                 type="button"
@@ -340,75 +343,74 @@ function CustomerActivityView() {
                                 className="inline-flex items-center gap-2 rounded-xl border border-(--line) bg-white px-4 py-2 text-sm font-medium"
                             >
                                 <Download className="h-4 w-4" aria-hidden="true" />
-                                Export Excel
+                                {t("custact.exportExcel")}
                             </button>
                         </div>
                     </div>
 
                     {/* Headline numbers */}
                     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                        <Metric label="Sales in period" value={formatCurrency(report.totals.totalSales)} hint={`${report.totals.orderCount} order${report.totals.orderCount === 1 ? "" : "s"}${report.totals.orderCount ? ` · avg ${formatCurrency(report.totals.averageOrderValue)}` : ""}`} />
+                        <Metric label={t("custact.salesInPeriod")} value={formatCurrency(report.totals.totalSales)} hint={`${tn("custact.orders", report.totals.orderCount)}${report.totals.orderCount ? t("custact.avg", { value: formatCurrency(report.totals.averageOrderValue) }) : ""}`} />
                         <div className="rounded-2xl border border-(--line) bg-(--card) p-4">
-                            <p className="flex items-center gap-1.5 text-xs text-(--ink-soft)"><Target className="h-3.5 w-3.5" />Customer Monthly Target</p>
-                            <p className="mt-1 font-display text-2xl">{report.customerMonthlyTarget > 0 ? formatCurrency(report.customerMonthlyTarget) : "Not set"}</p>
+                            <p className="flex items-center gap-1.5 text-xs text-(--ink-soft)"><Target className="h-3.5 w-3.5" />{t("custact.customerMonthlyTarget")}</p>
+                            <p className="mt-1 font-display text-2xl">{report.customerMonthlyTarget > 0 ? formatCurrency(report.customerMonthlyTarget) : t("custact.notSet")}</p>
                             <p className="mt-1 text-xs text-(--ink-soft)">
                                 {report.customerMonthlyTarget > 0
-                                    ? `${formatCurrency(report.totals.targetTotal)} over ${report.totals.targetMonths} month${report.totals.targetMonths === 1 ? "" : "s"}`
-                                    : "Set it on the contact in Odoo"}
+                                    ? tn("custact.overMonths", report.totals.targetMonths, { value: formatCurrency(report.totals.targetTotal) })
+                                    : t("custact.setItOnThe")}
                             </p>
                         </div>
                         <div className="rounded-2xl border border-(--line) bg-(--card) p-4">
-                            <p className="text-xs text-(--ink-soft)">Target achieved</p>
+                            <p className="text-xs text-(--ink-soft)">{t("custact.targetAchieved")}</p>
                             <p className="mt-1">
                                 <span className={`inline-block rounded-full px-3 py-1 font-display text-2xl ${tone.pill}`}>
                                     {report.totals.targetPercent === null ? "—" : `${formatNumber(report.totals.targetPercent)}%`}
                                 </span>
                             </p>
-                            <p className="mt-1 text-xs text-(--ink-soft)">Sales ÷ target for the period</p>
+                            <p className="mt-1 text-xs text-(--ink-soft)">{t("custact.salesTargetForThe")}</p>
                         </div>
                         {report.totals.costAvailable !== false ? (
                         <div className="rounded-2xl border border-(--line) bg-(--card) p-4">
-                            <p className="text-xs text-(--ink-soft)">Gross profit (GP)</p>
+                            <p className="text-xs text-(--ink-soft)">{t("custact.grossProfitGp")}</p>
                             <p className={`mt-1 font-display text-2xl ${report.totals.grossProfit < 0 ? "text-red-600" : ""}`}>
                                 {formatCurrency(report.totals.grossProfit)}
                             </p>
                             <p className="mt-1 text-xs text-(--ink-soft)">
-                                {report.totals.gpPercent === null ? "Nothing delivered yet" : (
+                                {report.totals.gpPercent === null ? t("custact.nothingDeliveredYet") : (
                                     <>
                                         <span className={`rounded-full px-2 py-0.5 font-medium ${report.totals.gpPercent < 0 ? "bg-red-100 text-red-700" : "bg-emerald-100 text-emerald-700"}`}>
                                             {formatNumber(report.totals.gpPercent)}%
                                         </span>{" "}
-                                        of {formatCurrency(report.totals.deliveredRevenue)} delivered
+                                        {t("custact.ofDelivered", { value: formatCurrency(report.totals.deliveredRevenue) })}
                                     </>
                                 )}
                             </p>
                         </div>
                         ) : null}
                         <Metric
-                            label="Last order"
-                            value={report.totals.lastSaleDate ? formatDate(report.totals.lastSaleDate) : "None"}
-                            hint={lastSaleDays === null ? "No orders in this period" : `${lastSaleDays} day${lastSaleDays === 1 ? "" : "s"} ago`}
+                            label={t("custact.lastOrder")}
+                            value={report.totals.lastSaleDate ? formatDate(report.totals.lastSaleDate) : t("custact.none")}
+                            hint={lastSaleDays === null ? t("custact.noOrdersInThis") : tn("custact.daysAgo", lastSaleDays)}
                         />
                         <Metric
-                            label="Open quotations"
+                            label={t("custact.openQuotations")}
                             value={String(report.totals.openQuotationCount)}
-                            hint={report.totals.openQuotationCount ? formatCurrency(report.totals.openQuotationValue) : "None pending"}
+                            hint={report.totals.openQuotationCount ? formatCurrency(report.totals.openQuotationValue) : t("custact.nonePending")}
                         />
-                        <Metric label="Lifetime sales" value={formatCurrency(report.totals.lifetimeSales)} hint="All confirmed orders, any date" />
+                        <Metric label={t("custact.lifetimeSales")} value={formatCurrency(report.totals.lifetimeSales)} hint={t("custact.allConfirmedOrdersAny")} />
                     </div>
 
                     {report.totals.costAvailable !== false ? (
                     <p className="-mt-2 text-xs text-(--ink-soft)">
-                        GP = delivered revenue (excluding VAT, in {getDisplayCurrency()}) minus the cost Odoo booked on those deliveries. Of {formatCurrency(report.totals.netSales)} ordered
-                        (ex VAT), {formatCurrency(report.totals.deliveredRevenue)} has been delivered so far.
+                        {t("custact.gpNote", { currency: getDisplayCurrency(), ordered: formatCurrency(report.totals.netSales), delivered: formatCurrency(report.totals.deliveredRevenue) })}
                         {report.totals.linesWithoutCost > 0
-                            ? ` ${report.totals.linesWithoutCost} delivered line${report.totals.linesWithoutCost === 1 ? " has" : "s have"} no cost recorded in Odoo, so GP is overstated by their cost.`
+                            ? tn("custact.noCost", report.totals.linesWithoutCost)
                             : ""}
                     </p>
                     ) : null}
 
                     {/* Month by month vs target */}
-                    <Panel icon={<CalendarDays className="h-5 w-5" />} title="Month by month vs target">
+                    <Panel icon={<CalendarDays className="h-5 w-5" />} title={t("custact.monthByMonthVs")}>
                         <div className="space-y-3">
                             {(showAllMonths ? report.months : report.months.slice(-MONTHS_COLLAPSED)).map((month) => {
                                 const percent = month.target > 0 ? (month.sales / month.target) * 100 : null;
@@ -419,14 +421,14 @@ function CustomerActivityView() {
                                             <span className="font-medium">{month.label}</span>
                                             <span className="text-(--ink-soft)">
                                                 {formatCurrency(month.sales)}
-                                                {month.target > 0 ? ` of ${formatCurrency(month.target)}` : ""} · {month.orderCount} order{month.orderCount === 1 ? "" : "s"}
+                                                {month.target > 0 ? t("custact.ofTarget", { value: formatCurrency(month.target) }) : ""} · {tn("custact.orders", month.orderCount)}
                                                 {report.totals.costAvailable !== false && month.deliveredRevenue > 0 ? (
                                                     <span className={month.grossProfit < 0 ? "text-red-600" : ""}>
-                                                        {" "}· GP {formatCurrency(month.grossProfit)} ({formatNumber((month.grossProfit / month.deliveredRevenue) * 100)}%)
+                                                        {t("custact.gpPart", { gp: formatCurrency(month.grossProfit), pct: formatNumber((month.grossProfit / month.deliveredRevenue) * 100) })}
                                                     </span>
                                                 ) : null}
                                                 {percent !== null ? (
-                                                    <span className={`ml-2 rounded-full px-2 py-0.5 text-xs font-medium ${monthTone.pill}`}>{formatNumber(percent)}%</span>
+                                                    <span className={`ms-2 rounded-full px-2 py-0.5 text-xs font-medium ${monthTone.pill}`}>{formatNumber(percent)}%</span>
                                                 ) : null}
                                             </span>
                                         </div>
@@ -436,7 +438,7 @@ function CustomerActivityView() {
                                                 <span
                                                     className="absolute top-[-3px] h-4 w-0.5 bg-(--ink)"
                                                     style={{ left: `${Math.min(100, (month.target / maxMonthValue) * 100)}%` }}
-                                                    title={`Target ${formatCurrency(month.target)}`}
+                                                    title={t("custact.targetTitle", { value: formatCurrency(month.target) })}
                                                 />
                                             ) : null}
                                         </div>
@@ -450,21 +452,21 @@ function CustomerActivityView() {
                                 onClick={() => setShowAllMonths((value) => !value)}
                                 className="mt-3 rounded-full border border-(--line) bg-white px-4 py-1.5 text-xs font-medium hover:bg-(--chip)"
                             >
-                                {showAllMonths ? `Show latest ${MONTHS_COLLAPSED} months` : `Show all ${report.months.length} months`}
+                                {showAllMonths ? t("custact.showLatest", { count: MONTHS_COLLAPSED }) : t("custact.showAll", { count: report.months.length })}
                             </button>
                         ) : null}
-                        <p className="mt-3 text-xs text-(--ink-soft)">The dark tick marks each month&apos;s target. The first and last month count in full against the target even if the range covers only part of them.</p>
+                        <p className="mt-3 text-xs text-(--ink-soft)">{t("rx.customeractivitypagetsx458")}</p>
                     </Panel>
 
-                    <Panel icon={<ShoppingCart className="h-5 w-5" />} title={`Orders in period (${report.orders.length})`}>
-                        <OrdersTable rows={report.orders} empty="No confirmed orders in this period." showGp={report.totals.costAvailable !== false} />
+                    <Panel icon={<ShoppingCart className="h-5 w-5" />} title={t("custact.ordersInPeriod", { count: report.orders.length })}>
+                        <OrdersTable rows={report.orders} empty={t("custact.noConfirmed")} showGp={report.totals.costAvailable !== false} />
                     </Panel>
 
-                    <Panel icon={<FileText className="h-5 w-5" />} title={`Open quotations (${report.openQuotations.length})`}>
-                        <OrdersTable rows={report.openQuotations} empty="No open quotations." />
+                    <Panel icon={<FileText className="h-5 w-5" />} title={t("custact.openQuotations", { count: report.openQuotations.length })}>
+                        <OrdersTable rows={report.openQuotations} empty={t("custact.noQuotations")} />
                     </Panel>
 
-                    <Panel icon={<ShoppingCart className="h-5 w-5" />} title="What they buy (all time)">
+                    <Panel icon={<ShoppingCart className="h-5 w-5" />} title={t("custact.whatTheyBuyAll")}>
                         <BrandSalesTree brands={report.brandTree ?? []} />
                     </Panel>
                 </div>
@@ -496,19 +498,20 @@ function Panel({ icon, title, children }: { icon: React.ReactNode; title: string
 }
 
 function OrdersTable({ rows, empty, showGp = false }: { rows: OdooCustomerActivityOrder[]; empty: string; showGp?: boolean }) {
+    const { t } = useI18n();
     if (rows.length === 0) return <p className="text-sm text-(--ink-soft)">{empty}</p>;
     const total = rows.reduce((sum, row) => sum + row.amount, 0);
     return (
         <>
             <div className="max-h-80 overflow-auto rounded-xl border border-(--line)">
-                <table className="min-w-full text-left text-sm">
+                <table className="min-w-full text-start text-sm">
                     <thead className="sticky top-0 bg-(--chip) text-(--ink-soft)">
                         <tr>
-                            <th className="px-3 py-2 font-medium">Order</th>
-                            <th className="px-3 py-2 font-medium">Date</th>
-                            <th className="px-3 py-2 font-medium">Salesperson</th>
-                            <th className="px-3 py-2 text-right font-medium">Amount</th>
-                            {showGp ? <th className="px-3 py-2 text-right font-medium">GP</th> : null}
+                            <th className="px-3 py-2 font-medium">{t("custact.order")}</th>
+                            <th className="px-3 py-2 font-medium">{t("custact.date")}</th>
+                            <th className="px-3 py-2 font-medium">{t("custact.salesperson")}</th>
+                            <th className="px-3 py-2 text-end font-medium">{t("custact.amount")}</th>
+                            {showGp ? <th className="px-3 py-2 text-end font-medium">{t("custact.gp")}</th> : null}
                         </tr>
                     </thead>
                     <tbody>
@@ -517,16 +520,16 @@ function OrdersTable({ rows, empty, showGp = false }: { rows: OdooCustomerActivi
                                 <td className="px-3 py-2 font-medium">{row.name}</td>
                                 <td className="px-3 py-2 text-(--ink-soft)">{formatDate(row.date)}</td>
                                 <td className="px-3 py-2 text-(--ink-soft)">{row.salespersonName}</td>
-                                <td className="px-3 py-2 text-right font-medium">{formatCurrency(row.amount)}</td>
+                                <td className="px-3 py-2 text-end font-medium">{formatCurrency(row.amount)}</td>
                                 {showGp ? (
-                                    <td className={`px-3 py-2 text-right ${row.grossProfit < 0 ? "text-red-600" : ""}`}>
+                                    <td className={`px-3 py-2 text-end ${row.grossProfit < 0 ? "text-red-600" : ""}`}>
                                         {row.deliveredRevenue > 0 ? (
                                             <>
                                                 {formatCurrency(row.grossProfit)}
                                                 <span className="block text-xs text-(--ink-soft)">{formatNumber((row.grossProfit / row.deliveredRevenue) * 100)}%</span>
                                             </>
                                         ) : (
-                                            <span className="text-(--ink-soft)">not delivered</span>
+                                            <span className="text-(--ink-soft)">{t("custact.notDelivered")}</span>
                                         )}
                                     </td>
                                 ) : null}
@@ -535,9 +538,9 @@ function OrdersTable({ rows, empty, showGp = false }: { rows: OdooCustomerActivi
                     </tbody>
                 </table>
             </div>
-            <p className="mt-2 text-right text-sm font-medium">
-                Total {formatCurrency(total)}
-                {showGp ? ` · GP ${formatCurrency(rows.reduce((sum, row) => sum + row.grossProfit, 0))}` : ""}
+            <p className="mt-2 text-end text-sm font-medium">
+                {t("custact.totalLine", { value: formatCurrency(total) })}
+                {showGp ? t("custact.totalGp", { value: formatCurrency(rows.reduce((sum, row) => sum + row.grossProfit, 0)) }) : ""}
             </p>
         </>
     );
@@ -546,17 +549,18 @@ function OrdersTable({ rows, empty, showGp = false }: { rows: OdooCustomerActivi
 type ActivityTab = "activity" | "followup";
 
 export default function CustomerActivityPage() {
+    const { t } = useI18n();
     const [tab, setTab] = useState<ActivityTab>("activity");
     // The followup tab loads its customer list only once it is first opened; both tabs then keep their state while switching.
     const [followupOpened, setFollowupOpened] = useState(false);
     const tabs: Array<{ key: ActivityTab; label: string }> = [
-        { key: "activity", label: "Customer Activity" },
-        { key: "followup", label: "Customer Followup Report" },
+        { key: "activity", label: t("custact.tab.activity") },
+        { key: "followup", label: t("custact.tab.followup") },
     ];
 
     return (
         <>
-            <div className="flex flex-wrap gap-1 border-b border-(--line)" role="tablist" aria-label="Customer reports">
+            <div className="flex flex-wrap gap-1 border-b border-(--line)" role="tablist" aria-label={t("custact.customerReports")}>
                 {tabs.map((item) => (
                     <button
                         key={item.key}

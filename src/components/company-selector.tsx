@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Building2, ChevronDown } from "lucide-react";
 import { getCompanies } from "@/lib/client-odoo";
 import { useAuth } from "@/lib/auth-context";
+import { useI18n } from "@/lib/i18n/provider";
 import { setCompanyCurrencies } from "@/lib/display-currency";
 import {
     getSelectedCompanyIds,
@@ -15,6 +16,7 @@ import {
 type Company = { id: number; name: string };
 
 export function CompanySelector() {
+    const { t, tn } = useI18n();
     const { role } = useAuth();
     const isSalesperson = role === "salesperson";
     const [companies, setCompanies] = useState<Company[]>([]);
@@ -109,12 +111,12 @@ export function CompanySelector() {
 
     const allSelected = selectedIds.length === companies.length;
     const label = allSelected
-        ? "All Companies"
+        ? t("company.all")
         : selectedIds.length === 0
-            ? "No companies"
+            ? t("company.none")
             : selectedIds.length === 1
-                ? companies.find((company) => company.id === selectedIds[0])?.name ?? "1 company"
-                : `${selectedIds.length} companies`;
+                ? companies.find((company) => company.id === selectedIds[0])?.name ?? t("company.one")
+                : tn("company.count", selectedIds.length);
 
     function toggleCompany(id: number) {
         const next = selectedIds.includes(id)
@@ -139,7 +141,7 @@ export function CompanySelector() {
                         setOpen(true);
                     }
                 }}
-                className="flex w-full items-center gap-2 rounded-xl border border-(--line) bg-white px-3 py-2 text-left text-sm font-medium text-(--ink) shadow-sm transition hover:bg-(--chip)"
+                className="flex w-full items-center gap-2 rounded-xl border border-(--line) bg-white px-3 py-2 text-start text-sm font-medium text-(--ink) shadow-sm transition hover:bg-(--chip)"
             >
                 <Building2 className="h-4 w-4 shrink-0 text-(--brand)" aria-hidden="true" />
                 <span className="min-w-0 flex-1 truncate">{label}</span>
@@ -155,7 +157,7 @@ export function CompanySelector() {
                             onChange={toggleAll}
                             className="h-4 w-4 rounded border-(--line) text-(--brand) focus:ring-(--brand)"
                         />
-                        Select All
+                        {t("company.selectAll")}
                     </label>
                     <div className="my-1 border-t border-(--line)" />
                     {companies.map((company) => (

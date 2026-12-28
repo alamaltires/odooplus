@@ -23,6 +23,7 @@ import { installSandboxFetch, isSandboxMode, setSandboxMode } from "@/lib/sandbo
 
 installSandboxFetch();
 import { db } from "@/lib/firebase";
+import { tg } from "@/lib/i18n/provider";
 
 export type UserRole = "admin" | "purchase" | "salesperson" | "sales_manager" | "accountant" | "manager" | "store" | "customer_service" | "user";
 
@@ -36,6 +37,8 @@ type AuthContextValue = {
      * `defaultAppHrefsForRole` in `@/lib/app-permissions`).
      */
     enabledApps: string[] | null;
+    /** Language saved on the user's profile (`en` or `ar`), or `null` when they never chose one. */
+    profileLanguage: string | null;
     loading: boolean;
     /** Non-null while an admin is "logged in as" this user. */
     impersonatedBy: string | null;
@@ -54,6 +57,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const [user, setUser] = useState<User | null>(null);
     const [role, setRole] = useState<UserRole>("user");
     const [enabledApps, setEnabledApps] = useState<string[] | null>(null);
+    const [profileLanguage, setProfileLanguage] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     const [impersonatedBy, setImpersonatedBy] = useState<string | null>(null);
 
@@ -74,6 +78,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             if (!nextUser) {
                 setRole("user");
                 setEnabledApps(null);
+                setProfileLanguage(null);
                 setLoading(false);
                 return;
             }
@@ -106,6 +111,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 setEnabledApps(
                     Array.isArray(rawEnabledApps) ? rawEnabledApps.filter((item): item is string => typeof item === "string") : null
                 );
+                const rawLanguage = snapshot.data()?.language;
+                setProfileLanguage(typeof rawLanguage === "string" ? rawLanguage : null);
             } catch {
                 setRole("user");
                 setEnabledApps(null);
@@ -122,28 +129,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             user,
             role,
             enabledApps,
+            profileLanguage,
             loading,
             impersonatedBy,
             impersonate: async (userId) => {
                 const current = auth.currentUser;
-                if (!current) throw new Error("Not signed in.");
+                if (!current) throw new Error(tg("auth.notSignedIn"));
                 const response = await fetch(`/api/users/${userId}/impersonate`, {
                     method: "POST",
                     headers: { Authorization: `Bearer ${await current.getIdToken()}` },
                 });
                 const result = (await response.json()) as { token?: string; error?: string };
-                if (!response.ok || !result.token) throw new Error(result.error ?? "Failed to log in as user.");
+                if (!response.ok || !result.token) throw new Error(result.error ?? tg("auth.loginAsFailed"));
                 await signInWithCustomToken(auth, result.token);
             },
             stopImpersonating: async () => {
                 const current = auth.currentUser;
-                if (!current) throw new Error("Not signed in.");
+                if (!current) throw new Error(tg("auth.notSignedIn"));
                 const response = await fetch("/api/impersonate/stop", {
                     method: "POST",
                     headers: { Authorization: `Bearer ${await current.getIdToken()}` },
                 });
                 const result = (await response.json()) as { token?: string; error?: string };
-                if (!response.ok || !result.token) throw new Error(result.error ?? "Failed to return to admin.");
+                if (!response.ok || !result.token) throw new Error(result.error ?? tg("auth.returnFailed"));
                 await signInWithCustomToken(auth, result.token);
             },
             // The app's own sign-in is deliberately independent of Odoo — see
@@ -163,7 +171,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 await signOut(auth);
             },
         }),
-        [user, role, enabledApps, loading, impersonatedBy]
+        [user, role, enabledApps, profileLanguage, loading, impersonatedBy]
     );
 
     return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

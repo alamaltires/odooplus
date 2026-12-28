@@ -23,7 +23,11 @@ import {
 } from "lucide-react";
 import { getCustomerTagOptions, getCustomers, getInvoiceDetails, getPaymentFollowupByCustomer, getPaymentFollowupBySalesperson, getPaymentFollowupByTag, getSalespeople } from "@/lib/client-odoo";
 import { printPaymentFollowupPdf } from "@/lib/payment-followup-pdf";
-import { documentBadgeClass, documentTypeLabel, isCreditSide, signedResidual } from "@/lib/payment-followup-items";
+import { documentBadgeClass, documentTypeKey, documentTypeLabel, isCreditSide, signedResidual } from "@/lib/payment-followup-items";
+import { useI18n } from "@/lib/i18n/provider";
+import { fmtNumber } from "@/lib/i18n/format";
+import { en } from "@/lib/i18n/messages/en";
+import type { MessageKey } from "@/lib/i18n/messages/en";
 import { useAuth } from "@/lib/auth-context";
 import { Select2 } from "@/components/select2";
 import { InvoiceModal } from "@/components/my-documents";
@@ -39,13 +43,14 @@ import {
 
 type Mode = "salesperson" | "customer" | "tag";
 type SortDirection = "asc" | "desc";
+type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 
 function todayISO() {
     return new Date().toISOString().slice(0, 10);
 }
 
 function formatNumber(value: number) {
-    return value.toLocaleString(undefined, {
+    return fmtNumber(value, {
         minimumFractionDigits: 0,
         maximumFractionDigits: 2,
     });
@@ -72,59 +77,60 @@ type AgingSystem = "day" | "month";
 // variant is used instead whenever the report's Aging System toggle is set
 // to Month — same 6 bucket keys, just labeled (and, server-side, computed)
 // by calendar months crossed rather than fixed 30-day windows.
-const DAY_AGING_COLUMNS: Array<{ key: PaymentFollowupAgingBucket; label: string; tint: string }> = [
-    { key: "notDue", label: "Not Due", tint: "text-emerald-700" },
-    { key: "d1_30", label: "1-30", tint: "text-amber-700" },
-    { key: "d31_60", label: "31-60", tint: "text-orange-700" },
-    { key: "d61_90", label: "61-90", tint: "text-red-700" },
-    { key: "d91_120", label: "91-120", tint: "text-rose-800" },
-    { key: "older", label: "Older", tint: "text-rose-900" },
+const DAY_AGING_COLUMNS: Array<{ key: PaymentFollowupAgingBucket; label: MessageKey; tint: string }> = [
+    { key: "notDue", label: "pf.col.notDue", tint: "text-emerald-700" },
+    { key: "d1_30", label: "pf.col.d1_30", tint: "text-amber-700" },
+    { key: "d31_60", label: "pf.col.d31_60", tint: "text-orange-700" },
+    { key: "d61_90", label: "pf.col.d61_90", tint: "text-red-700" },
+    { key: "d91_120", label: "pf.col.d91_120", tint: "text-rose-800" },
+    { key: "older", label: "pf.col.older", tint: "text-rose-900" },
 ];
 
-const MONTH_AGING_COLUMNS: Array<{ key: PaymentFollowupAgingBucket; label: string; tint: string }> = [
-    { key: "notDue", label: "Not Due", tint: "text-emerald-700" },
-    { key: "d1_30", label: "1 Month", tint: "text-amber-700" },
-    { key: "d31_60", label: "2 Months", tint: "text-orange-700" },
-    { key: "d61_90", label: "3 Months", tint: "text-red-700" },
-    { key: "d91_120", label: "4 Months", tint: "text-rose-800" },
-    { key: "older", label: "Older", tint: "text-rose-900" },
+const MONTH_AGING_COLUMNS: Array<{ key: PaymentFollowupAgingBucket; label: MessageKey; tint: string }> = [
+    { key: "notDue", label: "pf.col.notDue", tint: "text-emerald-700" },
+    { key: "d1_30", label: "pf.colm.d1_30", tint: "text-amber-700" },
+    { key: "d31_60", label: "pf.colm.d31_60", tint: "text-orange-700" },
+    { key: "d61_90", label: "pf.colm.d61_90", tint: "text-red-700" },
+    { key: "d91_120", label: "pf.colm.d91_120", tint: "text-rose-800" },
+    { key: "older", label: "pf.col.older", tint: "text-rose-900" },
 ];
 
-function agingColumnsFor(system: AgingSystem) {
-    return system === "month" ? MONTH_AGING_COLUMNS : DAY_AGING_COLUMNS;
+/** Columns with their labels in the given language (the PDF always passes the English one). */
+function agingColumnsFor(system: AgingSystem, translate: Translate) {
+    return (system === "month" ? MONTH_AGING_COLUMNS : DAY_AGING_COLUMNS).map((column) => ({ ...column, label: translate(column.label) }));
 }
 
 const DAY_AGING_META: Record<
     PaymentFollowupAgingBucket,
-    { label: string; badge: string; accent: string }
+    { label: MessageKey; badge: string; accent: string }
 > = {
     notDue: {
-        label: "Not due",
+        label: "pf.badge.notDue",
         badge: "border-emerald-200 bg-emerald-50 text-emerald-800",
         accent: "bg-emerald-500",
     },
     d1_30: {
-        label: "1-30d",
+        label: "pf.badge.d1_30",
         badge: "border-amber-200 bg-amber-50 text-amber-800",
         accent: "bg-amber-500",
     },
     d31_60: {
-        label: "31-60d",
+        label: "pf.badge.d31_60",
         badge: "border-orange-200 bg-orange-50 text-orange-800",
         accent: "bg-orange-500",
     },
     d61_90: {
-        label: "61-90d",
+        label: "pf.badge.d61_90",
         badge: "border-red-200 bg-red-50 text-red-700",
         accent: "bg-red-600",
     },
     d91_120: {
-        label: "91-120d",
+        label: "pf.badge.d91_120",
         badge: "border-rose-300 bg-rose-100 text-rose-900",
         accent: "bg-rose-700",
     },
     older: {
-        label: "120d+",
+        label: "pf.badge.older",
         badge: "border-rose-400 bg-rose-200 text-rose-950",
         accent: "bg-rose-900",
     },
@@ -132,13 +138,13 @@ const DAY_AGING_META: Record<
 
 const MONTH_AGING_META: Record<
     PaymentFollowupAgingBucket,
-    { label: string; badge: string; accent: string }
+    { label: MessageKey; badge: string; accent: string }
 > = {
     notDue: DAY_AGING_META.notDue,
-    d1_30: { ...DAY_AGING_META.d1_30, label: "1mo" },
-    d31_60: { ...DAY_AGING_META.d31_60, label: "2mo" },
-    d61_90: { ...DAY_AGING_META.d61_90, label: "3mo" },
-    d91_120: { ...DAY_AGING_META.d91_120, label: "4mo" },
+    d1_30: { ...DAY_AGING_META.d1_30, label: "pf.badgem.d1_30" },
+    d31_60: { ...DAY_AGING_META.d31_60, label: "pf.badgem.d31_60" },
+    d61_90: { ...DAY_AGING_META.d61_90, label: "pf.badgem.d61_90" },
+    d91_120: { ...DAY_AGING_META.d91_120, label: "pf.badgem.d91_120" },
     older: DAY_AGING_META.older,
 };
 
@@ -146,11 +152,11 @@ function agingMetaFor(bucket: PaymentFollowupAgingBucket, system: AgingSystem) {
     return (system === "month" ? MONTH_AGING_META : DAY_AGING_META)[bucket];
 }
 
-function daysOverdueLabel(days: number) {
+function daysOverdueLabel(days: number, t: Translate) {
     if (days <= 0) {
-        return days === 0 ? "Due today" : `Due in ${Math.abs(days)}d`;
+        return days === 0 ? t("pf.dueToday") : t("pf.dueIn", { days: formatNumber(Math.abs(days)) });
     }
-    return `${days}d overdue`;
+    return t("pf.overdueDays", { days: formatNumber(days) });
 }
 
 // `system` only changes which bucket-label vocabulary is shown (e.g. "1mo"
@@ -166,13 +172,14 @@ function AgingBadge({
     days: number;
     system?: AgingSystem;
 }) {
+    const { t } = useI18n();
     const meta = agingMetaFor(bucket, system);
     return (
         <span
             className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold ${meta.badge}`}
         >
             <span className={`h-1.5 w-1.5 rounded-full ${meta.accent}`} aria-hidden="true" />
-            {meta.label} · {daysOverdueLabel(days)}
+            {t(meta.label)} · {daysOverdueLabel(days, t)}
         </span>
     );
 }
@@ -232,6 +239,7 @@ function buildWhatsAppMessage(row: PaymentFollowupCustomerRow) {
 // the WhatsApp Business API is configured — everything else on this page
 // (the composed message, the phone lookup) stays the same.
 function WhatsAppButton({ row }: { row: PaymentFollowupCustomerRow }) {
+    const { t } = useI18n();
     const phone = toWhatsAppNumber(row.phone);
     const href = phone ? `https://wa.me/${phone}?text=${encodeURIComponent(buildWhatsAppMessage(row))}` : undefined;
 
@@ -245,14 +253,14 @@ function WhatsAppButton({ row }: { row: PaymentFollowupCustomerRow }) {
                     event.preventDefault();
                 }
             }}
-            title={phone ? "Send a WhatsApp payment reminder" : "No phone number on file for this customer"}
+            title={phone ? t("pf.wa.send") : t("pf.wa.noPhone")}
             className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-medium transition ${phone
                 ? "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
                 : "cursor-not-allowed border-(--line) bg-(--chip) text-(--ink-soft) opacity-60"
                 }`}
         >
             <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
-            WhatsApp
+            {t("pf.wa.label")}
         </a>
     );
 }
@@ -326,7 +334,7 @@ function SortableTh<K extends string>({
     align?: "left" | "right";
 }) {
     return (
-        <th className={`px-3 py-2 font-medium ${align === "right" ? "text-right" : "text-left"}`}>
+        <th className={`px-3 py-2 font-medium ${align === "right" ? "text-end" : "text-start"}`}>
             <button
                 type="button"
                 onClick={() => onSort(sortKey)}
@@ -360,11 +368,12 @@ function SectionToolbar({
     statLabel: string;
     statValue: string;
 }) {
+    const { t } = useI18n();
     return (
         <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="relative w-full sm:max-w-56">
                 <Search
-                    className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-(--ink-soft)"
+                    className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-(--ink-soft)"
                     aria-hidden="true"
                 />
                 <input
@@ -372,12 +381,12 @@ function SectionToolbar({
                     value={query}
                     onChange={(event) => onQueryChange(event.target.value)}
                     placeholder={placeholder}
-                    className="w-full rounded-lg border border-(--line) bg-white py-1.5 pl-8 pr-3 text-xs"
+                    className="w-full rounded-lg border border-(--line) bg-white py-1.5 ps-8 pe-3 text-xs"
                 />
             </div>
             <div className="flex items-center gap-2 text-xs text-(--ink-soft)">
                 <span>
-                    {filteredCount} of {totalCount}
+                    {t("pf.xOfY", { filtered: formatNumber(filteredCount), total: formatNumber(totalCount) })}
                 </span>
                 <span className="inline-flex items-center whitespace-nowrap rounded-full bg-(--chip) px-2.5 py-1 font-medium text-(--ink)">
                     {statLabel}: {statValue}
@@ -413,13 +422,13 @@ function CollapsibleSection({
             <button
                 type="button"
                 onClick={onToggle}
-                className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left"
+                className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-start"
             >
                 <span className="flex min-w-0 items-center gap-2 text-sm font-semibold text-(--ink)">
                     <Icon className="h-4 w-4 shrink-0 text-(--ink-soft)" aria-hidden="true" />
                     <span className="truncate">{title}</span>
                     <span className="shrink-0 rounded-full bg-(--chip) px-2 py-0.5 text-xs font-medium text-(--ink-soft)">
-                        {count}
+                        {formatNumber(count)}
                     </span>
                 </span>
                 <span className="flex shrink-0 items-center gap-2 text-xs text-(--ink-soft)">
@@ -435,6 +444,7 @@ function CollapsibleSection({
 type InvoiceSortKey = "invoiceNumber" | "invoiceDate" | "dueDate" | "paymentTermsName" | "amountResidual" | "daysOverdue";
 
 function InvoicesTable({ rows, currencyCode }: { rows: PaymentFollowupCustomerRow["invoices"]; currencyCode: string }) {
+    const { t } = useI18n();
     const [collapsed, setCollapsed] = useState(false);
     const [openInvoice, setOpenInvoice] = useState<{ id: number; name: string } | null>(null);
     const [query, setQuery] = useState("");
@@ -459,9 +469,9 @@ function InvoicesTable({ rows, currencyCode }: { rows: PaymentFollowupCustomerRo
         const normalizedQuery = query.trim().toLowerCase();
         if (!normalizedQuery) return rows;
         return rows.filter((row) =>
-            [row.invoiceNumber, row.paymentTermsName, documentTypeLabel(row.moveType)].some((value) => value.toLowerCase().includes(normalizedQuery))
+            [row.invoiceNumber, row.paymentTermsName, documentTypeLabel(row.moveType), t(documentTypeKey(row.moveType))].some((value) => value.toLowerCase().includes(normalizedQuery))
         );
-    }, [rows, query]);
+    }, [rows, query, t]);
 
     const sortedRows = useMemo(() => {
         const copy = [...filteredRows];
@@ -501,38 +511,38 @@ function InvoicesTable({ rows, currencyCode }: { rows: PaymentFollowupCustomerRo
     return (
         <CollapsibleSection
             icon={Receipt}
-            title="Open Items: Invoices, Credit Notes & Payments"
+            title={t("pf.items.title")}
             count={rows.length}
-            totalLabel={rows.length > 0 ? `Net ${formatCurrency(netResidualAll, currencyCode)}` : null}
+            totalLabel={rows.length > 0 ? `${t("pf.net")} ${formatCurrency(netResidualAll, currencyCode)}` : null}
             collapsed={collapsed}
             onToggle={() => setCollapsed((value) => !value)}
         >
             {rows.length === 0 ? (
-                <EmptyState message="No open invoices, credit notes or payments." />
+                <EmptyState message={t("pf.items.empty")} />
             ) : (
                 <>
                     <SectionToolbar
                         query={query}
                         onQueryChange={setQuery}
-                        placeholder="Search document #, type or terms"
+                        placeholder={t("pf.items.search")}
                         filteredCount={filteredRows.length}
                         totalCount={rows.length}
-                        statLabel="Net"
+                        statLabel={t("pf.net")}
                         statValue={formatCurrency(netResidualFiltered, currencyCode)}
                     />
                     {sortedRows.length === 0 ? (
-                        <EmptyState message="No items match your search." />
+                        <EmptyState message={t("pf.items.noMatch")} />
                     ) : (
                         <div className="max-h-72 overflow-y-auto rounded-xl border border-(--line)">
                             <table className="min-w-full divide-y divide-(--line) text-sm">
                                 <thead className="sticky top-0 z-10 bg-(--chip)">
                                     <tr>
-                                        <SortableTh label="Document" sortKey="invoiceNumber" activeKey={sortKey} direction={sortDirection} onSort={handleSort} />
-                                        <SortableTh label="Invoice Date" sortKey="invoiceDate" activeKey={sortKey} direction={sortDirection} onSort={handleSort} />
-                                        <SortableTh label="Due Date" sortKey="dueDate" activeKey={sortKey} direction={sortDirection} onSort={handleSort} />
-                                        <SortableTh label="Terms" sortKey="paymentTermsName" activeKey={sortKey} direction={sortDirection} onSort={handleSort} />
-                                        <SortableTh label="Residual" sortKey="amountResidual" activeKey={sortKey} direction={sortDirection} onSort={handleSort} align="right" />
-                                        <SortableTh label="Status" sortKey="daysOverdue" activeKey={sortKey} direction={sortDirection} onSort={handleSort} align="right" />
+                                        <SortableTh label={t("pf.th.document")} sortKey="invoiceNumber" activeKey={sortKey} direction={sortDirection} onSort={handleSort} />
+                                        <SortableTh label={t("pf.th.invoiceDate")} sortKey="invoiceDate" activeKey={sortKey} direction={sortDirection} onSort={handleSort} />
+                                        <SortableTh label={t("pf.th.dueDate")} sortKey="dueDate" activeKey={sortKey} direction={sortDirection} onSort={handleSort} />
+                                        <SortableTh label={t("pf.th.terms")} sortKey="paymentTermsName" activeKey={sortKey} direction={sortDirection} onSort={handleSort} />
+                                        <SortableTh label={t("pf.th.residual")} sortKey="amountResidual" activeKey={sortKey} direction={sortDirection} onSort={handleSort} align="right" />
+                                        <SortableTh label={t("pf.th.status")} sortKey="daysOverdue" activeKey={sortKey} direction={sortDirection} onSort={handleSort} align="right" />
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-(--line) bg-white">
@@ -544,7 +554,7 @@ function InvoicesTable({ rows, currencyCode }: { rows: PaymentFollowupCustomerRo
                                                         type="button"
                                                         onClick={() => setOpenInvoice({ id: row.invoiceId, name: row.invoiceNumber })}
                                                         className="font-medium text-(--brand) hover:underline"
-                                                        title="Open this invoice"
+                                                        title={t("pf.openInvoice")}
                                                     >
                                                         {row.invoiceNumber}
                                                     </button>
@@ -554,17 +564,17 @@ function InvoicesTable({ rows, currencyCode }: { rows: PaymentFollowupCustomerRo
                                                 <span
                                                     className={`mt-0.5 inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide ${documentBadgeClass(row.moveType)}`}
                                                 >
-                                                    {documentTypeLabel(row.moveType)}
+                                                    {t(documentTypeKey(row.moveType))}
                                                 </span>
                                             </td>
                                             <td className="px-3 py-2 align-top text-(--ink-soft)">{formatDate(row.invoiceDate)}</td>
                                             <td className="px-3 py-2 align-top text-(--ink-soft)">{formatDate(row.dueDate)}</td>
                                             <td className="px-3 py-2 align-top text-(--ink-soft)">{row.paymentTermsName}</td>
-                                            <td className="px-3 py-2 text-right align-top font-medium">
+                                            <td className="px-3 py-2 text-end align-top font-medium">
                                                 {isCreditSide(row.moveType) ? "-" : ""}
                                                 {formatCurrency(row.amountResidual, row.currencyCode || currencyCode)}
                                             </td>
-                                            <td className="px-3 py-2 text-right align-top">
+                                            <td className="px-3 py-2 text-end align-top">
                                                 <AgingBadge bucket={row.agingBucket} days={row.daysOverdue} />
                                             </td>
                                         </tr>
@@ -583,6 +593,7 @@ function InvoicesTable({ rows, currencyCode }: { rows: PaymentFollowupCustomerRo
 type UnappliedSortKey = "date" | "journalName" | "reference" | "amount";
 
 function UnappliedTable({ rows, currencyCode }: { rows: PaymentFollowupCustomerRow["unappliedPayments"]; currencyCode: string }) {
+    const { t } = useI18n();
     const [collapsed, setCollapsed] = useState(true);
     const [query, setQuery] = useState("");
     const [sortKey, setSortKey] = useState<UnappliedSortKey>("date");
@@ -636,36 +647,36 @@ function UnappliedTable({ rows, currencyCode }: { rows: PaymentFollowupCustomerR
     return (
         <CollapsibleSection
             icon={Banknote}
-            title="Unapplied Accounting Entries"
+            title={t("pf.un.title")}
             count={rows.length}
             totalLabel={rows.length > 0 ? formatCurrency(totalAmountAll, currencyCode) : null}
             collapsed={collapsed}
             onToggle={() => setCollapsed((value) => !value)}
         >
             {rows.length === 0 ? (
-                <EmptyState message="No unapplied payments — every receipt on file is linked to an invoice." />
+                <EmptyState message={t("pf.un.empty")} />
             ) : (
                 <>
                     <SectionToolbar
                         query={query}
                         onQueryChange={setQuery}
-                        placeholder="Search journal or reference"
+                        placeholder={t("pf.un.search")}
                         filteredCount={filteredRows.length}
                         totalCount={rows.length}
-                        statLabel="Total"
+                        statLabel={t("pf.total")}
                         statValue={formatCurrency(totalAmountFiltered, currencyCode)}
                     />
                     {sortedRows.length === 0 ? (
-                        <EmptyState message="No entries match your search." />
+                        <EmptyState message={t("pf.un.noMatch")} />
                     ) : (
                         <div className="max-h-72 overflow-y-auto rounded-xl border border-(--line)">
                             <table className="min-w-full divide-y divide-(--line) text-sm">
                                 <thead className="sticky top-0 z-10 bg-(--chip)">
                                     <tr>
-                                        <SortableTh label="Date" sortKey="date" activeKey={sortKey} direction={sortDirection} onSort={handleSort} />
-                                        <SortableTh label="Journal" sortKey="journalName" activeKey={sortKey} direction={sortDirection} onSort={handleSort} />
-                                        <SortableTh label="Reference" sortKey="reference" activeKey={sortKey} direction={sortDirection} onSort={handleSort} />
-                                        <SortableTh label="Amount" sortKey="amount" activeKey={sortKey} direction={sortDirection} onSort={handleSort} align="right" />
+                                        <SortableTh label={t("pf.th.date")} sortKey="date" activeKey={sortKey} direction={sortDirection} onSort={handleSort} />
+                                        <SortableTh label={t("pf.th.journal")} sortKey="journalName" activeKey={sortKey} direction={sortDirection} onSort={handleSort} />
+                                        <SortableTh label={t("pf.th.reference")} sortKey="reference" activeKey={sortKey} direction={sortDirection} onSort={handleSort} />
+                                        <SortableTh label={t("pf.th.amount")} sortKey="amount" activeKey={sortKey} direction={sortDirection} onSort={handleSort} align="right" />
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-(--line) bg-white">
@@ -674,7 +685,7 @@ function UnappliedTable({ rows, currencyCode }: { rows: PaymentFollowupCustomerR
                                             <td className="px-3 py-2 text-(--ink-soft)">{formatDate(row.date)}</td>
                                             <td className="px-3 py-2">{row.journalName}</td>
                                             <td className="px-3 py-2 text-(--ink-soft)">{row.reference}</td>
-                                            <td className="px-3 py-2 text-right font-medium text-emerald-700">
+                                            <td className="px-3 py-2 text-end font-medium text-emerald-700">
                                                 {formatCurrency(row.amount, row.currencyCode)}
                                             </td>
                                         </tr>
@@ -692,6 +703,7 @@ function UnappliedTable({ rows, currencyCode }: { rows: PaymentFollowupCustomerR
 type ChequeSortKey = "number" | "date" | "bankName" | "state" | "amount";
 
 function ChequesTable({ rows, currencyCode }: { rows: PaymentFollowupCustomerRow["cheques"]; currencyCode: string }) {
+    const { t } = useI18n();
     const [collapsed, setCollapsed] = useState(true);
     const [query, setQuery] = useState("");
     const [sortKey, setSortKey] = useState<ChequeSortKey>("date");
@@ -759,41 +771,41 @@ function ChequesTable({ rows, currencyCode }: { rows: PaymentFollowupCustomerRow
     return (
         <CollapsibleSection
             icon={Landmark}
-            title="Post-Dated Cheques (PDC)"
+            title={t("pf.pdc.title")}
             count={rows.length}
             totalLabel={
                 rows.length > 0
-                    ? `Pending ${formatCurrency(pendingAmountAll, currencyCode)} · Deposit ${formatCurrency(depositedAmountAll, currencyCode)}`
+                    ? `${t("pf.pending")} ${formatCurrency(pendingAmountAll, currencyCode)} · ${t("pf.deposit")} ${formatCurrency(depositedAmountAll, currencyCode)}`
                     : null
             }
             collapsed={collapsed}
             onToggle={() => setCollapsed((value) => !value)}
         >
             {rows.length === 0 ? (
-                <EmptyState message="No post-dated cheques on file for this customer." />
+                <EmptyState message={t("pf.pdc.empty")} />
             ) : (
                 <>
                     <SectionToolbar
                         query={query}
                         onQueryChange={setQuery}
-                        placeholder="Search cheque #, bank, or state"
+                        placeholder={t("pf.pdc.search")}
                         filteredCount={filteredRows.length}
                         totalCount={rows.length}
-                        statLabel="Pending"
+                        statLabel={t("pf.pending")}
                         statValue={formatCurrency(pendingAmountFiltered, currencyCode)}
                     />
                     {sortedRows.length === 0 ? (
-                        <EmptyState message="No cheques match your search." />
+                        <EmptyState message={t("pf.pdc.noMatch")} />
                     ) : (
                         <div className="max-h-72 overflow-y-auto rounded-xl border border-(--line)">
                             <table className="min-w-full divide-y divide-(--line) text-sm">
                                 <thead className="sticky top-0 z-10 bg-(--chip)">
                                     <tr>
-                                        <SortableTh label="Cheque #" sortKey="number" activeKey={sortKey} direction={sortDirection} onSort={handleSort} />
-                                        <SortableTh label="Date" sortKey="date" activeKey={sortKey} direction={sortDirection} onSort={handleSort} />
-                                        <SortableTh label="Bank" sortKey="bankName" activeKey={sortKey} direction={sortDirection} onSort={handleSort} />
-                                        <SortableTh label="State" sortKey="state" activeKey={sortKey} direction={sortDirection} onSort={handleSort} />
-                                        <SortableTh label="Amount" sortKey="amount" activeKey={sortKey} direction={sortDirection} onSort={handleSort} align="right" />
+                                        <SortableTh label={t("pf.th.cheque")} sortKey="number" activeKey={sortKey} direction={sortDirection} onSort={handleSort} />
+                                        <SortableTh label={t("pf.th.date")} sortKey="date" activeKey={sortKey} direction={sortDirection} onSort={handleSort} />
+                                        <SortableTh label={t("pf.th.bank")} sortKey="bankName" activeKey={sortKey} direction={sortDirection} onSort={handleSort} />
+                                        <SortableTh label={t("pf.th.state")} sortKey="state" activeKey={sortKey} direction={sortDirection} onSort={handleSort} />
+                                        <SortableTh label={t("pf.th.amount")} sortKey="amount" activeKey={sortKey} direction={sortDirection} onSort={handleSort} align="right" />
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-(--line) bg-white">
@@ -809,12 +821,12 @@ function ChequesTable({ rows, currencyCode }: { rows: PaymentFollowupCustomerRow
                                                     {row.state}
                                                 </span>
                                                 {row.receivableMatched === false ? (
-                                                    <span className="ml-1.5 inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800" title="Its Accounts Receivable journal item isn't matched yet, (informational — Net Due comes from the unmatched journal items)">
-                                                        AR unmatched
+                                                    <span className="ms-1.5 inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800" title={t("pf.pdc.arTitle")}>
+                                                        {t("pf.pdc.arUnmatched")}
                                                     </span>
                                                 ) : null}
                                             </td>
-                                            <td className="px-3 py-2 text-right font-medium">{formatCurrency(row.amount, row.currencyCode)}</td>
+                                            <td className="px-3 py-2 text-end font-medium">{formatCurrency(row.amount, row.currencyCode)}</td>
                                         </tr>
                                     ))}
                                 </tbody>
@@ -848,7 +860,8 @@ function AgingMatrix({
     agingSystem: AgingSystem;
     exportName: string;
 }) {
-    const columns = agingColumnsFor(agingSystem);
+    const { t } = useI18n();
+    const columns = agingColumnsFor(agingSystem, t);
     const [sortKey, setSortKey] = useState<AgingSortKey>("total");
     const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
 
@@ -881,26 +894,26 @@ function AgingMatrix({
     async function exportTable() {
         const XLSX = await import("xlsx");
         const rows: Array<Record<string, string | number>> = sortedCustomers.map((row) => ({
-            ...(showCustomerColumn ? { Customer: row.customerName } : {}),
-            Salesperson: row.salespersonName,
-            "Payment Terms": row.paymentTerm,
+            ...(showCustomerColumn ? { [t("pf.x.customer")]: row.customerName } : {}),
+            [t("pf.x.salesperson")]: row.salespersonName,
+            [t("pf.x.terms")]: row.paymentTerm,
             ...Object.fromEntries(columns.map((column) => [column.label, row.agingBuckets[column.key]])),
-            Total: row.totalInvoiceDue,
-            "Credit Limit": hasCreditLimit(row.creditLimit) ? row.creditLimit : "No limit",
-            "Pending PDC Cheques": row.totalPdcPending,
+            [t("pf.x.total")]: row.totalInvoiceDue,
+            [t("pf.x.creditLimit")]: hasCreditLimit(row.creditLimit) ? row.creditLimit : t("pf.x.noLimit"),
+            [t("pf.x.pdc")]: row.totalPdcPending,
         }));
         rows.push({
-            ...(showCustomerColumn ? { Customer: "Total" } : {}),
-            Salesperson: "",
-            "Payment Terms": "",
+            ...(showCustomerColumn ? { [t("pf.x.customer")]: t("pf.x.total") } : {}),
+            [t("pf.x.salesperson")]: "",
+            [t("pf.x.terms")]: "",
             ...Object.fromEntries(columns.map((column) => [column.label, totals.agingBuckets[column.key]])),
-            Total: totals.totalInvoiceDue,
-            "Credit Limit": "",
-            "Pending PDC Cheques": totals.totalPdcPending,
+            [t("pf.x.total")]: totals.totalInvoiceDue,
+            [t("pf.x.creditLimit")]: "",
+            [t("pf.x.pdc")]: totals.totalPdcPending,
         });
         const worksheet = XLSX.utils.json_to_sheet(rows);
         const workbook = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(workbook, worksheet, "Aged Receivables");
+        XLSX.utils.book_append_sheet(workbook, worksheet, t("pf.x.sheet"));
         writeWorkbook(XLSX, workbook, `${exportName}.xlsx`);
     }
 
@@ -913,7 +926,7 @@ function AgingMatrix({
                     className="inline-flex items-center gap-2 rounded-lg border border-(--line) bg-white px-3 py-1.5 text-xs font-medium hover:bg-(--chip)"
                 >
                     <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                    Export Excel
+                    {t("pf.exportExcel")}
                 </button>
             </div>
             <div className="max-h-[28rem] overflow-auto">
@@ -921,7 +934,7 @@ function AgingMatrix({
                     <thead className="sticky top-0 z-10 bg-(--chip)">
                         <tr>
                             {showCustomerColumn ? (
-                                <SortableTh label="Customer" sortKey="customerName" activeKey={sortKey} direction={sortDirection} onSort={handleSort} />
+                                <SortableTh label={t("pf.x.customer")} sortKey="customerName" activeKey={sortKey} direction={sortDirection} onSort={handleSort} />
                             ) : null}
                             {columns.map((column) => (
                                 <SortableTh
@@ -934,8 +947,8 @@ function AgingMatrix({
                                     align="right"
                                 />
                             ))}
-                            <SortableTh label="Total" sortKey="total" activeKey={sortKey} direction={sortDirection} onSort={handleSort} align="right" />
-                            <SortableTh label="Pending PDC Cheques" sortKey="pdc" activeKey={sortKey} direction={sortDirection} onSort={handleSort} align="right" />
+                            <SortableTh label={t("pf.x.total")} sortKey="total" activeKey={sortKey} direction={sortDirection} onSort={handleSort} align="right" />
+                            <SortableTh label={t("pf.x.pdc")} sortKey="pdc" activeKey={sortKey} direction={sortDirection} onSort={handleSort} align="right" />
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-(--line) bg-white">
@@ -944,8 +957,8 @@ function AgingMatrix({
                                 {showCustomerColumn ? (
                                     <td className="max-w-48 px-3 py-2">
                                         <span className="block truncate font-medium text-(--ink)">{row.customerName}</span>
-                                        <span className="block truncate text-xs text-(--ink-soft)">{row.paymentTerm || "No payment terms"}</span>
-                                        <span className="block truncate text-xs text-(--ink-soft)">{row.salespersonName || "No salesperson"}</span>
+                                        <span className="block truncate text-xs text-(--ink-soft)">{row.paymentTerm || t("pf.noTerms")}</span>
+                                        <span className="block truncate text-xs text-(--ink-soft)">{row.salespersonName || t("pf.noSalesperson")}</span>
                                     </td>
                                 ) : null}
                                 {columns.map((column) => {
@@ -953,21 +966,21 @@ function AgingMatrix({
                                     return (
                                         <td
                                             key={column.key}
-                                            className={`px-3 py-2 text-right ${amount !== 0 ? column.tint : "text-(--ink-soft)/40"}`}
+                                            className={`px-3 py-2 text-end ${amount !== 0 ? column.tint : "text-(--ink-soft)/40"}`}
                                         >
                                             {amount !== 0 ? formatCurrency(amount, row.currencyCode || currencyCode) : "-"}
                                         </td>
                                     );
                                 })}
-                                <td className="px-3 py-2 text-right font-semibold text-(--ink)">
+                                <td className="px-3 py-2 text-end font-semibold text-(--ink)">
                                     {formatCurrency(row.totalInvoiceDue, row.currencyCode || currencyCode)}
                                     <span className="block text-xs font-normal text-(--ink-soft)">
                                         {hasCreditLimit(row.creditLimit)
-                                            ? `Limit ${formatCurrency(row.creditLimit, row.currencyCode || currencyCode)}`
-                                            : "No limit"}
+                                            ? t("pf.limit", { amount: formatCurrency(row.creditLimit, row.currencyCode || currencyCode) })
+                                            : t("pf.x.noLimit")}
                                     </span>
                                 </td>
-                                <td className={`px-3 py-2 text-right ${row.totalPdcPending !== 0 ? "font-medium text-violet-700" : "text-(--ink-soft)/40"}`}>
+                                <td className={`px-3 py-2 text-end ${row.totalPdcPending !== 0 ? "font-medium text-violet-700" : "text-(--ink-soft)/40"}`}>
                                     {row.totalPdcPending !== 0 ? formatCurrency(row.totalPdcPending, row.currencyCode || currencyCode) : "-"}
                                 </td>
                             </tr>
@@ -975,14 +988,14 @@ function AgingMatrix({
                     </tbody>
                     <tfoot className="font-semibold text-(--ink)">
                         <tr>
-                            {showCustomerColumn ? <td className="sticky bottom-0 z-10 border-t-2 border-(--line) bg-(--chip) px-3 py-2.5">Total</td> : null}
+                            {showCustomerColumn ? <td className="sticky bottom-0 z-10 border-t-2 border-(--line) bg-(--chip) px-3 py-2.5">{t("pf.x.total")}</td> : null}
                             {columns.map((column) => (
-                                <td key={column.key} className="sticky bottom-0 z-10 border-t-2 border-(--line) bg-(--chip) px-3 py-2.5 text-right">
+                                <td key={column.key} className="sticky bottom-0 z-10 border-t-2 border-(--line) bg-(--chip) px-3 py-2.5 text-end">
                                     {formatCurrency(totals.agingBuckets[column.key], currencyCode)}
                                 </td>
                             ))}
-                            <td className="sticky bottom-0 z-10 border-t-2 border-(--line) bg-(--chip) px-3 py-2.5 text-right">{formatCurrency(totals.totalInvoiceDue, currencyCode)}</td>
-                            <td className="sticky bottom-0 z-10 border-t-2 border-(--line) bg-(--chip) px-3 py-2.5 text-right">{formatCurrency(totals.totalPdcPending, currencyCode)}</td>
+                            <td className="sticky bottom-0 z-10 border-t-2 border-(--line) bg-(--chip) px-3 py-2.5 text-end">{formatCurrency(totals.totalInvoiceDue, currencyCode)}</td>
+                            <td className="sticky bottom-0 z-10 border-t-2 border-(--line) bg-(--chip) px-3 py-2.5 text-end">{formatCurrency(totals.totalPdcPending, currencyCode)}</td>
                         </tr>
                     </tfoot>
                 </table>
@@ -1006,13 +1019,14 @@ function CustomerCard({
     agingSystem: AgingSystem;
     asOfDate: string;
 }) {
+    const { t } = useI18n();
     const meta = agingMetaFor(row.agingBucket, agingSystem);
 
     return (
         <div className="overflow-hidden rounded-2xl border border-(--line) bg-(--card)">
             <div className={`h-1 w-full ${meta.accent}`} aria-hidden="true" />
             <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
-                <button type="button" onClick={onToggle} className="flex min-w-0 flex-1 items-start gap-3 text-left">
+                <button type="button" onClick={onToggle} className="flex min-w-0 flex-1 items-start gap-3 text-start">
                     <span className="mt-0.5 shrink-0 text-(--ink-soft)">
                         {expanded ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}
                     </span>
@@ -1022,26 +1036,26 @@ function CustomerCard({
                             <AgingBadge bucket={row.agingBucket} days={row.maxDaysOverdue} system={agingSystem} />
                         </span>
                         <span className="mt-1 block text-xs text-(--ink-soft)">
-                            {row.phone || "no phone"} · {row.email || "no email"}
+                            {row.phone || t("pf.noPhone")} · {row.email || t("pf.noEmail")}
                         </span>
                         <span className="mt-0.5 block text-xs text-(--ink-soft)">
-                            Payment terms: {row.paymentTerm || "Not set"}
+                            {t("pf.paymentTerms", { value: row.paymentTerm || t("pf.notSet") })}
                         </span>
                         <span className="mt-0.5 block text-xs text-(--ink-soft)">
-                            Salesperson: {row.salespersonName || "Not assigned"}
+                            {t("pf.salespersonLine", { value: row.salespersonName || t("pf.notAssigned") })}
                         </span>
                     </span>
                 </button>
 
                 <div className="flex shrink-0 flex-wrap items-center gap-4 sm:justify-end">
-                    <div className="text-right">
-                        <p className="text-[11px] uppercase tracking-wide text-(--ink-soft)">Net Due</p>
+                    <div className="text-end">
+                        <p className="text-[11px] uppercase tracking-wide text-(--ink-soft)">{t("pf.netDue")}</p>
                         <p className={`font-display text-xl ${row.netDue > 0 ? "text-rose-700" : "text-emerald-700"}`}>
                             {formatCurrency(row.netDue, row.currencyCode || currencyCode)}
                         </p>
                         {row.totalPayableDue !== 0 ? (
                             <p className="text-[11px] text-(--ink-soft)">
-                                incl. -{formatCurrency(row.totalPayableDue, row.currencyCode || currencyCode)} payable
+                                {t("pf.inclPayable", { amount: formatCurrency(row.totalPayableDue, row.currencyCode || currencyCode) })}
                             </p>
                         ) : null}
                     </div>
@@ -1049,7 +1063,7 @@ function CustomerCard({
                         href={`/customers/${row.customerId}`}
                         className="inline-flex whitespace-nowrap items-center justify-center rounded-full border border-(--line) px-3 py-1.5 text-xs font-medium text-(--ink) hover:bg-(--chip)"
                     >
-                        Customer Report
+                        {t("pf.customerReport")}
                     </Link>
                     <WhatsAppButton row={row} />
                 </div>
@@ -1068,6 +1082,7 @@ function CustomerCard({
 }
 
 export default function PaymentFollowupPage() {
+    const { t, tn } = useI18n();
     const { user } = useAuth();
     const hasLoadedOptionsRef = useRef(false);
 
@@ -1128,13 +1143,14 @@ export default function PaymentFollowupPage() {
                     setSelectedCustomerId(String(customersData.customers[0].id));
                 }
             } catch (error) {
-                setOptionsError(error instanceof Error ? error.message : "Failed to load salespeople/customers.");
+                setOptionsError(error instanceof Error ? error.message : t("pf.err.options"));
             } finally {
                 setOptionsLoading(false);
             }
         }
 
         void loadOptions();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [user]);
 
     function switchMode(nextMode: Mode) {
@@ -1179,7 +1195,7 @@ export default function PaymentFollowupPage() {
                 setExpandedIds(new Set([data.customers[0].customerId]));
             }
         } catch (error) {
-            setReportError(error instanceof Error ? error.message : "Failed to generate payment followup report.");
+            setReportError(error instanceof Error ? error.message : t("pf.err.report"));
         } finally {
             setReportLoading(false);
         }
@@ -1222,11 +1238,11 @@ export default function PaymentFollowupPage() {
             printPaymentFollowupPdf({
                 report,
                 customers: filteredCustomers,
-                agingColumns: agingColumnsFor(agingSystem),
+                agingColumns: agingColumnsFor(agingSystem, (key) => en[key]),
                 title: `Payment Followup — ${who}`,
             });
         } catch (error) {
-            setReportError(error instanceof Error ? error.message : "Failed to open the PDF view.");
+            setReportError(error instanceof Error ? error.message : t("pf.err.pdf"));
         }
     }
 
@@ -1243,46 +1259,46 @@ export default function PaymentFollowupPage() {
             for (const customer of filteredCustomers) {
                 for (const invoice of customer.invoices) {
                     exportRows.push({
-                        Customer: customer.customerName,
-                        Salesperson: customer.salespersonName,
-                        "Customer Payment Terms": customer.paymentTerm,
-                        Phone: customer.phone,
-                        Email: customer.email,
-                        Document: invoice.invoiceNumber,
-                        Type: documentTypeLabel(invoice.moveType),
-                        "Invoice Date": invoice.invoiceDate,
-                        "Due Date": invoice.dueDate,
-                        "Payment Terms": invoice.paymentTermsName,
-                        "Days Overdue": invoice.daysOverdue,
-                        Residual: signedResidual(invoice),
-                        Currency: invoice.currencyCode,
+                        [t("pf.xl.customer")]: customer.customerName,
+                        [t("pf.xl.salesperson")]: customer.salespersonName,
+                        [t("pf.xl.custTerms")]: customer.paymentTerm,
+                        [t("pf.xl.phone")]: customer.phone,
+                        [t("pf.xl.email")]: customer.email,
+                        [t("pf.xl.document")]: invoice.invoiceNumber,
+                        [t("pf.xl.type")]: t(documentTypeKey(invoice.moveType)),
+                        [t("pf.xl.invoiceDate")]: invoice.invoiceDate,
+                        [t("pf.xl.dueDate")]: invoice.dueDate,
+                        [t("pf.xl.terms")]: invoice.paymentTermsName,
+                        [t("pf.xl.days")]: invoice.daysOverdue,
+                        [t("pf.xl.residual")]: signedResidual(invoice),
+                        [t("pf.xl.currency")]: invoice.currencyCode,
                     });
                 }
                 if (customer.invoices.length === 0) {
                     exportRows.push({
-                        Customer: customer.customerName,
-                        Salesperson: customer.salespersonName,
-                        "Customer Payment Terms": customer.paymentTerm,
-                        Phone: customer.phone,
-                        Email: customer.email,
-                        Document: "-",
-                        Type: "-",
-                        "Invoice Date": "-",
-                        "Due Date": "-",
-                        "Payment Terms": "-",
-                        "Days Overdue": 0,
-                        Residual: 0,
-                        Currency: customer.currencyCode,
+                        [t("pf.xl.customer")]: customer.customerName,
+                        [t("pf.xl.salesperson")]: customer.salespersonName,
+                        [t("pf.xl.custTerms")]: customer.paymentTerm,
+                        [t("pf.xl.phone")]: customer.phone,
+                        [t("pf.xl.email")]: customer.email,
+                        [t("pf.xl.document")]: "-",
+                        [t("pf.xl.type")]: "-",
+                        [t("pf.xl.invoiceDate")]: "-",
+                        [t("pf.xl.dueDate")]: "-",
+                        [t("pf.xl.terms")]: "-",
+                        [t("pf.xl.days")]: 0,
+                        [t("pf.xl.residual")]: 0,
+                        [t("pf.xl.currency")]: customer.currencyCode,
                     });
                 }
             }
 
             const worksheet = XLSX.utils.json_to_sheet(exportRows);
             const workbook = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(workbook, worksheet, "Payment Followup");
+            XLSX.utils.book_append_sheet(workbook, worksheet, t("pf.xl.sheet"));
             writeWorkbook(XLSX, workbook, `payment-followup-${sanitizeFileName(whoLabel)}-${report.asOfDate}.xlsx`);
         } catch (error) {
-            setReportError(error instanceof Error ? error.message : "Failed to export Excel file.");
+            setReportError(error instanceof Error ? error.message : t("pf.err.excel"));
         } finally {
             setExporting(false);
         }
@@ -1292,9 +1308,9 @@ export default function PaymentFollowupPage() {
         <section>
             <div className="flex items-start justify-between gap-4">
                 <div>
-                    <h1 className="font-display text-3xl">Payment Followup</h1>
+                    <h1 className="font-display text-3xl">{t("pf.title")}</h1>
                     <p className="mt-1 text-sm text-(--ink-soft)">
-                        Aged receivables, unapplied receipts, and pending PDC cheques — per salesperson or per customer.
+                        {t("pf.subtitle")}
                     </p>
                 </div>
                 <HandCoins className="h-8 w-8 text-(--brand)" aria-hidden="true" />
@@ -1308,7 +1324,7 @@ export default function PaymentFollowupPage() {
                         className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 font-medium transition ${mode === "salesperson" ? "bg-(--brand) text-white shadow" : "text-(--ink-soft)"
                             }`}
                     >
-                        <Users className="h-3.5 w-3.5" aria-hidden="true" /> By Salesperson
+                        <Users className="h-3.5 w-3.5" aria-hidden="true" /> {t("pf.mode.salesperson")}
                     </button>
                     <button
                         type="button"
@@ -1316,7 +1332,7 @@ export default function PaymentFollowupPage() {
                         className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 font-medium transition ${mode === "customer" ? "bg-(--brand) text-white shadow" : "text-(--ink-soft)"
                             }`}
                     >
-                        <Receipt className="h-3.5 w-3.5" aria-hidden="true" /> By Customer
+                        <Receipt className="h-3.5 w-3.5" aria-hidden="true" /> {t("pf.mode.customer")}
                     </button>
                     <button
                         type="button"
@@ -1324,7 +1340,7 @@ export default function PaymentFollowupPage() {
                         className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 font-medium transition ${mode === "tag" ? "bg-(--brand) text-white shadow" : "text-(--ink-soft)"
                             }`}
                     >
-                        <Tag className="h-3.5 w-3.5" aria-hidden="true" /> By Customer Tag
+                        <Tag className="h-3.5 w-3.5" aria-hidden="true" /> {t("pf.mode.tag")}
                     </button>
                 </div>
 
@@ -1332,13 +1348,13 @@ export default function PaymentFollowupPage() {
                     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                     {mode === "salesperson" ? (
                         <label className="block">
-                            <span className="mb-2 block text-sm font-medium">Salesperson</span>
+                            <span className="mb-2 block text-sm font-medium">{t("pf.f.salesperson")}</span>
                             <Select2
                                 value={selectedSalespersonId}
                                 onChange={setSelectedSalespersonId}
                                 loading={optionsLoading}
-                                loadingText="Loading salespeople..."
-                                emptyText="No salespeople found"
+                                loadingText={t("pf.f.loadingSalespeople")}
+                                emptyText={t("pf.f.noSalespeople")}
                                 disabled={Boolean(optionsError)}
                                 options={salespeople.map((salesperson) => ({
                                     value: String(salesperson.id),
@@ -1349,26 +1365,26 @@ export default function PaymentFollowupPage() {
                         </label>
                     ) : mode === "tag" ? (
                         <label className="block">
-                            <span className="mb-2 block text-sm font-medium">Customer Tag</span>
+                            <span className="mb-2 block text-sm font-medium">{t("pf.f.tag")}</span>
                             <Select2
                                 value={selectedTagId}
                                 onChange={setSelectedTagId}
                                 loading={optionsLoading}
-                                loadingText="Loading tags..."
-                                emptyText="No customer tags found"
+                                loadingText={t("pf.f.loadingTags")}
+                                emptyText={t("pf.f.noTags")}
                                 disabled={Boolean(optionsError)}
                                 options={tags.map((tag) => ({ value: String(tag.id), label: tag.name }))}
                             />
                         </label>
                     ) : (
                         <label className="block">
-                            <span className="mb-2 block text-sm font-medium">Customer</span>
+                            <span className="mb-2 block text-sm font-medium">{t("pf.f.customer")}</span>
                             <Select2
                                 value={selectedCustomerId}
                                 onChange={setSelectedCustomerId}
                                 loading={optionsLoading}
-                                loadingText="Loading customers..."
-                                emptyText="No customers found"
+                                loadingText={t("pf.f.loadingCustomers")}
+                                emptyText={t("pf.f.noCustomers")}
                                 disabled={Boolean(optionsError)}
                                 options={customers.map((customer) => ({
                                     value: String(customer.id),
@@ -1380,7 +1396,7 @@ export default function PaymentFollowupPage() {
                     )}
 
                     <label className="block">
-                        <span className="mb-2 block text-sm font-medium">As of Date</span>
+                        <span className="mb-2 block text-sm font-medium">{t("pf.f.asOf")}</span>
                         <input
                             type="date"
                             value={asOfDate}
@@ -1391,7 +1407,7 @@ export default function PaymentFollowupPage() {
                     </label>
 
                     <div className="block">
-                        <span className="mb-2 block text-sm font-medium">Age By</span>
+                        <span className="mb-2 block text-sm font-medium">{t("pf.f.ageBy")}</span>
                         <div className="inline-flex w-full rounded-xl border border-(--line) bg-white p-1">
                             <button
                                 type="button"
@@ -1399,7 +1415,7 @@ export default function PaymentFollowupPage() {
                                 className={`flex-1 rounded-lg px-3 py-1.5 text-sm font-medium transition ${dateBasis === "due" ? "bg-(--brand) text-white shadow" : "text-(--ink-soft)"
                                     }`}
                             >
-                                Due Date
+                                {t("pf.f.dueDate")}
                             </button>
                             <button
                                 type="button"
@@ -1407,13 +1423,13 @@ export default function PaymentFollowupPage() {
                                 className={`flex-1 rounded-lg px-3 py-1.5 text-sm font-medium transition ${dateBasis === "invoice" ? "bg-(--brand) text-white shadow" : "text-(--ink-soft)"
                                     }`}
                             >
-                                Invoice Date
+                                {t("pf.f.invoiceDate")}
                             </button>
                         </div>
                     </div>
 
                     <div className="block">
-                        <span className="mb-2 block text-sm font-medium">Aging System</span>
+                        <span className="mb-2 block text-sm font-medium">{t("pf.f.agingSystem")}</span>
                         <div className="inline-flex w-full rounded-xl border border-(--line) bg-white p-1">
                             <button
                                 type="button"
@@ -1421,7 +1437,7 @@ export default function PaymentFollowupPage() {
                                 className={`flex-1 rounded-lg px-3 py-1.5 text-sm font-medium transition ${agingSystem === "day" ? "bg-(--brand) text-white shadow" : "text-(--ink-soft)"
                                     }`}
                             >
-                                Day
+                                {t("pf.f.day")}
                             </button>
                             <button
                                 type="button"
@@ -1429,19 +1445,19 @@ export default function PaymentFollowupPage() {
                                 className={`flex-1 rounded-lg px-3 py-1.5 text-sm font-medium transition ${agingSystem === "month" ? "bg-(--brand) text-white shadow" : "text-(--ink-soft)"
                                     }`}
                             >
-                                Month
+                                {t("pf.f.month")}
                             </button>
                         </div>
                     </div>
 
                     <div className="block">
-                        <span className="mb-2 block text-sm font-medium">Currency</span>
+                        <span className="mb-2 block text-sm font-medium">{t("pf.f.currency")}</span>
                         <select
                             value={currency}
                             onChange={(event) => setCurrency(event.target.value)}
                             className="w-full rounded-xl border border-(--line) bg-white px-3 py-2.5 text-sm"
                         >
-                            <option value="">Company Default</option>
+                            <option value="">{t("pf.f.companyDefault")}</option>
                             <option value="USD">USD</option>
                             <option value="AED">AED</option>
                             <option value="SYP">SYP</option>
@@ -1460,7 +1476,7 @@ export default function PaymentFollowupPage() {
                             }
                             className="w-full rounded-xl bg-(--brand) px-5 py-2.5 font-medium text-white disabled:cursor-not-allowed disabled:opacity-70 sm:w-auto"
                         >
-                            {reportLoading ? "Checking..." : "Check Payments"}
+                            {reportLoading ? t("pf.f.checking") : t("pf.f.check")}
                         </button>
                     </div>
                 </form>
@@ -1473,32 +1489,32 @@ export default function PaymentFollowupPage() {
                 <div className="mt-6 space-y-6">
                     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                         <StatCard
-                            label="Open Invoices Due"
+                            label={t("pf.s.open")}
                             value={formatCurrency(report.totals.totalInvoiceDue, report.currencyCode)}
                             tone="blue"
                             icon={Receipt}
                         />
                         <StatCard
-                            label="Unapplied Credits"
+                            label={t("pf.s.unapplied")}
                             value={formatCurrency(report.totals.totalUnapplied, report.currencyCode)}
                             tone="green"
                             icon={Banknote}
                         />
                         <StatCard
-                            label="Pending PDC Cheques"
+                            label={t("pf.s.pdc")}
                             value={formatCurrency(report.totals.totalPdcPending, report.currencyCode)}
                             tone="purple"
                             icon={Landmark}
-                            hint={`Total Deposit: ${formatCurrency(report.totals.totalPdcDeposited, report.currencyCode)}`}
+                            hint={t("pf.s.deposit", { amount: formatCurrency(report.totals.totalPdcDeposited, report.currencyCode) })}
                         />
                         <StatCard
-                            label="Payables"
+                            label={t("pf.s.payables")}
                             value={formatCurrency(report.totals.totalPayableDue, report.currencyCode)}
                             tone="amber"
                             icon={Building2}
                         />
                         <StatCard
-                            label="Net Due"
+                            label={t("pf.s.netDue")}
                             value={formatCurrency(report.totals.netDue, report.currencyCode)}
                             tone={report.totals.netDue > 0 ? "red" : "green"}
                             icon={AlertTriangle}
@@ -1510,7 +1526,7 @@ export default function PaymentFollowupPage() {
                             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
                             <div className="text-sm">
                                 <p>
-                                    Couldn&apos;t detect a PDC (post-dated cheque) module in this Odoo database, so cheque data is not shown.
+                                    {t("pf.pdcMissing")}
                                 </p>
                                 {report.pdcDebug ? (
                                     <div className="mt-2 space-y-1.5 text-xs">
@@ -1581,9 +1597,9 @@ export default function PaymentFollowupPage() {
                     {report.customers.length > 0 ? (
                         <div>
                             <div className="mb-2 flex items-center justify-between">
-                                <h2 className="font-display text-lg">Aged Receivables</h2>
+                                <h2 className="font-display text-lg">{t("pf.aged.title")}</h2>
                                 <p className="flex items-center gap-1.5 text-xs text-(--ink-soft)">
-                                    <Calendar className="h-3.5 w-3.5" aria-hidden="true" /> Aged by {report.dateBasis === "invoice" ? "Invoice Date" : "Due Date"}, by {report.agingSystem === "month" ? "Month" : "Day"} · As of {report.asOfDate} · Amounts in {report.currencyCode}
+                                    <Calendar className="h-3.5 w-3.5" aria-hidden="true" /> {t("pf.aged.line", { basis: report.dateBasis === "invoice" ? t("pf.aged.byInvoice") : t("pf.aged.byDue"), system: report.agingSystem === "month" ? t("pf.aged.sysMonth") : t("pf.aged.sysDay"), date: report.asOfDate, currency: report.currencyCode })}
                                 </p>
                             </div>
                             <AgingMatrix
@@ -1601,13 +1617,13 @@ export default function PaymentFollowupPage() {
                         <div>
                             <p className="text-sm text-(--ink-soft)">
                                 {mode === "salesperson"
-                                    ? `Customers assigned to ${report.salesperson?.name ?? "-"}`
+                                    ? t("pf.list.salesperson", { name: report.salesperson?.name ?? "-" })
                                     : mode === "tag"
-                                        ? `Customers tagged ${tagName}`
-                                        : "Customer"}
+                                        ? t("pf.list.tag", { name: tagName })
+                                        : t("pf.list.customer")}
                             </p>
                             <p className="mt-0.5 text-xs text-(--ink-soft)">
-                                {filteredCustomers.length} of {report.customers.length} customer{report.customers.length === 1 ? "" : "s"} with an open balance
+                                {tn("pf.list.count", report.customers.length, { filtered: formatNumber(filteredCustomers.length), total: formatNumber(report.customers.length) })}
                             </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-3">
@@ -1616,7 +1632,7 @@ export default function PaymentFollowupPage() {
                                     type="search"
                                     value={search}
                                     onChange={(event) => setSearch(event.target.value)}
-                                    placeholder="Search customers"
+                                    placeholder={t("pf.search")}
                                     className="w-full rounded-xl border border-(--line) bg-white px-4 py-2 text-sm sm:w-64"
                                 />
                             ) : null}
@@ -1627,7 +1643,7 @@ export default function PaymentFollowupPage() {
                                 className="inline-flex items-center justify-center gap-2 rounded-xl border border-(--line) bg-white px-4 py-2 text-sm font-medium text-(--ink) disabled:cursor-not-allowed disabled:opacity-60"
                             >
                                 <Download className="h-4 w-4" aria-hidden="true" />
-                                {exporting ? "Exporting..." : "Export Excel"}
+                                {exporting ? t("pf.exporting") : t("pf.exportExcel")}
                             </button>
                             <button
                                 type="button"
@@ -1636,7 +1652,7 @@ export default function PaymentFollowupPage() {
                                 className="inline-flex items-center justify-center gap-2 rounded-xl bg-(--brand) px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-60"
                             >
                                 <Download className="h-4 w-4" aria-hidden="true" />
-                                Export PDF
+                                {t("pf.exportPdf")}
                             </button>
                         </div>
                     </div>
@@ -1645,8 +1661,8 @@ export default function PaymentFollowupPage() {
                         <EmptyState
                             message={
                                 report.customers.length === 0
-                                    ? "No outstanding balances — everything is settled."
-                                    : "No customers match your search."
+                                    ? t("pf.allSettled")
+                                    : t("pf.noCustomerMatch")
                             }
                         />
                     ) : (

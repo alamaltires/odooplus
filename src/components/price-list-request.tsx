@@ -20,6 +20,9 @@ import {
 import { subscribeSelectedCompanyIds } from "@/lib/company-filter";
 import { Select2, type Select2Option } from "@/components/select2";
 import { useAuth } from "@/lib/auth-context";
+import { useI18n } from "@/lib/i18n/provider";
+import { fmtNumber } from "@/lib/i18n/format";
+import type { MessageKey } from "@/lib/i18n/messages/en";
 import { writeWorkbook } from "@/lib/client-activity";
 
 type Option = { id: number | string; name: string };
@@ -54,6 +57,7 @@ function MultiPick({
     disabledHint?: string;
     hideLabel?: boolean;
 }) {
+    const { t } = useI18n();
     const [open, setOpen] = useState(false);
     const [search, setSearch] = useState("");
     const ref = useRef<HTMLDivElement>(null);
@@ -91,11 +95,11 @@ function MultiPick({
                 type="button"
                 onClick={() => setOpen((current) => !current)}
                 disabled={Boolean(disabledHint)}
-                className="flex w-full items-center justify-between gap-2 rounded-xl border border-(--line) bg-white px-3 py-2 text-left text-sm disabled:cursor-not-allowed disabled:bg-(--chip)/60"
+                className="flex w-full items-center justify-between gap-2 rounded-xl border border-(--line) bg-white px-3 py-2 text-start text-sm disabled:cursor-not-allowed disabled:bg-(--chip)/60"
                 aria-expanded={open}
             >
                 <span className={value.length === 0 || disabledHint ? "text-(--ink-soft)" : "font-medium"}>
-                    {disabledHint ?? (value.length === 0 ? hint : `${value.length} selected`)}
+                    {disabledHint ?? (value.length === 0 ? hint : t("pl.selectedCount", { count: fmtNumber(value.length) }))}
                 </span>
                 <ChevronDown className={`h-4 w-4 text-(--ink-soft) transition ${open ? "rotate-180" : ""}`} aria-hidden="true" />
             </button>
@@ -103,13 +107,13 @@ function MultiPick({
             {open ? (
                 <div className="absolute inset-x-0 z-30 mt-1 overflow-hidden rounded-xl border border-(--line) bg-white shadow-lg">
                     <div className="relative border-b border-(--line) p-2">
-                        <Search className="pointer-events-none absolute left-4 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-(--ink-soft)" aria-hidden="true" />
+                        <Search className="pointer-events-none absolute start-4 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-(--ink-soft)" aria-hidden="true" />
                         <input
                             autoFocus
                             value={search}
                             onChange={(event) => setSearch(event.target.value)}
-                            placeholder="Search..."
-                            className="w-full rounded-lg border border-(--line) py-1.5 pl-8 pr-3 text-sm focus:outline-none"
+                            placeholder={t("pl.searchEllipsis")}
+                            className="w-full rounded-lg border border-(--line) py-1.5 ps-8 pe-3 text-sm focus:outline-none"
                         />
                     </div>
                     <ul className="max-h-60 overflow-x-hidden overflow-y-auto p-1">
@@ -125,11 +129,11 @@ function MultiPick({
                                         }}
                                         className="h-4 w-4 rounded border-(--line)"
                                     />
-                                    <span>All{search.trim() ? " (matching)" : ""}</span>
+                                    <span>{search.trim() ? t("pl.allMatching") : t("pl.all")}</span>
                                 </label>
                             </li>
                         ) : null}
-                        {filtered.length === 0 ? <li className="px-3 py-2 text-sm text-(--ink-soft)">No matches.</li> : null}
+                        {filtered.length === 0 ? <li className="px-3 py-2 text-sm text-(--ink-soft)">{t("pl.noMatches")}</li> : null}
                         {filtered.slice(0, MAX_SHOWN).map((option) => {
                             const checked = value.includes(option.id);
                             return (
@@ -148,7 +152,7 @@ function MultiPick({
                         })}
                         {filtered.length > MAX_SHOWN ? (
                             <li className="px-3 py-2 text-center text-xs text-(--ink-soft)">
-                                Showing {MAX_SHOWN} of {filtered.length.toLocaleString("en-US")} — keep typing to narrow down.
+                                {t("pl.showingOf", { shown: MAX_SHOWN, total: fmtNumber(filtered.length) })}
                             </li>
                         ) : null}
                     </ul>
@@ -160,7 +164,7 @@ function MultiPick({
                     {picked.map((option) => (
                         <span key={option.id} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${chipTone}`}>
                             {option.name}
-                            <button type="button" onClick={() => onChange(value.filter((id) => id !== option.id))} aria-label={`Remove ${option.name}`}>
+                            <button type="button" onClick={() => onChange(value.filter((id) => id !== option.id))} aria-label={t("pl.remove", { name: option.name })}>
                                 <X className="h-3 w-3" aria-hidden="true" />
                             </button>
                         </span>
@@ -171,12 +175,12 @@ function MultiPick({
     );
 }
 
-const RULE_COMPUTE: Record<string, string> = { fixed: "fixed price", percentage: "percentage discount", formula: "formula" };
-const RULE_APPLIED: Record<string, string> = {
-    "0_product_variant": "a product variant",
-    "1_product": "a product template",
-    "2_product_category": "a category",
-    "3_global": "all products",
+const RULE_COMPUTE: Record<string, MessageKey> = { fixed: "pl.ruleFixed", percentage: "pl.rulePercentage", formula: "pl.ruleFormula" };
+const RULE_APPLIED: Record<string, MessageKey> = {
+    "0_product_variant": "pl.appliedVariant",
+    "1_product": "pl.appliedProduct",
+    "2_product_category": "pl.appliedCategory",
+    "3_global": "pl.appliedGlobal",
 };
 
 function lotLabel(row: PriceListRow) {
@@ -186,6 +190,7 @@ function lotLabel(row: PriceListRow) {
 
 /** Type or paste several texts (comma, semicolon or one per line); each becomes a removable chip. */
 function TextChips({ value, onChange, placeholder }: { value: string[]; onChange: (next: string[]) => void; placeholder: string }) {
+    const { t } = useI18n();
     const [draft, setDraft] = useState("");
 
     function commit(raw: string) {
@@ -200,7 +205,7 @@ function TextChips({ value, onChange, placeholder }: { value: string[]; onChange
             {value.map((text) => (
                 <span key={text} className="inline-flex items-center gap-1 rounded-full bg-(--chip) px-2.5 py-0.5 text-xs font-medium">
                     {text}
-                    <button type="button" onClick={() => onChange(value.filter((item) => item !== text))} aria-label={`Remove ${text}`}>
+                    <button type="button" onClick={() => onChange(value.filter((item) => item !== text))} aria-label={t("pl.remove", { name: text })}>
                         <X className="h-3 w-3" aria-hidden="true" />
                     </button>
                 </span>
@@ -229,19 +234,20 @@ function TextChips({ value, onChange, placeholder }: { value: string[]; onChange
                     }
                 }}
                 onBlur={() => commit(draft)}
-                placeholder={value.length === 0 ? placeholder : "Add another…"}
+                placeholder={value.length === 0 ? placeholder : t("pl.addAnother")}
                 className="min-w-40 flex-1 bg-transparent px-1 py-0.5 text-sm focus:outline-none"
-                aria-label="Search names"
+                aria-label={t("pl.searchNames")}
             />
         </div>
     );
 }
 
 function formatPrice(value: number | null | undefined) {
-    return value === null || value === undefined ? "-" : value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return value === null || value === undefined ? "-" : fmtNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 export function PriceListRequest() {
+    const { t, tn } = useI18n();
     const [brands, setBrands] = useState<Option[]>([]);
     const [origins, setOrigins] = useState<Option[]>([]);
     const [pricelists, setPricelists] = useState<PricelistOption[]>([]);
@@ -312,23 +318,23 @@ export function PriceListRequest() {
     useEffect(() => {
         const failures: string[] = [];
         const report = (what: string, reason: unknown) =>
-            failures.push(`${what}: ${reason instanceof Error ? reason.message : "failed to load"}`);
+            failures.push(`${what}: ${reason instanceof Error ? reason.message : t("pl.loadFailed")}`);
         Promise.allSettled([getProductBrands(), getProductOrigins(), getPricelists(), getPriceListFilterOptions()]).then(([brandData, originData, listData, extraData]) => {
             if (brandData.status === "fulfilled") setBrands(brandData.value.brands);
-            else report("Brands", brandData.reason);
+            else report(t("pl.brandsLbl"), brandData.reason);
             if (originData.status === "fulfilled") setOrigins(originData.value.origins);
-            else report("Origins", originData.reason);
+            else report(t("pl.originsLbl"), originData.reason);
             if (listData.status === "fulfilled") {
                 setPricelists(listData.value.pricelists);
                 setListsRestricted(listData.value.restricted === true);
             }
-            else report("Pricelists", listData.reason);
+            else report(t("pl.pricelistsLbl"), listData.reason);
             if (extraData.status === "fulfilled") setFilterOptions(extraData.value);
-            else report("Categories / OE / lots", extraData.reason);
+            else report(t("pl.catsLbl"), extraData.reason);
             setListsLoaded(true);
             if (failures.length > 0) setOptionsError(failures.join(" · "));
         });
-    }, []);
+    }, [t]);
 
     // Locations belong to companies: reload them when the sidebar company selection changes.
     useEffect(() => {
@@ -400,19 +406,19 @@ export function PriceListRequest() {
     }, [facets]);
 
     const withCounts = (items: Array<{ id: number | string; name: string; count: number }> | undefined, fallback: Option[]): Option[] =>
-        items ? items.map((item) => ({ id: item.id, name: `${item.name} (${item.count.toLocaleString("en-US")})` })) : fallback;
+        items ? items.map((item) => ({ id: item.id, name: `${item.name} (${fmtNumber(item.count)})` })) : fallback;
 
     const oeAvailable = !filterOptions || Boolean(filterOptions.oe);
     const fieldChoices: Array<{ value: FilterField; label: string }> = [
-        { value: "brand", label: "Brand" },
-        { value: "origin", label: "Origin" },
-        { value: "category", label: "Category" },
-        ...(oeAvailable ? [{ value: "oe" as const, label: filterOptions?.oe?.label ?? "OE Specifications" }] : []),
-        { value: "lot", label: "Lot" },
-        ...(!filterOptions || filterOptions.years ? [{ value: "year" as const, label: "Year" }] : []),
-        ...(!filterOptions || filterOptions.sources ? [{ value: "source" as const, label: "Source" }] : []),
-        { value: "location", label: "Location" },
-        { value: "searchName", label: "Search name" },
+        { value: "brand", label: t("pl.fBrand") },
+        { value: "origin", label: t("pl.fOrigin") },
+        { value: "category", label: t("pl.fCategory") },
+        ...(oeAvailable ? [{ value: "oe" as const, label: filterOptions?.oe?.label ?? t("pl.fOe") }] : []),
+        { value: "lot", label: t("pl.fLot") },
+        ...(!filterOptions || filterOptions.years ? [{ value: "year" as const, label: t("pl.fYear") }] : []),
+        ...(!filterOptions || filterOptions.sources ? [{ value: "source" as const, label: t("pl.fSource") }] : []),
+        { value: "location", label: t("pl.fLocation") },
+        { value: "searchName", label: t("pl.fSearchName") },
     ];
     const fieldLabel = (field: FilterField) => fieldChoices.find((choice) => choice.value === field)?.label ?? field;
     const baseOptions = (field: FilterField): Option[] =>
@@ -438,8 +444,8 @@ export function PriceListRequest() {
         .filter((row) => row.values.length > 0)
         .map((row) => {
             const names = new Map(baseOptions(row.field).map((option) => [option.id, option.name]));
-            const list = row.field === "searchName" ? row.values.map((value) => `“${String(value)}”`).join(" or ") : row.values.map((value) => names.get(value) ?? String(value)).join(" or ");
-            return `${fieldLabel(row.field)} ${row.mode === "is" ? (row.field === "searchName" ? "contains" : "is") : row.field === "searchName" ? "does not contain" : "is not"} ${list}`;
+            const list = row.field === "searchName" ? row.values.map((value) => `“${String(value)}”`).join(t("pl.or")) : row.values.map((value) => names.get(value) ?? String(value)).join(t("pl.or"));
+            return `${fieldLabel(row.field)} ${row.mode === "is" ? (row.field === "searchName" ? t("pl.opContains") : t("pl.opIs")) : row.field === "searchName" ? t("pl.opNotContains") : t("pl.opIsNot")} ${list}`;
         });
 
     // A whole-catalogue list is never what is wanted: at least one filter with a value is required.
@@ -447,11 +453,11 @@ export function PriceListRequest() {
 
     async function generate() {
         if (!hasFilters) {
-            setError("Add at least one filter (for example a brand) before building the price list.");
+            setError(t("pl.errNoFilter"));
             return;
         }
         if (pricelistIds.length === 0) {
-            setError("Choose at least one pricelist.");
+            setError(t("pl.errNoPricelist"));
             return;
         }
         setLoading(true);
@@ -487,7 +493,7 @@ export function PriceListRequest() {
             setPage(1);
             setSearch("");
         } catch (requestError) {
-            setError(requestError instanceof Error ? requestError.message : "Failed to build the price list.");
+            setError(requestError instanceof Error ? requestError.message : t("pl.errBuild"));
         } finally {
             setLoading(false);
         }
@@ -629,9 +635,9 @@ export function PriceListRequest() {
         <th
             key={key}
             aria-sort={sort?.key === key ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
-            className={`whitespace-nowrap border border-(--line) p-0 font-medium ${align === "right" ? "text-right" : ""}`}
+            className={`whitespace-nowrap border border-(--line) p-0 font-medium ${align === "right" ? "text-end" : ""}`}
         >
-            <label className={`flex cursor-pointer items-center gap-1.5 border-b border-(--line)/70 px-3 py-1 text-[10px] font-normal uppercase tracking-wide text-(--ink-soft) ${align === "right" ? "justify-end" : ""}`} title="Include this column in the Excel file">
+            <label className={`flex cursor-pointer items-center gap-1.5 border-b border-(--line)/70 px-3 py-1 text-[10px] font-normal uppercase tracking-wide text-(--ink-soft) ${align === "right" ? "justify-end" : ""}`} title={t("pl.includeColumnTitle")}>
                 <input
                     type="checkbox"
                     checked={!hiddenCols.has(key)}
@@ -644,15 +650,15 @@ export function PriceListRequest() {
                         })
                     }
                     className="h-3.5 w-3.5 rounded border-(--line)"
-                    aria-label={`Include ${label} in the Excel file`}
+                    aria-label={t("pl.includeColumn", { label })}
                 />
-                Excel
+                {t("pl.excel")}
             </label>
             <button
                 type="button"
                 onClick={() => sortBy(key)}
                 className={`flex w-full items-center gap-1 px-3 py-2 transition hover:bg-white/70 hover:text-(--ink) ${align === "right" ? "justify-end" : ""} ${sort?.key === key ? "text-(--brand)" : ""}`}
-                title="Click to sort; click again to reverse, and a third time to clear"
+                title={t("pl.sortTitle")}
             >
                 {label}
                 {sort?.key === key ? (
@@ -673,7 +679,7 @@ export function PriceListRequest() {
         setOrderCustomersLoading(true);
         getCustomers()
             .then((data) => setOrderCustomers(data.customers.map((customer) => ({ value: String(customer.id), label: customer.name }))))
-            .catch((loadError) => setOrderError(loadError instanceof Error ? loadError.message : "Failed to load customers."))
+            .catch((loadError) => setOrderError(loadError instanceof Error ? loadError.message : t("stock.customersFailed")))
             .finally(() => setOrderCustomersLoading(false));
     }
 
@@ -688,7 +694,7 @@ export function PriceListRequest() {
 
     async function createOrder() {
         if (!orderCustomerId) {
-            setOrderError("Choose the customer first.");
+            setOrderError(t("pl.errCustomer"));
             return;
         }
         setOrderSubmitting(true);
@@ -706,7 +712,7 @@ export function PriceListRequest() {
             });
             setOrderCreated(data.quotations);
         } catch (createError) {
-            setOrderError(createError instanceof Error ? createError.message : "Failed to create the sales order.");
+            setOrderError(createError instanceof Error ? createError.message : t("stock.createFailed"));
         } finally {
             setOrderSubmitting(false);
         }
@@ -721,18 +727,18 @@ export function PriceListRequest() {
             const XLSX = await import("xlsx");
             type ExportColumn = { key: string; header: string; width: number; value: (row: PriceListRow) => string | number };
             const allColumns: ExportColumn[] = [
-                { key: "searchName", header: "Search Name", width: 24, value: (row) => row.searchName },
-                { key: "sku", header: "SKU", width: 18, value: (row) => row.sku },
-                { key: "factoryCode", header: "Factory Code", width: 18, value: (row) => row.factoryCode },
-                { key: "name", header: "Product", width: 46, value: (row) => row.name },
-                { key: "category", header: "Category", width: 18, value: (row) => row.category },
-                { key: "brand", header: "Brand", width: 16, value: (row) => row.brand },
-                { key: "origin", header: "Origin", width: 14, value: (row) => row.origin },
-                { key: "pattern", header: "Pattern", width: 18, value: (row) => row.pattern },
-                { key: "rim", header: "Rim", width: 8, value: (row) => row.rim },
-                { key: "lot", header: "Year", width: 8, value: (row) => row.lotYear },
-                { key: "available", header: "Available Qty", width: 12, value: (row) => row.available },
-                ...(showCost ? [{ key: "cost", header: "Cost", width: 12, value: (row: PriceListRow): string | number => row.cost ?? "" }] : []),
+                { key: "searchName", header: t("pl.xlSearchName"), width: 24, value: (row) => row.searchName },
+                { key: "sku", header: t("pl.xlSku"), width: 18, value: (row) => row.sku },
+                { key: "factoryCode", header: t("pl.xlFactoryCode"), width: 18, value: (row) => row.factoryCode },
+                { key: "name", header: t("pl.xlProduct"), width: 46, value: (row) => row.name },
+                { key: "category", header: t("pl.xlCategory"), width: 18, value: (row) => row.category },
+                { key: "brand", header: t("pl.xlBrand"), width: 16, value: (row) => row.brand },
+                { key: "origin", header: t("pl.xlOrigin"), width: 14, value: (row) => row.origin },
+                { key: "pattern", header: t("pl.xlPattern"), width: 18, value: (row) => row.pattern },
+                { key: "rim", header: t("pl.xlRim"), width: 8, value: (row) => row.rim },
+                { key: "lot", header: t("pl.xlYear"), width: 8, value: (row) => row.lotYear },
+                { key: "available", header: t("pl.xlAvailable"), width: 12, value: (row) => row.available },
+                ...(showCost ? [{ key: "cost", header: t("pl.xlCost"), width: 12, value: (row: PriceListRow): string | number => row.cost ?? "" }] : []),
                 ...result.pricelists.map((list) => ({
                     key: `price:${list.id}`,
                     header: priceHeader(list),
@@ -742,17 +748,17 @@ export function PriceListRequest() {
             ];
             const columns = allColumns.filter((column) => !hiddenCols.has(column.key));
             if (columns.length === 0) {
-                setError("Tick at least one column to export.");
+                setError(t("pl.errTickColumn"));
                 return;
             }
             const sheetRows = selectedShown.map((row: PriceListRow) => Object.fromEntries(columns.map((column) => [column.header, column.value(row)])));
             const worksheet = XLSX.utils.json_to_sheet(sheetRows);
             worksheet["!cols"] = columns.map((column) => ({ wch: column.width }));
             const workbook = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(workbook, worksheet, "Price List");
+            XLSX.utils.book_append_sheet(workbook, worksheet, t("pl.xlSheet"));
             writeWorkbook(XLSX, workbook, `price-list-${new Date().toISOString().slice(0, 10)}.xlsx`);
         } catch (exportError) {
-            setError(exportError instanceof Error ? exportError.message : "Failed to create the Excel file.");
+            setError(exportError instanceof Error ? exportError.message : t("pl.errExcel"));
         } finally {
             setExporting(false);
         }
@@ -764,9 +770,9 @@ export function PriceListRequest() {
                 <div className="flex items-start gap-3">
                     <FileSpreadsheet className="mt-0.5 h-5 w-5 shrink-0 text-(--brand)" aria-hidden="true" />
                     <div>
-                        <h2 className="font-display text-xl">Price List Request</h2>
+                        <h2 className="font-display text-xl">{t("pl.title")}</h2>
                         <p className="mt-1 text-sm text-(--ink-soft)">
-                            Pick what the customer should see, choose the Odoo pricelists to show, check the result here, then download it as Excel.
+                            {t("pl.intro")}
                         </p>
                     </div>
                 </div>
@@ -775,13 +781,13 @@ export function PriceListRequest() {
 
                 <div className="mt-5">
                     <p className="text-sm font-medium">
-                        Filters
-                        <span className="ml-1.5 text-xs font-normal text-(--ink-soft)">every row must be true</span>
+                        {t("pl.filters")}
+                        <span className="ms-1.5 text-xs font-normal text-(--ink-soft)">{t("pl.everyRow")}</span>
                     </p>
 
                     {filterRows.length === 0 ? (
                         <p className="mt-2 rounded-xl border border-dashed border-(--line) px-3 py-4 text-center text-sm text-(--ink-soft)">
-                            Add at least one filter to build a price list, for example a brand, a category or a search name.
+                            {t("pl.addAtLeast")}
                         </p>
                     ) : (
                         <div className="mt-2 space-y-2">
@@ -795,7 +801,7 @@ export function PriceListRequest() {
                                                 value={row.field}
                                                 onChange={(event) => updateFilterRow(row.id, { field: event.target.value as FilterField, values: [] })}
                                                 className="rounded-lg border border-(--line) bg-white px-2.5 py-2 text-sm font-medium"
-                                                aria-label="Filter field"
+                                                aria-label={t("pl.filterField")}
                                             >
                                                 {fieldChoices.map((choice) => (
                                                     <option key={choice.value} value={choice.value}>
@@ -807,23 +813,23 @@ export function PriceListRequest() {
                                                 value={row.mode}
                                                 onChange={(event) => updateFilterRow(row.id, { mode: event.target.value as "is" | "isnot", values: [] })}
                                                 className={`rounded-lg border px-2.5 py-2 text-sm font-semibold ${row.mode === "is" ? "border-emerald-300 bg-emerald-50 text-emerald-800" : "border-red-200 bg-red-50 text-(--brand)"}`}
-                                                aria-label="Is or is not"
+                                                aria-label={t("pl.isOrIsNot")}
                                             >
-                                                <option value="is">{row.field === "searchName" ? "contains" : "is"}</option>
-                                                <option value="isnot">{row.field === "searchName" ? "does not contain" : "is not"}</option>
+                                                <option value="is">{row.field === "searchName" ? t("pl.opContains") : t("pl.opIs")}</option>
+                                                <option value="isnot">{row.field === "searchName" ? t("pl.opNotContains") : t("pl.opIsNot")}</option>
                                             </select>
                                             <div className="min-w-56 flex-1">
                                                 {row.field === "searchName" ? (
                                                     <TextChips
                                                         value={row.values.map(String)}
                                                         onChange={(values) => updateFilterRow(row.id, { values })}
-                                                        placeholder="Type or paste, e.g. 265/65R17, 235/60R18"
+                                                        placeholder={t("pl.typeOrPaste")}
                                                     />
                                                 ) : (
                                                 <MultiPick
                                                     label={fieldLabel(row.field)}
                                                     hideLabel
-                                                    hint={row.mode === "is" ? "Choose…" : "Choose what to leave out…"}
+                                                    hint={row.mode === "is" ? t("pl.choose") : t("pl.chooseLeaveOut")}
                                                     tone={row.mode === "is" ? "include" : "exclude"}
                                                     options={rowOptions(row)}
                                                     lookup={baseOptions(row.field)}
@@ -836,15 +842,15 @@ export function PriceListRequest() {
                                                 type="button"
                                                 onClick={() => setFilterRows((current) => current.filter((item) => item.id !== row.id))}
                                                 className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-(--ink-soft) hover:bg-(--chip) hover:text-(--brand)"
-                                                aria-label="Remove filter"
-                                                title="Remove filter"
+                                                aria-label={t("pl.removeFilter")}
+                                                title={t("pl.removeFilter")}
                                             >
                                                 <X className="h-4 w-4" aria-hidden="true" />
                                             </button>
                                         </div>
                                         {limitedBy ? (
                                             <p className="mt-1.5 text-xs text-amber-700">
-                                                Another row already limits {fieldLabel(row.field)} to chosen values, so there is nothing left to leave out here.
+                                                {t("pl.limitedBy", { field: fieldLabel(row.field) })}
                                             </p>
                                         ) : null}
                                     </div>
@@ -860,13 +866,13 @@ export function PriceListRequest() {
                             className="inline-flex items-center gap-2 rounded-full border border-[rgba(229,26,39,0.3)] bg-[rgba(229,26,39,0.06)] px-5 py-2 text-sm font-semibold text-(--brand) shadow-sm transition hover:bg-(--brand) hover:text-white"
                         >
                             <Plus className="h-4 w-4" aria-hidden="true" />
-                            Add filter
+                            {t("pl.addFilter")}
                         </button>
                     </div>
 
                     {filterSummary.length > 0 ? (
                         <p className="mt-2 text-xs text-(--ink-soft)">
-                            <span className="font-medium text-(--ink)">Result: </span>
+                            <span className="font-medium text-(--ink)">{t("pl.result")}</span>
                             {filterSummary.join("  ·  ")}
                         </p>
                     ) : null}
@@ -874,12 +880,12 @@ export function PriceListRequest() {
 
                 <div className="mt-5">
                     <p className="mb-1.5 text-sm font-medium">
-                        Pricelists <span className="text-(--brand)" aria-hidden="true">*</span>
-                        <span className="ml-1.5 text-xs font-normal text-(--ink-soft)">each one becomes a price column</span>
+                        {t("pl.pricelists")} <span className="text-(--brand)" aria-hidden="true">*</span>
+                        <span className="ms-1.5 text-xs font-normal text-(--ink-soft)">{t("pl.eachColumn")}</span>
                     </p>
-                    {!listsLoaded ? <p className="text-sm text-(--ink-soft)">Loading pricelists...</p> : null}
+                    {!listsLoaded ? <p className="text-sm text-(--ink-soft)">{t("pl.loadingPricelists")}</p> : null}
                     {listsLoaded && pricelists.length === 0 ? (
-                        <p className="text-sm text-(--ink-soft)">{optionsError?.includes("Pricelists:") ? "The pricelists could not be loaded (see the error above)." : listsRestricted ? "None of the pricelists allowed for your account (Settings → App Permissions → Allowed pricelists) could be found. Clear that setting to remove the limit." : "No pricelists were found."}</p>
+                        <p className="text-sm text-(--ink-soft)">{optionsError?.includes("Pricelists:") ? t("pl.pricelistsFailed") : listsRestricted ? t("pl.pricelistsRestricted") : t("pl.noPricelists")}</p>
                     ) : null}
                     <div className="flex flex-wrap gap-2">
                         {pricelists.map((list) => {
@@ -907,31 +913,31 @@ export function PriceListRequest() {
                     <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
                         <label className="inline-flex cursor-pointer items-center gap-2">
                             <input type="checkbox" checked={hideOutOfStock} onChange={(event) => setHideOutOfStock(event.target.checked)} className="h-4 w-4 rounded border-(--line)" />
-                            Hide out of stock products
+                            {t("pl.hideOut")}
                         </label>
                         <label className="inline-flex cursor-pointer items-center gap-2">
                             <input type="checkbox" checked={hideUnpriced} onChange={(event) => {
                                 setHideUnpriced(event.target.checked);
                                 if (event.target.checked) setOnlyUnpriced(false);
                             }} className="h-4 w-4 rounded border-(--line)" />
-                            Hide products without list prices
+                            {t("pl.hideUnpriced")}
                         </label>
                         <label className="inline-flex cursor-pointer items-center gap-2">
                             <input type="checkbox" checked={onlyUnpriced} onChange={(event) => {
                                 setOnlyUnpriced(event.target.checked);
                                 if (event.target.checked) setHideUnpriced(false);
                             }} className="h-4 w-4 rounded border-(--line)" />
-                            Show only products without list prices
+                            {t("pl.onlyUnpriced")}
                         </label>
                     </div>
                     <button
                         type="button"
                         onClick={() => void generate()}
                         disabled={loading || !hasFilters || pricelistIds.length === 0}
-                        title={!hasFilters ? "Add at least one filter first" : pricelistIds.length === 0 ? "Choose at least one pricelist" : undefined}
+                        title={!hasFilters ? t("pl.addFilterFirst") : pricelistIds.length === 0 ? t("pl.choosePricelist") : undefined}
                         className="rounded-xl bg-(--brand) px-5 py-2.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                     >
-                        {loading ? "Building..." : "Show price list"}
+                        {loading ? t("pl.building") : t("pl.showList")}
                     </button>
                 </div>
                 {error ? (
@@ -945,12 +951,12 @@ export function PriceListRequest() {
                 <div className={`rounded-2xl border border-(--line) bg-(--card) p-5 transition-opacity ${loading ? "opacity-60" : ""}`}>
                     <div className="flex flex-wrap items-center justify-between gap-3">
                         <p className="text-sm text-(--ink-soft)">
-                            <span className="font-semibold text-(--ink)">{shownRows.length.toLocaleString("en-US")}</span> product{shownRows.length === 1 ? "" : "s"}
-                            {search.trim() ? " match your search" : ""}.
+                            <span className="font-semibold text-(--ink)">{tn("pl.products", shownRows.length)}</span>
+                            {search.trim() ? t("pl.matchSearch") : ""}.
                         </p>
                         <div className="flex flex-wrap items-center gap-2">
                             <label className="flex items-center gap-2 text-sm font-medium">
-                                Group by
+                                {t("pl.groupBy")}
                                 <select
                                     value={groupBy}
                                     onChange={(event) => {
@@ -960,53 +966,53 @@ export function PriceListRequest() {
                                     }}
                                     className="rounded-lg border border-(--line) bg-white px-2.5 py-1.5 text-sm font-normal"
                                 >
-                                    <option value="none">None</option>
-                                    <option value="product">Product</option>
-                                    <option value="brand">Brand</option>
-                                    <option value="lot">Lot</option>
+                                    <option value="none">{t("pl.groupNone")}</option>
+                                    <option value="product">{t("pl.groupProduct")}</option>
+                                    <option value="brand">{t("pl.groupBrand")}</option>
+                                    <option value="lot">{t("pl.groupLot")}</option>
                                 </select>
                             </label>
                             {groupBy !== "none" ? (
                                 <>
                                     <button type="button" onClick={() => setCollapsedGroups(new Set())} className="rounded-lg border border-(--line) bg-white px-3 py-1.5 text-xs font-medium hover:bg-(--chip)">
-                                        Expand all
+                                        {t("stock.expandAll")}
                                     </button>
                                     <button type="button" onClick={() => setCollapsedGroups(new Set(shownRows.map(groupKeyOf)))} className="rounded-lg border border-(--line) bg-white px-3 py-1.5 text-xs font-medium hover:bg-(--chip)">
-                                        Collapse all
+                                        {t("stock.collapseAll")}
                                     </button>
                                 </>
                             ) : null}
                             <div className="relative">
-                                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-(--ink-soft)" aria-hidden="true" />
+                                <Search className="pointer-events-none absolute start-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-(--ink-soft)" aria-hidden="true" />
                                 <input
                                     value={search}
                                     onChange={(event) => {
                                         setSearch(event.target.value);
                                         setPage(1);
                                     }}
-                                    placeholder="Filter this list"
-                                    className="w-48 rounded-xl border border-(--line) bg-white py-2 pl-8 pr-3 text-sm"
+                                    placeholder={t("pl.filterThisList")}
+                                    className="w-48 rounded-xl border border-(--line) bg-white py-2 ps-8 pe-3 text-sm"
                                 />
                             </div>
                             <button
                                 type="button"
                                 onClick={() => void download()}
                                 disabled={exporting || selectedShown.length === 0}
-                                title={selectedShown.length === 0 ? "Tick the products to export" : undefined}
+                                title={selectedShown.length === 0 ? t("pl.tickToExport") : undefined}
                                 className="inline-flex items-center gap-2 rounded-xl bg-(--accent) px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-60"
                             >
                                 <Download className="h-4 w-4" aria-hidden="true" />
-                                {exporting ? "Preparing..." : `Download Excel (${selectedShown.length.toLocaleString("en-US")})`}
+                                {exporting ? t("pl.preparing") : t("pl.downloadExcel", { count: fmtNumber(selectedShown.length) })}
                             </button>
                             <button
                                 type="button"
                                 onClick={openOrderPopup}
                                 disabled={selectedShown.length === 0 || result.pricelists.length === 0}
-                                title={selectedShown.length === 0 ? "Tick the products to order" : undefined}
+                                title={selectedShown.length === 0 ? t("pl.tickToOrder") : undefined}
                                 className="inline-flex items-center gap-2 rounded-xl bg-(--brand) px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-60"
                             >
                                 <ShoppingCart className="h-4 w-4" aria-hidden="true" />
-                                Create sales order
+                                {t("pl.createOrderBtn")}
                             </button>
                         </div>
                     </div>
@@ -1014,39 +1020,39 @@ export function PriceListRequest() {
                         <details className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900" open={result.diagnostics.rowsWithPrice === 0}>
                             <summary className="cursor-pointer font-medium">
                                 {result.diagnostics.rowsWithPrice === 0
-                                    ? "No prices were found. Here is what the selected pricelists contain:"
-                                    : `${(result.rows.length - result.diagnostics.rowsWithPrice).toLocaleString("en-US")} rows have no price. Details:`}
+                                    ? t("pl.noPrices")
+                                    : t("pl.rowsNoPrice", { count: fmtNumber(result.rows.length - result.diagnostics.rowsWithPrice) })}
                             </summary>
-                            <ul className="mt-2 list-disc space-y-0.5 pl-5">
-                                {result.diagnostics.ruleTypes.length === 0 ? <li>The selected pricelists have no rules at all.</li> : null}
+                            <ul className="mt-2 list-disc space-y-0.5 ps-5">
+                                {result.diagnostics.ruleTypes.length === 0 ? <li>{t("pl.noRules")}</li> : null}
                                 {result.diagnostics.ruleTypes.map((rule) => (
                                     <li key={`${rule.computePrice}-${rule.appliedOn}`}>
-                                        {rule.count.toLocaleString("en-US")} rule{rule.count === 1 ? "" : "s"}: {RULE_COMPUTE[rule.computePrice] ?? rule.computePrice}, applied on {RULE_APPLIED[rule.appliedOn] ?? rule.appliedOn}
+                                        {t("pl.ruleLine", { rules: tn("pl.rules", rule.count), compute: RULE_COMPUTE[rule.computePrice] ? t(RULE_COMPUTE[rule.computePrice]) : rule.computePrice, applied: RULE_APPLIED[rule.appliedOn] ? t(RULE_APPLIED[rule.appliedOn]) : rule.appliedOn })}
                                     </li>
                                 ))}
                                 <li>
-                                    Used for these products: {result.diagnostics.matchedRules.toLocaleString("en-US")} fixed-price rules ({result.diagnostics.lotRules.toLocaleString("en-US")} for a specific lot).
+                                    {t("pl.usedFor", { matched: fmtNumber(result.diagnostics.matchedRules), lot: fmtNumber(result.diagnostics.lotRules) })}
                                 </li>
-                                {result.diagnostics.skippedQuantityBreaks > 0 ? <li>{result.diagnostics.skippedQuantityBreaks.toLocaleString("en-US")} skipped: minimum quantity above 1.</li> : null}
-                                {result.diagnostics.skippedDates > 0 ? <li>{result.diagnostics.skippedDates.toLocaleString("en-US")} skipped: outside their start/end dates.</li> : null}
+                                {result.diagnostics.skippedQuantityBreaks > 0 ? <li>{t("pl.skippedQty", { count: fmtNumber(result.diagnostics.skippedQuantityBreaks) })}</li> : null}
+                                {result.diagnostics.skippedDates > 0 ? <li>{t("pl.skippedDates", { count: fmtNumber(result.diagnostics.skippedDates) })}</li> : null}
                             </ul>
-                            <p className="mt-2">Only fixed-price rules applied on a product, a template or a lot are read; percentage, formula, category and global rules are not.</p>
+                            <p className="mt-2">{t("pl.onlyFixed")}</p>
                         </details>
                     ) : null}
                     {result.truncated ? (
                         <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                            More than 50,000 products matched; only the first 50,000 are listed. Narrow the brands or origins to get all of them.
+                            {t("pl.truncated")}
                         </p>
                     ) : null}
 
                     {shownRows.length > 0 ? (
                         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
                             <p className="text-xs text-(--ink-soft)">
-                                Showing {firstShown.toLocaleString("en-US")}&ndash;{lastShown.toLocaleString("en-US")} of {listRows.length.toLocaleString("en-US")}{listRows.length !== shownRows.length ? ` lines (${shownRows.length.toLocaleString("en-US")} with the folded groups open)` : ""}. The Excel file contains only the ticked products.
+                                {t("pl.showingRange", { from: fmtNumber(firstShown), to: fmtNumber(lastShown), total: fmtNumber(listRows.length), extra: listRows.length !== shownRows.length ? t("pl.foldedExtra", { count: fmtNumber(shownRows.length) }) : "" })}
                             </p>
                             <div className="flex flex-wrap items-center justify-end gap-3 text-xs">
                                 <label className="inline-flex items-center gap-2 text-(--ink-soft)">
-                                    Show
+                                    {t("pl.show")}
                                     <select
                                         value={pageSize}
                                         onChange={(event) => {
@@ -1057,20 +1063,20 @@ export function PriceListRequest() {
                                     >
                                         {PAGE_SIZES.map((size) => (
                                             <option key={size} value={size}>
-                                                {size === 0 ? "All" : size}
+                                                {size === 0 ? t("common.all") : size}
                                             </option>
                                         ))}
                                     </select>
                                 </label>
                                 {pageCount > 1 ? (
-                                    <nav className="inline-flex items-center gap-1" aria-label="Pagination">
+                                    <nav className="inline-flex items-center gap-1" aria-label={t("stock.pagination")}>
                                         <button
                                             type="button"
                                             onClick={() => setPage(currentPage - 1)}
                                             disabled={currentPage <= 1}
                                             className="rounded-lg border border-(--line) bg-white px-2.5 py-1.5 font-medium disabled:cursor-not-allowed disabled:opacity-40"
                                         >
-                                            Prev
+                                            {t("common.previous")}
                                         </button>
                                         {pageNumbers.map((entry, index) =>
                                             entry === "gap" ? (
@@ -1095,7 +1101,7 @@ export function PriceListRequest() {
                                             disabled={currentPage >= pageCount}
                                             className="rounded-lg border border-(--line) bg-white px-2.5 py-1.5 font-medium disabled:cursor-not-allowed disabled:opacity-40"
                                         >
-                                            Next
+                                            {t("common.next")}
                                         </button>
                                     </nav>
                                 ) : null}
@@ -1105,11 +1111,11 @@ export function PriceListRequest() {
 
                     {shownRows.length === 0 ? (
                         <p className="mt-4 rounded-xl border border-dashed border-(--line) p-8 text-center text-sm text-(--ink-soft)">
-                            No products matched these filters and pricelists.
+                            {t("pl.noneMatched")}
                         </p>
                     ) : (
                         <div className="mt-4 overflow-x-auto rounded-xl border border-(--line)">
-                            <table className="min-w-full border-collapse text-left text-sm">
+                            <table className="min-w-full border-collapse text-start text-sm">
                                 <thead className="bg-(--chip) text-xs text-(--ink-soft)">
                                     <tr>
                                         <th className="w-10 border border-(--line) px-3 py-2">
@@ -1119,22 +1125,22 @@ export function PriceListRequest() {
                                                 checked={allShownSelected}
                                                 onChange={toggleAllShown}
                                                 className="h-4 w-4 rounded border-(--line)"
-                                                aria-label={allShownSelected ? "Deselect all products" : "Select all products"}
-                                                title={allShownSelected ? "Deselect all" : "Select all"}
+                                                aria-label={allShownSelected ? t("pl.deselectAllAria") : t("pl.selectAllAria")}
+                                                title={allShownSelected ? t("pl.deselectAll") : t("pl.selectAll")}
                                             />
                                         </th>
-                                        {sortHeader("searchName", "Search name")}
-                                        {sortHeader("sku", "SKU")}
-                                        {sortHeader("factoryCode", "Factory code")}
-                                        {sortHeader("name", "Product")}
-                                        {sortHeader("category", "Category")}
-                                        {sortHeader("brand", "Brand")}
-                                        {sortHeader("origin", "Origin")}
-                                        {sortHeader("pattern", "Pattern")}
-                                        {sortHeader("rim", "Rim")}
-                                        {sortHeader("lot", "Lot (Year)")}
-                                        {sortHeader("available", "Available", "right")}
-                                        {showCost ? sortHeader("cost", "Cost", "right") : null}
+                                        {sortHeader("searchName", t("pl.colSearchName"))}
+                                        {sortHeader("sku", t("pl.colSku"))}
+                                        {sortHeader("factoryCode", t("pl.colFactory"))}
+                                        {sortHeader("name", t("pl.colProduct"))}
+                                        {sortHeader("category", t("pl.colCategory"))}
+                                        {sortHeader("brand", t("pl.colBrand"))}
+                                        {sortHeader("origin", t("pl.colOrigin"))}
+                                        {sortHeader("pattern", t("pl.colPattern"))}
+                                        {sortHeader("rim", t("pl.colRim"))}
+                                        {sortHeader("lot", t("pl.colLot"))}
+                                        {sortHeader("available", t("pl.colAvailable"), "right")}
+                                        {showCost ? sortHeader("cost", t("pl.colCost"), "right") : null}
                                         {result.pricelists.map((list) => sortHeader(`price:${list.id}`, priceHeader(list), "right"))}
                                     </tr>
                                 </thead>
@@ -1145,11 +1151,11 @@ export function PriceListRequest() {
                                         const startsGroup = groupBy !== "none" && (index === 0 || groupKeyOf(pageRows[index - 1]) !== groupKey);
                                         const collapsed = groupBy !== "none" && collapsedGroups.has(groupKey);
                                         const productCount = new Set(groupRows.map((item) => item.productId)).size;
-                                        const groupTitle = groupBy === "product" ? row.name : groupBy === "brand" ? row.brand || "No brand" : row.lotName ? lotLabel(row) : "No lot";
+                                        const groupTitle = groupBy === "product" ? row.name : groupBy === "brand" ? row.brand || t("pl.noBrand") : row.lotName ? lotLabel(row) : t("pl.noLot");
                                         const groupNote =
                                             groupBy === "product"
-                                                ? `${row.brand ? `${row.brand} · ` : ""}${groupRows.length} lot${groupRows.length === 1 ? "" : "s"}`
-                                                : `${productCount} product${productCount === 1 ? "" : "s"} · ${groupRows.length} line${groupRows.length === 1 ? "" : "s"}`;
+                                                ? `${row.brand ? `${row.brand} · ` : ""}${tn("pl.lots", groupRows.length)}`
+                                                : `${tn("pl.products", productCount)} · ${tn("pl.lines", groupRows.length)}`;
                                         const groupSelected = groupRows.filter((item) => selected.has(item.key)).length;
                                         return (
                                         <Fragment key={row.key}>
@@ -1174,16 +1180,16 @@ export function PriceListRequest() {
                                                         }}
                                                         onChange={() => toggleGroupSelection(groupKey)}
                                                         className="h-4 w-4 rounded border-(--line)"
-                                                        aria-label="Select all rows of this group"
+                                                        aria-label={t("pl.selectGroup")}
                                                     />
                                                 </td>
                                                 <td colSpan={10} className="border border-(--line) px-3 py-2">
-                                                    {collapsed ? <ChevronRight className="mr-1 inline h-4 w-4" aria-hidden="true" /> : <ChevronDown className="mr-1 inline h-4 w-4" aria-hidden="true" />}
+                                                    {collapsed ? <ChevronRight className="me-1 inline h-4 w-4 rtl:rotate-180" aria-hidden="true" /> : <ChevronDown className="me-1 inline h-4 w-4" aria-hidden="true" />}
                                                     {groupTitle}
-                                                    <span className="ml-2 text-xs font-normal text-(--ink-soft)">{groupNote}</span>
+                                                    <span className="ms-2 text-xs font-normal text-(--ink-soft)">{groupNote}</span>
                                                 </td>
-                                                <td className="whitespace-nowrap border border-(--line) px-3 py-2 text-right tabular-nums text-(--accent)">
-                                                    {groupRows.reduce((total, item) => total + item.available, 0).toLocaleString("en-US", { maximumFractionDigits: 2 })}
+                                                <td className="whitespace-nowrap border border-(--line) px-3 py-2 text-end tabular-nums text-(--accent)">
+                                                    {fmtNumber(groupRows.reduce((total, item) => total + item.available, 0), { maximumFractionDigits: 2 })}
                                                 </td>
                                                 <td colSpan={(showCost ? 1 : 0) + result.pricelists.length} className="border border-(--line) px-3 py-2" />
                                             </tr>
@@ -1196,7 +1202,7 @@ export function PriceListRequest() {
                                                     checked={selected.has(row.key)}
                                                     onChange={() => toggleRow(row.key)}
                                                     className="h-4 w-4 rounded border-(--line)"
-                                                    aria-label="Include in the Excel file"
+                                                    aria-label={t("pl.includeRow")}
                                                 />
                                             </td>
                                             <td className="whitespace-nowrap border border-(--line)/70 px-3 py-2 text-(--ink-soft)">{row.searchName || "-"}</td>
@@ -1217,14 +1223,14 @@ export function PriceListRequest() {
                                                     "-"
                                                 )}
                                             </td>
-                                            <td className="whitespace-nowrap border border-(--line)/70 px-3 py-2 text-right font-semibold tabular-nums text-(--accent)">
-                                                {row.available.toLocaleString("en-US", { maximumFractionDigits: 2 })}
+                                            <td className="whitespace-nowrap border border-(--line)/70 px-3 py-2 text-end font-semibold tabular-nums text-(--accent)">
+                                                {fmtNumber(row.available, { maximumFractionDigits: 2 })}
                                             </td>
                                             {showCost ? (
-                                                <td className="whitespace-nowrap border border-(--line)/70 px-3 py-2 text-right tabular-nums">{formatPrice(row.cost ?? null)}</td>
+                                                <td className="whitespace-nowrap border border-(--line)/70 px-3 py-2 text-end tabular-nums">{formatPrice(row.cost ?? null)}</td>
                                             ) : null}
                                             {result.pricelists.map((list) => (
-                                                <td key={list.id} className="whitespace-nowrap border border-(--line)/70 px-3 py-2 text-right tabular-nums">
+                                                <td key={list.id} className="whitespace-nowrap border border-(--line)/70 px-3 py-2 text-end tabular-nums">
                                                     {formatPrice(row.prices[String(list.id)])}
                                                 </td>
                                             ))}
@@ -1244,38 +1250,38 @@ export function PriceListRequest() {
             {orderOpen && result ? (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onMouseDown={() => !orderSubmitting && setOrderOpen(false)}>
                     <div onMouseDown={(event) => event.stopPropagation()} className="w-full max-w-md rounded-2xl border border-(--line) bg-white p-5 shadow-xl">
-                        <h2 className="font-display text-lg">Create sales order</h2>
+                        <h2 className="font-display text-lg">{t("pl.orderTitle")}</h2>
                         {orderCreated ? (
                             <>
                                 <p className="mt-3 text-sm">
-                                    Created {orderCreated.map((order) => order.name + (order.companyName ? ` (${order.companyName})` : "")).join(", ")} as a draft quotation in Odoo.
+                                    {t("pl.orderCreated", { names: orderCreated.map((order) => order.name + (order.companyName ? ` (${order.companyName})` : "")).join(", ") })}
                                 </p>
                                 <div className="mt-4 flex justify-end">
                                     <button type="button" onClick={() => setOrderOpen(false)} className="rounded-xl bg-(--brand) px-4 py-2 text-sm font-medium text-white">
-                                        Done
+                                        {t("pl.done")}
                                     </button>
                                 </div>
                             </>
                         ) : (
                             <>
                                 <p className="mt-1 text-sm text-(--ink-soft)">
-                                    {orderLines.length} product{orderLines.length === 1 ? "" : "s"} from your ticked list, each at its available quantity.
+                                    {t("pl.orderIntro", { products: tn("pl.products", orderLines.length) })}
                                 </p>
                                 <label className="mt-4 block text-sm font-medium">
-                                    Customer <span className="text-(--brand)">*</span>
+                                    {t("common.customer")} <span className="text-(--brand)">*</span>
                                     <div className="mt-1 font-normal">
                                         <Select2
                                             value={orderCustomerId}
                                             onChange={setOrderCustomerId}
                                             options={orderCustomers}
                                             loading={orderCustomersLoading}
-                                            placeholder="Select a customer"
+                                            placeholder={t("stock.selectCustomer")}
                                         />
                                     </div>
                                 </label>
                                 {result.pricelists.length > 1 ? (
                                     <label className="mt-3 block text-sm font-medium">
-                                        Price to use
+                                        {t("pl.priceToUse")}
                                         <select
                                             value={orderPricelistId}
                                             onChange={(event) => setOrderPricelistId(event.target.value)}
@@ -1291,13 +1297,13 @@ export function PriceListRequest() {
                                 ) : null}
                                 {orderLines.length < selectedShown.length ? (
                                     <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                                        {selectedShown.length - orderLines.length} ticked product{selectedShown.length - orderLines.length === 1 ? " has" : "s have"} no price in this column or no stock, so {selectedShown.length - orderLines.length === 1 ? "it is" : "they are"} left out.
+                                        {tn("pl.leftOut", selectedShown.length - orderLines.length)}
                                     </p>
                                 ) : null}
                                 {orderError ? <p className="mt-3 text-sm text-red-600">{orderError}</p> : null}
                                 <div className="mt-5 flex justify-end gap-2">
                                     <button type="button" onClick={() => setOrderOpen(false)} disabled={orderSubmitting} className="rounded-xl px-3 py-2 text-sm">
-                                        Cancel
+                                        {t("common.cancel")}
                                     </button>
                                     <button
                                         type="button"
@@ -1305,7 +1311,7 @@ export function PriceListRequest() {
                                         disabled={orderSubmitting || orderLines.length === 0}
                                         className="rounded-xl bg-(--brand) px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
                                     >
-                                        {orderSubmitting ? "Creating..." : "Create"}
+                                        {orderSubmitting ? t("pl.creating") : t("pl.create")}
                                     </button>
                                 </div>
                             </>

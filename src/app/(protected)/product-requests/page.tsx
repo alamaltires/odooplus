@@ -15,6 +15,8 @@ import {
     X,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
+import { useI18n } from "@/lib/i18n/provider";
+import type { MessageKey } from "@/lib/i18n/messages/en";
 import {
     createProductRequest,
     deleteProductRequest,
@@ -31,18 +33,18 @@ import { MyDocuments } from "@/components/my-documents";
 
 type ReferenceProduct = { id: number; name: string; brandName: string };
 
-const REQUEST_TYPE_OPTIONS: Array<{ value: ProductRequestType; label: string; hint: string }> = [
-    { value: "missing_size", label: "Size", hint: "The brand/pattern exists, but not in this size." },
-    { value: "missing_pattern", label: "Pattern", hint: "The brand exists, but not this tread pattern." },
-    { value: "more_quantity", label: "Quantity", hint: "It exists, but there isn't enough stock." },
-    { value: "new_product", label: "New product", hint: "This product doesn't exist in the catalogue at all." },
+const REQUEST_TYPE_OPTIONS: Array<{ value: ProductRequestType; label: MessageKey; hint: MessageKey }> = [
+    { value: "missing_size", label: "fastOrders.typeSize", hint: "fastOrders.typeSizeHint" },
+    { value: "missing_pattern", label: "fastOrders.typePattern", hint: "fastOrders.typePatternHint" },
+    { value: "more_quantity", label: "fastOrders.typeQuantity", hint: "fastOrders.typeQuantityHint" },
+    { value: "new_product", label: "fastOrders.typeNew", hint: "fastOrders.typeNewHint" },
 ];
 
-const REQUEST_TYPE_LABELS: Record<ProductRequestType, string> = {
-    new_product: "New Product",
-    missing_size: "Missing Size",
-    missing_pattern: "Missing Pattern",
-    more_quantity: "More Quantity",
+const REQUEST_TYPE_LABELS: Record<ProductRequestType, MessageKey> = {
+    new_product: "fastOrders.labelNew",
+    missing_size: "fastOrders.labelMissingSize",
+    missing_pattern: "fastOrders.labelMissingPattern",
+    more_quantity: "fastOrders.labelMoreQuantity",
 };
 
 const REQUEST_TYPE_STYLES: Record<ProductRequestType, string> = {
@@ -51,19 +53,6 @@ const REQUEST_TYPE_STYLES: Record<ProductRequestType, string> = {
     missing_pattern: "bg-[rgba(109,40,217,0.1)] text-purple-700",
     more_quantity: "bg-sky-100 text-sky-800",
 };
-
-function formatDateTime(value: string) {
-    if (!value) return "-";
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return value;
-    return date.toLocaleString(undefined, {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-    });
-}
 
 // The auto-drafted starting point for Notes, rebuilt from whatever's filled
 // in above it (request type, brand, size, pattern, reference product). The
@@ -100,6 +89,7 @@ function composeAutoNotes(input: {
 
 export default function ProductRequestsPage() {
     const { user, role } = useAuth();
+    const { t, formatDateTime } = useI18n();
     const isAdmin = role === "admin";
 
     const [activeTab, setActiveTab] = useState<"search" | "requests" | "pricelist" | "orders" | "invoices">("search");
@@ -151,7 +141,7 @@ export default function ProductRequestsPage() {
                 setRequestsLoaded(true);
             })
             .catch((error) => {
-                setRequestsError(error instanceof Error ? error.message : "Failed to load requests.");
+                setRequestsError(error instanceof Error ? error.message : t("fastOrders.loadFailed"));
             })
             .finally(() => setRequestsLoading(false));
     }
@@ -244,7 +234,7 @@ export default function ProductRequestsPage() {
                 loadMyRequests();
             }
         } catch (error) {
-            setSubmitError(error instanceof Error ? error.message : "Failed to save your request.");
+            setSubmitError(error instanceof Error ? error.message : t("fastOrders.saveFailed"));
         } finally {
             setSubmitting(false);
         }
@@ -257,7 +247,7 @@ export default function ProductRequestsPage() {
             const data = await setProductRequestSeen(item.id, !item.seen);
             setRequests((current) => current.map((row) => (row.id === item.id ? data.request : row)));
         } catch (error) {
-            setRowActionError(error instanceof Error ? error.message : "Failed to update request.");
+            setRowActionError(error instanceof Error ? error.message : t("fastOrders.updateFailed"));
         } finally {
             setPendingRowId(null);
         }
@@ -270,7 +260,7 @@ export default function ProductRequestsPage() {
             await deleteProductRequest(item.id);
             setRequests((current) => current.filter((row) => row.id !== item.id));
         } catch (error) {
-            setRowActionError(error instanceof Error ? error.message : "Failed to delete request.");
+            setRowActionError(error instanceof Error ? error.message : t("fastOrders.deleteFailed"));
         } finally {
             setPendingRowId(null);
             setConfirmDeleteId(null);
@@ -288,10 +278,9 @@ export default function ProductRequestsPage() {
         <section>
             <div className="flex items-start justify-between gap-4">
                 <div>
-                    <h1 className="font-display text-3xl">Fast Orders</h1>
+                    <h1 className="font-display text-3xl">{t("fastOrders.title")}</h1>
                     <p className="mt-1 text-sm text-(--ink-soft)">
-                        Search stock, add products to the cart and create a quotation in Odoo. If what you need isn&rsquo;t
-                        there — wrong size, wrong pattern, not enough quantity, or entirely new — request it in a few clicks.
+                        {t("fastOrders.intro")}
                     </p>
                 </div>
                 <PackageSearch className="h-8 w-8 text-(--brand)" aria-hidden="true" />
@@ -308,7 +297,7 @@ export default function ProductRequestsPage() {
                     }`}
                 >
                     <Search className="h-4 w-4" aria-hidden="true" />
-                    Search &amp; Order
+                    {t("fastOrders.tabSearch")}
                 </button>
                 <button
                     type="button"
@@ -320,7 +309,7 @@ export default function ProductRequestsPage() {
                     }`}
                 >
                     <ShoppingCart className="h-4 w-4" aria-hidden="true" />
-                    My Sales Orders
+                    {t("fastOrders.tabOrders")}
                 </button>
                 <button
                     type="button"
@@ -335,7 +324,7 @@ export default function ProductRequestsPage() {
                     }`}
                 >
                     <FileText className="h-4 w-4" aria-hidden="true" />
-                    My Invoices
+                    {t("fastOrders.tabInvoices")}
                 </button>
                 <button
                     type="button"
@@ -347,7 +336,7 @@ export default function ProductRequestsPage() {
                     }`}
                 >
                     <ClipboardList className="h-4 w-4" aria-hidden="true" />
-                    Product Request
+                    {t("fastOrders.tabRequests")}
                 </button>
                 <button
                     type="button"
@@ -359,7 +348,7 @@ export default function ProductRequestsPage() {
                     }`}
                 >
                     <FileSpreadsheet className="h-4 w-4" aria-hidden="true" />
-                    Price List Generator
+                    {t("fastOrders.tabPriceList")}
                 </button>
             </div>
 
@@ -390,11 +379,9 @@ export default function ProductRequestsPage() {
                 <div className="mt-6 rounded-2xl border border-(--line) bg-(--card) p-5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                         <div>
-                            <h2 className="font-display text-xl">{isAdmin ? "All Requests" : "My Requests"}</h2>
+                            <h2 className="font-display text-xl">{isAdmin ? t("fastOrders.allRequests") : t("fastOrders.myRequests")}</h2>
                             <p className="mt-1 text-sm text-(--ink-soft)">
-                                {isAdmin
-                                    ? "Every product request submitted by your team, newest first."
-                                    : "Products you've requested, newest first."}
+                                {isAdmin ? t("fastOrders.allRequestsHint") : t("fastOrders.myRequestsHint")}
                             </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
@@ -404,7 +391,7 @@ export default function ProductRequestsPage() {
                                 className="inline-flex shrink-0 items-center gap-2 rounded-xl border border-(--line) bg-white px-4 py-2 text-sm font-medium text-(--ink) hover:bg-(--chip)"
                             >
                                 <Plus className="h-4 w-4" aria-hidden="true" />
-                                New Request
+                                {t("fastOrders.newRequest")}
                             </button>
                         </div>
                     </div>
@@ -413,27 +400,27 @@ export default function ProductRequestsPage() {
                     {rowActionError ? <p className="mt-4 text-sm text-red-600">{rowActionError}</p> : null}
 
                     {requestsLoading ? (
-                        <p className="mt-4 text-sm text-(--ink-soft)">Loading...</p>
+                        <p className="mt-4 text-sm text-(--ink-soft)">{t("common.loading")}</p>
                     ) : requests.length === 0 ? (
                         <p className="mt-4 text-sm text-(--ink-soft)">
-                            {isAdmin ? "No product requests yet." : "You haven't requested any products yet."}
+                            {isAdmin ? t("fastOrders.emptyAll") : t("fastOrders.emptyMine")}
                         </p>
                     ) : (
                         <div className="mt-4 overflow-x-auto rounded-xl border border-(--line)">
-                            <table className="min-w-full border-collapse text-left text-sm">
+                            <table className="min-w-full border-collapse text-start text-sm">
                                 <thead className="bg-(--chip) text-(--ink-soft)">
                                     <tr>
-                                        <th className="border border-(--line) px-4 py-3 font-medium">Date</th>
-                                        <th className="border border-(--line) px-4 py-3 font-medium">Type</th>
-                                        <th className="border border-(--line) px-4 py-3 font-medium">Brand</th>
-                                        <th className="border border-(--line) px-4 py-3 font-medium">Size</th>
-                                        <th className="border border-(--line) px-4 py-3 font-medium">Pattern</th>
-                                        <th className="border border-(--line) px-4 py-3 font-medium">Reference</th>
-                                        <th className="border border-(--line) px-4 py-3 font-medium">Notes</th>
+                                        <th className="border border-(--line) px-4 py-3 font-medium">{t("common.date")}</th>
+                                        <th className="border border-(--line) px-4 py-3 font-medium">{t("fastOrders.colType")}</th>
+                                        <th className="border border-(--line) px-4 py-3 font-medium">{t("fastOrders.colBrand")}</th>
+                                        <th className="border border-(--line) px-4 py-3 font-medium">{t("fastOrders.colSize")}</th>
+                                        <th className="border border-(--line) px-4 py-3 font-medium">{t("fastOrders.colPattern")}</th>
+                                        <th className="border border-(--line) px-4 py-3 font-medium">{t("fastOrders.colReference")}</th>
+                                        <th className="border border-(--line) px-4 py-3 font-medium">{t("fastOrders.colNotes")}</th>
                                         {isAdmin ? (
-                                            <th className="border border-(--line) px-4 py-3 font-medium">Requested By</th>
+                                            <th className="border border-(--line) px-4 py-3 font-medium">{t("fastOrders.colRequestedBy")}</th>
                                         ) : null}
-                                        <th className="border border-(--line) px-4 py-3 font-medium">Status</th>
+                                        <th className="border border-(--line) px-4 py-3 font-medium">{t("common.status")}</th>
                                         {isAdmin ? (
                                             <th className="border border-(--line) px-4 py-3 font-medium" />
                                         ) : null}
@@ -452,7 +439,7 @@ export default function ProductRequestsPage() {
                                                 <span
                                                     className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${REQUEST_TYPE_STYLES[item.requestType]}`}
                                                 >
-                                                    {REQUEST_TYPE_LABELS[item.requestType]}
+                                                    {t(REQUEST_TYPE_LABELS[item.requestType])}
                                                 </span>
                                             </td>
                                             <td className="border border-(--line) px-4 py-3">{item.brand || "-"}</td>
@@ -480,10 +467,10 @@ export default function ProductRequestsPage() {
                                                                 ? "bg-(--accent) text-white"
                                                                 : "bg-(--chip) text-(--ink-soft) hover:bg-[rgba(74,184,72,0.15)]"
                                                         }`}
-                                                        title={item.seen ? `Seen by ${item.seenByEmail || "admin"}` : "Mark as seen"}
+                                                        title={item.seen ? t("fastOrders.seenBy", { name: item.seenByEmail || t("fastOrders.adminFallback") }) : t("fastOrders.markSeen")}
                                                     >
                                                         <Eye className="h-3 w-3" aria-hidden="true" />
-                                                        {item.seen ? "Seen" : "New"}
+                                                        {item.seen ? t("fastOrders.seen") : t("fastOrders.new")}
                                                     </button>
                                                 ) : (
                                                     <span
@@ -493,7 +480,7 @@ export default function ProductRequestsPage() {
                                                                 : "bg-(--chip) text-(--ink-soft)"
                                                         }`}
                                                     >
-                                                        {item.seen ? "Seen" : "New"}
+                                                        {item.seen ? t("fastOrders.seen") : t("fastOrders.new")}
                                                     </span>
                                                 )}
                                             </td>
@@ -501,14 +488,14 @@ export default function ProductRequestsPage() {
                                                 <td className="border border-(--line) px-4 py-3">
                                                     {confirmDeleteId === item.id ? (
                                                         <div className="flex items-center gap-1.5 whitespace-nowrap">
-                                                            <span className="text-xs text-(--ink-soft)">Delete?</span>
+                                                            <span className="text-xs text-(--ink-soft)">{t("fastOrders.deleteQuestion")}</span>
                                                             <button
                                                                 type="button"
                                                                 onClick={() => handleDelete(item)}
                                                                 disabled={pendingRowId === item.id}
                                                                 className="rounded-lg bg-red-600 px-2 py-1 text-xs font-medium text-white disabled:cursor-not-allowed disabled:opacity-60"
                                                             >
-                                                                {pendingRowId === item.id ? "…" : "Yes"}
+                                                                {pendingRowId === item.id ? "…" : t("common.yes")}
                                                             </button>
                                                             <button
                                                                 type="button"
@@ -516,7 +503,7 @@ export default function ProductRequestsPage() {
                                                                 disabled={pendingRowId === item.id}
                                                                 className="rounded-lg border border-(--line) px-2 py-1 text-xs font-medium text-(--ink-soft) disabled:cursor-not-allowed disabled:opacity-60"
                                                             >
-                                                                No
+                                                                {t("common.no")}
                                                             </button>
                                                         </div>
                                                     ) : (
@@ -524,8 +511,8 @@ export default function ProductRequestsPage() {
                                                             type="button"
                                                             onClick={() => setConfirmDeleteId(item.id)}
                                                             className="inline-flex h-8 w-8 items-center justify-center rounded-full text-(--ink-soft) hover:bg-red-50 hover:text-red-600"
-                                                            aria-label="Delete request"
-                                                            title="Delete request"
+                                                            aria-label={t("fastOrders.deleteRequest")}
+                                                            title={t("fastOrders.deleteRequest")}
                                                         >
                                                             <Trash2 className="h-4 w-4" aria-hidden="true" />
                                                         </button>
@@ -549,25 +536,25 @@ export default function ProductRequestsPage() {
                     <div
                         role="dialog"
                         aria-modal="true"
-                        aria-label="Request a product"
+                        aria-label={t("fastOrders.requestAProduct")}
                         className="w-full max-w-md rounded-2xl border border-(--line) bg-(--card) shadow-2xl animate-[dash-rise_0.25s_ease-out_both]"
                         onClick={(event) => event.stopPropagation()}
                     >
                         {submitSuccess ? (
                             <div className="px-6 py-10 text-center">
                                 <CheckCircle2 className="mx-auto h-10 w-10 text-(--accent)" aria-hidden="true" />
-                                <p className="mt-3 font-display text-xl">Request sent</p>
-                                <p className="mt-1 text-sm text-(--ink-soft)">We&rsquo;ll look into it.</p>
+                                <p className="mt-3 font-display text-xl">{t("fastOrders.requestSent")}</p>
+                                <p className="mt-1 text-sm text-(--ink-soft)">{t("fastOrders.willLookInto")}</p>
                             </div>
                         ) : (
                             <form onSubmit={handleSubmitRequest}>
                                 <div className="flex items-center justify-between gap-3 px-6 pt-5">
-                                    <h2 className="font-display text-xl">Request</h2>
+                                    <h2 className="font-display text-xl">{t("fastOrders.requestTitle")}</h2>
                                     <button
                                         type="button"
                                         onClick={() => setPanelOpen(false)}
                                         className="inline-flex h-8 w-8 items-center justify-center rounded-full text-(--ink-soft) hover:bg-(--chip)"
-                                        aria-label="Close"
+                                        aria-label={t("common.close")}
                                     >
                                         <X className="h-4 w-4" aria-hidden="true" />
                                     </button>
@@ -583,35 +570,35 @@ export default function ProductRequestsPage() {
                                                 type="button"
                                                 onClick={clearReference}
                                                 className="shrink-0 rounded-full p-1 text-(--ink-soft) hover:bg-white hover:text-(--ink)"
-                                                aria-label="Remove reference product"
-                                                title="Remove reference product"
+                                                aria-label={t("fastOrders.removeReference")}
+                                                title={t("fastOrders.removeReference")}
                                             >
                                                 <X className="h-3.5 w-3.5" aria-hidden="true" />
                                             </button>
                                         </div>
                                     ) : null}
 
-                                    <div className="grid grid-cols-4 gap-1 rounded-xl bg-(--chip) p-1" role="tablist" aria-label="What do you need?">
+                                    <div className="grid grid-cols-4 gap-1 rounded-xl bg-(--chip) p-1" role="tablist" aria-label={t("fastOrders.whatDoYouNeed")}>
                                         {REQUEST_TYPE_OPTIONS.map((option) => (
                                             <button
                                                 key={option.value}
                                                 type="button"
                                                 role="tab"
                                                 aria-selected={requestType === option.value}
-                                                title={option.hint}
+                                                title={t(option.hint)}
                                                 onClick={() => setRequestType(option.value)}
                                                 className={`rounded-lg px-2 py-1.5 text-xs font-medium transition ${
                                                     requestType === option.value ? "bg-white text-(--brand) shadow-sm" : "text-(--ink-soft) hover:text-(--ink)"
                                                 }`}
                                             >
-                                                {option.label}
+                                                {t(option.label)}
                                             </button>
                                         ))}
                                     </div>
 
                                     {showBrand ? (
                                         <label className="block">
-                                            <span className="mb-1 block text-xs font-medium text-(--ink-soft)">Brand</span>
+                                            <span className="mb-1 block text-xs font-medium text-(--ink-soft)">{t("fastOrders.colBrand")}</span>
                                             <input
                                                 ref={firstFieldRef}
                                                 value={brand}
@@ -631,7 +618,7 @@ export default function ProductRequestsPage() {
                                         <div className={`grid gap-3 ${showSize && showPattern ? "grid-cols-2" : ""}`}>
                                             {showSize ? (
                                                 <label className="block">
-                                                    <span className="mb-1 block text-xs font-medium text-(--ink-soft)">Size</span>
+                                                    <span className="mb-1 block text-xs font-medium text-(--ink-soft)">{t("fastOrders.colSize")}</span>
                                                     <input
                                                         ref={showBrand ? undefined : firstFieldRef}
                                                         value={size}
@@ -643,7 +630,7 @@ export default function ProductRequestsPage() {
                                             ) : null}
                                             {showPattern ? (
                                                 <label className="block">
-                                                    <span className="mb-1 block text-xs font-medium text-(--ink-soft)">Pattern</span>
+                                                    <span className="mb-1 block text-xs font-medium text-(--ink-soft)">{t("fastOrders.colPattern")}</span>
                                                     <input
                                                         ref={showBrand || showSize ? undefined : firstFieldRef}
                                                         value={pattern}
@@ -657,7 +644,7 @@ export default function ProductRequestsPage() {
                                     ) : null}
                                     {showQuantity ? (
                                         <label className="block">
-                                            <span className="mb-1 block text-xs font-medium text-(--ink-soft)">How many do you need?</span>
+                                            <span className="mb-1 block text-xs font-medium text-(--ink-soft)">{t("fastOrders.howMany")}</span>
                                             <input
                                                 ref={showBrand ? undefined : firstFieldRef}
                                                 value={quantity}
@@ -670,12 +657,12 @@ export default function ProductRequestsPage() {
                                     ) : null}
 
                                     <label className="block">
-                                        <span className="mb-1 block text-xs font-medium text-(--ink-soft)">Note (optional)</span>
+                                        <span className="mb-1 block text-xs font-medium text-(--ink-soft)">{t("fastOrders.noteOptional")}</span>
                                         <textarea
                                             value={notes}
                                             onChange={(event) => setNotes(event.target.value)}
                                             rows={2}
-                                            placeholder="Customer, urgency…"
+                                            placeholder={t("fastOrders.notePlaceholder")}
                                             className="w-full resize-none rounded-xl border border-(--line) bg-white px-3 py-2 text-sm"
                                         />
                                     </label>
@@ -689,14 +676,14 @@ export default function ProductRequestsPage() {
                                         onClick={() => setPanelOpen(false)}
                                         className="rounded-xl px-4 py-2 text-sm font-medium text-(--ink-soft) hover:bg-(--chip)"
                                     >
-                                        Cancel
+                                        {t("common.cancel")}
                                     </button>
                                     <button
                                         type="submit"
                                         disabled={submitting}
                                         className="rounded-xl bg-(--brand) px-5 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                                     >
-                                        {submitting ? "Sending..." : "Send request"}
+                                        {submitting ? t("fastOrders.sending") : t("fastOrders.sendRequest")}
                                     </button>
                                 </div>
                             </form>

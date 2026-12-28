@@ -8,6 +8,9 @@ import { getDisplayCurrency } from "@/lib/display-currency";
 import { writeWorkbook } from "@/lib/client-activity";
 import { maxFollowupEnd, validateFollowupRange } from "@/lib/followup-range";
 import type { OdooCustomerFollowupReport, OdooCustomerFollowupRow, OdooCustomerOption } from "@/types/odoo";
+import { useI18n } from "@/lib/i18n/provider";
+import type { MessageKey } from "@/lib/i18n/messages/en";
+import { fmtDate } from "@/lib/i18n/format";
 
 type SortKey = "customerName" | "paymentTerm" | "orderCount" | "salesTotal" | "grossProfit" | "periodPayments" | "totalDue";
 
@@ -31,7 +34,7 @@ function formatDate(value: string) {
     if (!value) return "-";
     const date = new Date(value.includes("T") || value.length <= 10 ? value : `${value.replace(" ", "T")}Z`);
     if (Number.isNaN(date.getTime())) return value;
-    return date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+    return fmtDate(date, { day: "numeric", month: "short", year: "numeric" });
 }
 
 function daysBetween(startDate: string, endDate: string) {
@@ -39,16 +42,16 @@ function daysBetween(startDate: string, endDate: string) {
 }
 
 /** Quick period choices; every one is within the one-month limit. */
-const PRESETS: Array<{ label: string; range: () => [string, string] }> = [
+const PRESETS: Array<{ label: MessageKey; range: () => [string, string] }> = [
     {
-        label: "This month",
+        label: "cfr.preset.thisMonth",
         range: () => {
             const now = new Date();
             return [isoDate(new Date(Date.UTC(now.getFullYear(), now.getMonth(), 1))), todayISO()];
         },
     },
     {
-        label: "Last month",
+        label: "cfr.preset.lastMonth",
         range: () => {
             const now = new Date();
             return [
@@ -58,34 +61,35 @@ const PRESETS: Array<{ label: string; range: () => [string, string] }> = [
         },
     },
     {
-        label: "Last 7 days",
+        label: "cfr.preset.last7",
         range: () => [isoDate(new Date(Date.now() - 6 * 86_400_000)), todayISO()],
     },
     {
-        label: "Last 15 days",
+        label: "cfr.preset.last15",
         range: () => [isoDate(new Date(Date.now() - 14 * 86_400_000)), todayISO()],
     },
     {
-        label: "Last 30 days",
+        label: "cfr.preset.last30",
         range: () => [isoDate(new Date(Date.now() - 29 * 86_400_000)), todayISO()],
     },
 ];
 
-const LISTS: Array<{ key: FollowupCustomerList; label: string; hint: string }> = [
-    { key: "act", label: "Customer ACT", hint: "Only customers tagged Customer ACT" },
-    { key: "assigned", label: "Assigned only", hint: "Only customers that have a salesperson assigned" },
-    { key: "all", label: "All (including untagged)", hint: "Every customer, whatever its tag" },
+const LISTS: Array<{ key: FollowupCustomerList; label: MessageKey; hint: MessageKey }> = [
+    { key: "act", label: "cfr.list.act", hint: "cfr.list.act.hint" },
+    { key: "assigned", label: "cfr.list.assigned", hint: "cfr.list.assigned.hint" },
+    { key: "all", label: "cfr.list.all", hint: "cfr.list.all.hint" },
 ];
 
 const ALL_CUSTOMERS = "all";
 
-const DEFAULT_PRESET = PRESETS.find((preset) => preset.label === "Last 7 days") ?? PRESETS[0];
+const DEFAULT_PRESET = PRESETS.find((preset) => preset.label === "cfr.preset.last7") ?? PRESETS[0];
 
 function sanitizeFileName(value: string) {
     return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "report";
 }
 
 export function CustomerFollowupReport() {
+    const { t, tn } = useI18n();
     const [customers, setCustomers] = useState<OdooCustomerOption[]>([]);
     const [customersLoading, setCustomersLoading] = useState(true);
     const [customersError, setCustomersError] = useState<string | null>(null);
@@ -125,7 +129,7 @@ export function CustomerFollowupReport() {
                 setSelectedIds((current) => current.filter((id) => id === ALL_CUSTOMERS || available.has(id)));
             })
             .catch((loadError) => {
-                if (!stale) setCustomersError(loadError instanceof Error ? loadError.message : "Failed to load customers.");
+                if (!stale) setCustomersError(loadError instanceof Error ? loadError.message : t("cfr.failedToLoadCustomers"));
             })
             .finally(() => {
                 if (!stale) setCustomersLoading(false);
@@ -133,7 +137,7 @@ export function CustomerFollowupReport() {
         return () => {
             stale = true;
         };
-    }, [list]);
+    }, [list, t]);
 
     useEffect(() => {
         if (!detail) return undefined;
@@ -173,7 +177,7 @@ export function CustomerFollowupReport() {
         getFollowupOrderDetails(orderId)
             .then((data) => setOrderDetails((current) => ({ ...current, [orderId]: data.order })))
             .catch((loadError) =>
-                setOrderErrors((current) => ({ ...current, [orderId]: loadError instanceof Error ? loadError.message : "Could not load this order." }))
+                setOrderErrors((current) => ({ ...current, [orderId]: loadError instanceof Error ? loadError.message : t("cfr.couldNotLoadThis") }))
             )
             .finally(() => setOrderLoading((current) => (current === orderId ? null : current)));
     }
@@ -213,7 +217,7 @@ export function CustomerFollowupReport() {
             setOpenOrderId(null);
         } catch (generateError) {
             setReport(null);
-            setError(generateError instanceof Error ? generateError.message : "Failed to build the report.");
+            setError(generateError instanceof Error ? generateError.message : t("cfr.failedToBuildThe"));
         } finally {
             setLoading(false);
         }
@@ -264,33 +268,33 @@ export function CustomerFollowupReport() {
             workbook,
             XLSX.utils.json_to_sheet(
                 rows.map((row) => ({
-                    Customer: row.customerName,
-                    "Payment terms": row.paymentTerm,
-                    Salesperson: row.salespersonName,
-                    "Sales orders": row.orderCount,
-                    "Sales total": row.salesTotal,
-                    ...(withGp ? { Margin: row.grossProfit, "Margin %": row.gpPercent ?? "" } : {}),
-                    "Period payments": row.periodPayments,
-                    "Total due": row.totalDue ?? "",
+                    [t("cfr.customerWord")]: row.customerName,
+                    [t("cfr.h.paymentTerms")]: row.paymentTerm,
+                    [t("cfr.salesperson")]: row.salespersonName,
+                    [t("cfr.h.salesOrders")]: row.orderCount,
+                    [t("cfr.h.salesTotal")]: row.salesTotal,
+                    ...(withGp ? { [t("cfr.h.margin")]: row.grossProfit, [t("cfr.x.marginPct")]: row.gpPercent ?? "" } : {}),
+                    [t("cfr.h.periodPayments")]: row.periodPayments,
+                    [t("cfr.h.totalDue")]: row.totalDue ?? "",
                 }))
             ),
-            "Customers"
+            t("cfr.x.customersSheet")
         );
         XLSX.utils.book_append_sheet(
             workbook,
             XLSX.utils.json_to_sheet(
                 rows.flatMap((row) =>
                     row.orders.map((order) => ({
-                        Customer: row.customerName,
-                        Order: order.name,
-                        Date: formatDate(order.date),
-                        Salesperson: order.salespersonName,
-                        Amount: order.amount,
-                        ...(withGp ? { Margin: order.grossProfit } : {}),
+                        [t("cfr.customerWord")]: row.customerName,
+                        [t("cfr.order")]: order.name,
+                        [t("cfr.date")]: formatDate(order.date),
+                        [t("cfr.salesperson")]: order.salespersonName,
+                        [t("cfr.amount")]: order.amount,
+                        ...(withGp ? { [t("cfr.margin")]: order.grossProfit } : {}),
                     }))
                 )
             ),
-            "Sales orders"
+            t("cfr.x.ordersSheet")
         );
         writeWorkbook(XLSX, workbook, `customer-followup-${sanitizeFileName(`${report.startDate}-${report.endDate}`)}.xlsx`);
     }
@@ -300,7 +304,7 @@ export function CustomerFollowupReport() {
 
     function headerCell(label: string, key: SortKey, align: "left" | "right" = "left") {
         return (
-            <th className={`px-3 py-2.5 font-medium ${align === "right" ? "text-right" : ""}`} aria-sort={sortKey === key ? (sortDesc ? "descending" : "ascending") : "none"}>
+            <th className={`px-3 py-2.5 font-medium ${align === "right" ? "text-end" : ""}`} aria-sort={sortKey === key ? (sortDesc ? "descending" : "ascending") : "none"}>
                 <button type="button" onClick={() => sortBy(key)} className={`inline-flex items-center gap-1 ${align === "right" ? "flex-row-reverse" : ""} hover:text-(--ink)`}>
                     {label}
                     {sortKey === key ? <SortIcon className="h-3.5 w-3.5" aria-hidden="true" /> : null}
@@ -313,9 +317,9 @@ export function CustomerFollowupReport() {
         <section>
             <div className="flex items-start justify-between gap-4">
                 <div>
-                    <h1 className="font-display text-3xl">Customer Followup Report</h1>
+                    <h1 className="font-display text-3xl">{t("cfr.customerFollowupReport")}</h1>
                     <p className="mt-1 text-sm text-(--ink-soft)">
-                        What your customers ordered in a period, the margin on it, and what they still owe.
+                        {t("cfr.whatYourCustomersOrdered")}
                     </p>
                 </div>
                 <Users className="h-8 w-8 shrink-0 text-(--brand)" aria-hidden="true" />
@@ -325,23 +329,23 @@ export function CustomerFollowupReport() {
                 {/* Step 1 */}
                 <div>
                     <p className="mb-2 text-sm font-medium">
-                        <span className="mr-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-(--brand) text-xs text-white">1</span>
-                        Which customers?
+                        <span className="me-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-(--brand) text-xs text-white">1</span>
+                        {t("cfr.whichCustomers")}
                     </p>
                     <div className="mt-3 flex flex-wrap items-center gap-2">
-                        <span className="text-xs text-(--ink-soft)">Customer list</span>
+                        <span className="text-xs text-(--ink-soft)">{t("cfr.customerList")}</span>
                         {LISTS.map((item) => (
                             <button
                                 key={item.key}
                                 type="button"
                                 onClick={() => setList(item.key)}
                                 aria-pressed={list === item.key}
-                                title={item.hint}
+                                title={t(item.hint)}
                                 className={`rounded-full border px-3 py-1.5 text-xs transition ${
                                     list === item.key ? "border-(--brand) bg-(--brand) font-medium text-white" : "border-(--line) bg-white hover:bg-(--chip)"
                                 }`}
                             >
-                                {item.label}
+                                {t(item.label)}
                             </button>
                         ))}
                     </div>
@@ -356,8 +360,8 @@ export function CustomerFollowupReport() {
                             options={[
                                 {
                                     value: ALL_CUSTOMERS,
-                                    label: `All customers${customersLoading ? "" : ` (${customers.length})`}`,
-                                    description: "Every customer in the list above that has invoiced sales orders in the period",
+                                    label: `${t("cfr.allCustomers")}${customersLoading ? "" : ` (${customers.length})`}`,
+                                    description: t("cfr.allCustomersDesc"),
                                 },
                                 ...customers.map((customer) => ({
                                     value: String(customer.id),
@@ -367,9 +371,9 @@ export function CustomerFollowupReport() {
                             ]}
                             max={Math.max(1, customers.length + 1)}
                             loading={customersLoading}
-                            loadingText="Loading customers..."
-                            placeholder="Search and pick one or more customers, or All customers"
-                            searchPlaceholder="Type a customer or salesperson name"
+                            loadingText={t("cfr.loadingCustomers")}
+                            placeholder={t("cfr.searchAndPickOne")}
+                            searchPlaceholder={t("cfr.searchPh")}
                         />
                     </div>
                     {customersError ? <p className="mt-2 text-sm text-red-600">{customersError}</p> : null}
@@ -378,12 +382,12 @@ export function CustomerFollowupReport() {
                 {/* Step 2 */}
                 <div>
                     <p className="mb-2 text-sm font-medium">
-                        <span className="mr-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-(--brand) text-xs text-white">2</span>
-                        Which period?
+                        <span className="me-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-(--brand) text-xs text-white">2</span>
+                        {t("cfr.whichPeriod")}
                     </p>
                     <div className="flex flex-wrap items-end gap-3">
                         <label className="block">
-                            <span className="mb-1 block text-xs text-(--ink-soft)">From</span>
+                            <span className="mb-1 block text-xs text-(--ink-soft)">{t("cfr.from")}</span>
                             <input
                                 type="date"
                                 value={startDate}
@@ -392,7 +396,7 @@ export function CustomerFollowupReport() {
                             />
                         </label>
                         <label className="block">
-                            <span className="mb-1 block text-xs text-(--ink-soft)">To</span>
+                            <span className="mb-1 block text-xs text-(--ink-soft)">{t("cfr.to")}</span>
                             <input
                                 type="date"
                                 value={endDate}
@@ -420,7 +424,7 @@ export function CustomerFollowupReport() {
                                             active ? "border-(--brand) bg-(--brand) font-medium text-white" : "border-(--line) bg-white hover:bg-(--chip)"
                                         }`}
                                     >
-                                        {preset.label}
+                                        {t(preset.label)}
                                     </button>
                                 );
                             })}
@@ -432,7 +436,7 @@ export function CustomerFollowupReport() {
                         </p>
                     ) : (
                         <p className="mt-2 text-xs text-(--ink-soft)">
-                            {formatDate(startDate)} to {formatDate(endDate)} · {periodDays} day{periodDays === 1 ? "" : "s"}
+                            {t("cfr.period", { start: formatDate(startDate), end: formatDate(endDate), days: tn("cfr.nDays", periodDays) })}
                         </p>
                     )}
                 </div>
@@ -444,16 +448,16 @@ export function CustomerFollowupReport() {
                         className="inline-flex items-center gap-2 rounded-xl bg-(--brand) px-5 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
                     >
                         {loading ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
-                        {loading ? "Building report..." : "Generate report"}
+                        {loading ? t("cfr.buildingReport") : t("cfr.generateReport")}
                     </button>
                     <button
                         type="button"
                         onClick={() => void handleNotActive()}
                         disabled={loading || !!rangeError || customersLoading || customers.length === 0}
-                        title="List the customers of the chosen customer list that were not invoiced at all in the period. No customer needs to be picked."
+                        title={t("cfr.listTheCustomersOf")}
                         className="inline-flex items-center gap-2 rounded-xl border border-(--brand) bg-white px-5 py-2.5 text-sm font-medium text-(--brand) hover:bg-(--chip) disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                        Not active customers only
+                        {t("cfr.notActiveCustomersOnly")}
                     </button>
                     <button
                         type="button"
@@ -461,10 +465,10 @@ export function CustomerFollowupReport() {
                         disabled={loading}
                         className="inline-flex items-center gap-2 rounded-xl border border-(--line) bg-white px-5 py-2.5 text-sm font-medium hover:bg-(--chip) disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                        Clear
+                        {t("cfr.clear")}
                     </button>
                     {selectedIds.length === 0 ? (
-                        <span className="text-xs text-(--ink-soft)">Pick at least one customer to continue.</span>
+                        <span className="text-xs text-(--ink-soft)">{t("cfr.pickAtLeastOne")}</span>
                     ) : null}
                 </div>
             </form>
@@ -475,39 +479,39 @@ export function CustomerFollowupReport() {
                 <div className="mt-6 space-y-4">
                     {/* Summary */}
                     <div className={`grid grid-cols-2 gap-3 ${report.costAvailable ? "lg:grid-cols-6" : "lg:grid-cols-5"}`}>
-                        <SummaryCard label="Customers" value={String(report.totals.customerCount)} />
+                        <SummaryCard label={t("cfr.customers")} value={String(report.totals.customerCount)} />
                         <SummaryCard
-                            label="Sales orders"
+                            label={t("cfr.salesOrders")}
                             value={String(report.totals.orderCount)}
                             note={`${formatDate(report.startDate)} – ${formatDate(report.endDate)}`}
                         />
-                        <SummaryCard label="Sales total" value={formatCurrency(report.totals.salesTotal)} />
+                        <SummaryCard label={t("cfr.salesTotal")} value={formatCurrency(report.totals.salesTotal)} />
                         {report.costAvailable ? (
                             <SummaryCard
-                                label="Margin"
+                                label={t("cfr.margin")}
                                 value={formatCurrency(report.totals.grossProfit)}
                                 note={report.totals.gpPercent !== null ? `${formatNumber(report.totals.gpPercent)}% of delivered` : undefined}
                             />
                         ) : null}
-                        <SummaryCard label="Period payments" value={formatCurrency(report.totals.periodPayments)} note="received in the period" />
-                        <SummaryCard label="Total due" value={formatCurrency(report.totals.totalDue)} tone="due" />
+                        <SummaryCard label={t("cfr.periodPayments")} value={formatCurrency(report.totals.periodPayments)} note={t("cfr.receivedInPeriod")} />
+                        <SummaryCard label={t("cfr.totalDue")} value={formatCurrency(report.totals.totalDue)} tone="due" />
                     </div>
 
                     {/* Table */}
                     <div className="rounded-2xl border border-(--line) bg-(--card)">
                         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-(--line) p-3">
                             <div className="relative min-w-[14rem] flex-1 sm:max-w-sm">
-                                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)" aria-hidden="true" />
+                                <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)" aria-hidden="true" />
                                 <input
                                     value={filter}
                                     onChange={(event) => setFilter(event.target.value)}
-                                    placeholder="Find a customer, payment term or salesperson"
-                                    className="w-full rounded-xl border border-(--line) bg-white py-2 pl-9 pr-3 text-sm"
+                                    placeholder={t("cfr.findACustomerPayment")}
+                                    className="w-full rounded-xl border border-(--line) bg-white py-2 ps-9 pe-3 text-sm"
                                 />
                             </div>
                             <div className="flex items-center gap-3">
                                 <span className="text-xs text-(--ink-soft)">
-                                    {rows.length === report.rows.length ? `${rows.length} customers` : `${rows.length} of ${report.rows.length} customers`}
+                                    {rows.length === report.rows.length ? tn("cfr.customersCount", rows.length) : t("cfr.shownOf", { shown: rows.length, total: report.rows.length })}
                                 </span>
                                 <button
                                     type="button"
@@ -515,28 +519,28 @@ export function CustomerFollowupReport() {
                                     disabled={rows.length === 0}
                                     className="inline-flex items-center gap-2 rounded-xl border border-(--line) bg-white px-3 py-2 text-sm font-medium disabled:opacity-50"
                                 >
-                                    <Download className="h-4 w-4" aria-hidden="true" /> Export
+                                    <Download className="h-4 w-4" aria-hidden="true" /> {t("cfr.export")}
                                 </button>
                             </div>
                         </div>
 
                         {report.rows.length === 0 ? (
-                            <p className="p-6 text-center text-sm text-(--ink-soft)">{inactiveOnly ? "Every customer in the list was invoiced in this period." : "No customer had confirmed, invoiced sales orders between these dates."}</p>
+                            <p className="p-6 text-center text-sm text-(--ink-soft)">{inactiveOnly ? t("cfr.everyInvoiced") : t("cfr.noneInvoiced")}</p>
                         ) : rows.length === 0 ? (
-                            <p className="p-6 text-center text-sm text-(--ink-soft)">No customer matches &ldquo;{filter}&rdquo;.</p>
+                            <p className="p-6 text-center text-sm text-(--ink-soft)">{t("cfr.noMatch", { filter })}</p>
                         ) : (
                             <div className="max-h-[70vh] overflow-auto">
-                                <table className="min-w-full text-left text-sm">
+                                <table className="min-w-full text-start text-sm">
                                     <thead className="sticky top-0 z-10 bg-(--chip) text-(--ink-soft)">
                                         <tr>
-                                            {headerCell("Customer", "customerName")}
-                                            {headerCell("Payment terms", "paymentTerm")}
-                                            {headerCell("Sales orders", "orderCount", "right")}
-                                            {headerCell("Sales total", "salesTotal", "right")}
-                                            {report.costAvailable ? headerCell("Margin", "grossProfit", "right") : null}
-                                            {headerCell("Period payments", "periodPayments", "right")}
-                                            {headerCell("Total due", "totalDue", "right")}
-                                            <th className="px-3 py-2.5 text-right font-medium">Details</th>
+                                            {headerCell(t("cfr.customerWord"), "customerName")}
+                                            {headerCell(t("cfr.h.paymentTerms"), "paymentTerm")}
+                                            {headerCell(t("cfr.h.salesOrders"), "orderCount", "right")}
+                                            {headerCell(t("cfr.h.salesTotal"), "salesTotal", "right")}
+                                            {report.costAvailable ? headerCell(t("cfr.h.margin"), "grossProfit", "right") : null}
+                                            {headerCell(t("cfr.h.periodPayments"), "periodPayments", "right")}
+                                            {headerCell(t("cfr.h.totalDue"), "totalDue", "right")}
+                                            <th className="px-3 py-2.5 text-end font-medium">{t("cfr.details")}</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -546,28 +550,28 @@ export function CustomerFollowupReport() {
                                                     <span className="block truncate font-medium">{row.customerName}</span>
                                                     <span className="block truncate text-xs text-(--ink-soft)">{row.salespersonName}</span>
                                                 </td>
-                                                <td className="px-3 py-2.5 text-(--ink-soft)">{row.paymentTerm || "Not set"}</td>
-                                                <td className="px-3 py-2.5 text-right tabular-nums">{row.orderCount}</td>
-                                                <td className="px-3 py-2.5 text-right font-medium tabular-nums">{formatCurrency(row.salesTotal)}</td>
+                                                <td className="px-3 py-2.5 text-(--ink-soft)">{row.paymentTerm || t("cfr.notSet")}</td>
+                                                <td className="px-3 py-2.5 text-end tabular-nums">{row.orderCount}</td>
+                                                <td className="px-3 py-2.5 text-end font-medium tabular-nums">{formatCurrency(row.salesTotal)}</td>
                                                 {report.costAvailable ? (
-                                                    <td className={`px-3 py-2.5 text-right tabular-nums ${row.grossProfit < 0 ? "text-red-600" : ""}`}>
+                                                    <td className={`px-3 py-2.5 text-end tabular-nums ${row.grossProfit < 0 ? "text-red-600" : ""}`}>
                                                         {row.deliveredRevenue > 0 ? (
                                                             <>
                                                                 {formatCurrency(row.grossProfit)}
                                                                 {row.gpPercent !== null ? <span className="block text-xs text-(--ink-soft)">{formatNumber(row.gpPercent)}%</span> : null}
                                                             </>
                                                         ) : (
-                                                            <span className="text-xs text-(--ink-soft)">{row.orderCount > 0 ? "not delivered yet" : "-"}</span>
+                                                            <span className="text-xs text-(--ink-soft)">{row.orderCount > 0 ? t("cfr.notDeliveredYet") : "-"}</span>
                                                         )}
                                                     </td>
                                                 ) : null}
-                                                <td className={`px-3 py-2.5 text-right tabular-nums ${row.periodPayments > 0 ? "font-medium text-green-700" : "text-(--ink-soft)"}`}>
+                                                <td className={`px-3 py-2.5 text-end tabular-nums ${row.periodPayments > 0 ? "font-medium text-green-700" : "text-(--ink-soft)"}`}>
                                                     {formatCurrency(row.periodPayments)}
                                                 </td>
-                                                <td className={`px-3 py-2.5 text-right tabular-nums ${row.totalDue && row.totalDue > 0 ? "font-medium text-amber-700" : "text-(--ink-soft)"}`}>
+                                                <td className={`px-3 py-2.5 text-end tabular-nums ${row.totalDue && row.totalDue > 0 ? "font-medium text-amber-700" : "text-(--ink-soft)"}`}>
                                                     {row.totalDue === null ? "-" : formatCurrency(row.totalDue)}
                                                 </td>
-                                                <td className="px-3 py-2.5 text-right">
+                                                <td className="px-3 py-2.5 text-end">
                                                     <button
                                                         type="button"
                                                         onClick={() => {
@@ -576,9 +580,9 @@ export function CustomerFollowupReport() {
                                                         }}
                                                         disabled={row.orderCount === 0}
                                                         className="inline-flex items-center gap-1.5 rounded-lg border border-(--line) bg-white px-2.5 py-1 text-xs font-medium hover:bg-(--chip) disabled:cursor-not-allowed disabled:opacity-40"
-                                                        title={row.orderCount === 0 ? "No sales orders in this period" : "See this customer's sales orders"}
+                                                        title={row.orderCount === 0 ? t("cfr.noSalesOrdersIn") : t("cfr.seeThisCustomerS")}
                                                     >
-                                                        <Eye className="h-3.5 w-3.5" aria-hidden="true" /> Details
+                                                        <Eye className="h-3.5 w-3.5" aria-hidden="true" /> {t("cfr.details")}
                                                     </button>
                                                 </td>
                                             </tr>
@@ -587,15 +591,15 @@ export function CustomerFollowupReport() {
                                     <tfoot className="sticky bottom-0 bg-(--chip) font-semibold">
                                         <tr className="border-t-2 border-(--line)">
                                             <td className="px-3 py-2.5" colSpan={2}>
-                                                Total ({rows.length} customer{rows.length === 1 ? "" : "s"})
+                                                {t("cfr.totalCustomers", { count: tn("cfr.customersCount", rows.length) })}
                                             </td>
-                                            <td className="px-3 py-2.5 text-right tabular-nums">{rows.reduce((sum, row) => sum + row.orderCount, 0)}</td>
-                                            <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(rows.reduce((sum, row) => sum + row.salesTotal, 0))}</td>
+                                            <td className="px-3 py-2.5 text-end tabular-nums">{rows.reduce((sum, row) => sum + row.orderCount, 0)}</td>
+                                            <td className="px-3 py-2.5 text-end tabular-nums">{formatCurrency(rows.reduce((sum, row) => sum + row.salesTotal, 0))}</td>
                                             {report.costAvailable ? (
-                                                <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(rows.reduce((sum, row) => sum + row.grossProfit, 0))}</td>
+                                                <td className="px-3 py-2.5 text-end tabular-nums">{formatCurrency(rows.reduce((sum, row) => sum + row.grossProfit, 0))}</td>
                                             ) : null}
-                                            <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(rows.reduce((sum, row) => sum + row.periodPayments, 0))}</td>
-                                            <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(rows.reduce((sum, row) => sum + (row.totalDue ?? 0), 0))}</td>
+                                            <td className="px-3 py-2.5 text-end tabular-nums">{formatCurrency(rows.reduce((sum, row) => sum + row.periodPayments, 0))}</td>
+                                            <td className="px-3 py-2.5 text-end tabular-nums">{formatCurrency(rows.reduce((sum, row) => sum + (row.totalDue ?? 0), 0))}</td>
                                             <td />
                                         </tr>
                                     </tfoot>
@@ -604,9 +608,9 @@ export function CustomerFollowupReport() {
                         )}
                     </div>
                     <p className="text-xs text-(--ink-soft)">
-                        Sales total = confirmed and invoiced sales orders dated {formatDate(report.startDate)} to {formatDate(report.endDate)} (VAT included).
-                        {report.costAvailable ? " Margin is measured on what has been delivered so far. " : " "}
-                        Period payments = what the customers paid between these dates (refunds paid back are subtracted). Total due = the customer&apos;s open receivable balance today.
+                        {t("cfr.footnote", { from: formatDate(report.startDate), to: formatDate(report.endDate) })}
+                        {report.costAvailable ? t("cfr.footnoteMargin") : " "}
+                        {t("cfr.footnotePayments")}
                     </p>
                 </div>
             ) : null}
@@ -618,12 +622,12 @@ export function CustomerFollowupReport() {
                         if (event.target === event.currentTarget) setDetail(null);
                     }}
                 >
-                    <div role="dialog" aria-modal="true" aria-label={`Sales orders of ${detail.customerName}`} className="flex max-h-[85vh] w-full max-w-4xl flex-col rounded-2xl border border-(--line) bg-(--card) shadow-xl">
+                    <div role="dialog" aria-modal="true" aria-label={t("cfr.ordersOfAria", { name: detail.customerName })} className="flex max-h-[85vh] w-full max-w-4xl flex-col rounded-2xl border border-(--line) bg-(--card) shadow-xl">
                         <div className="flex items-start justify-between gap-4 border-b border-(--line) p-5">
                             <div className="min-w-0">
                                 <h2 className="truncate font-display text-xl">{detail.customerName}</h2>
                                 <p className="mt-0.5 text-sm text-(--ink-soft)">
-                                    Sales orders from {formatDate(report.startDate)} to {formatDate(report.endDate)}
+                                    {t("cfr.ordersFromTo", { from: formatDate(report.startDate), to: formatDate(report.endDate) })}
                                     {detail.paymentTerm ? ` · ${detail.paymentTerm}` : ""}
                                 </p>
                             </div>
@@ -631,21 +635,21 @@ export function CustomerFollowupReport() {
                                 type="button"
                                 onClick={() => setDetail(null)}
                                 className="rounded-lg border border-(--line) p-1.5 text-(--ink-soft) hover:bg-(--chip)"
-                                aria-label="Close"
+                                aria-label={t("cfr.close")}
                                 autoFocus
                             >
                                 <X className="h-4 w-4" aria-hidden="true" />
                             </button>
                         </div>
                         <div className="overflow-auto p-5">
-                            <table className="min-w-full text-left text-sm">
+                            <table className="min-w-full text-start text-sm">
                                 <thead className="text-(--ink-soft)">
                                     <tr>
-                                        <th className="px-3 py-2 font-medium">Order</th>
-                                        <th className="px-3 py-2 font-medium">Date</th>
-                                        <th className="px-3 py-2 font-medium">Salesperson</th>
-                                        <th className="px-3 py-2 text-right font-medium">Amount</th>
-                                        {report.costAvailable ? <th className="px-3 py-2 text-right font-medium">Margin</th> : null}
+                                        <th className="px-3 py-2 font-medium">{t("cfr.order")}</th>
+                                        <th className="px-3 py-2 font-medium">{t("cfr.date")}</th>
+                                        <th className="px-3 py-2 font-medium">{t("cfr.salesperson")}</th>
+                                        <th className="px-3 py-2 text-end font-medium">{t("cfr.amount")}</th>
+                                        {report.costAvailable ? <th className="px-3 py-2 text-end font-medium">{t("cfr.margin")}</th> : null}
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -666,8 +670,8 @@ export function CustomerFollowupReport() {
                                                                 event.stopPropagation();
                                                                 toggleOrder(order.id);
                                                             }}
-                                                            className="inline-flex items-center gap-1.5 text-left"
-                                                            title={open ? "Hide the order lines" : "Show the order lines"}
+                                                            className="inline-flex items-center gap-1.5 text-start"
+                                                            title={open ? t("cfr.hideTheOrderLines") : t("cfr.showTheOrderLines")}
                                                         >
                                                             <ChevronDown className={`h-4 w-4 shrink-0 text-(--ink-soft) transition ${open ? "" : "-rotate-90"}`} aria-hidden="true" />
                                                             {order.name}
@@ -675,16 +679,16 @@ export function CustomerFollowupReport() {
                                                     </td>
                                                     <td className="px-3 py-2 text-(--ink-soft)">{formatDate(order.date)}</td>
                                                     <td className="px-3 py-2 text-(--ink-soft)">{order.salespersonName}</td>
-                                                    <td className="px-3 py-2 text-right tabular-nums">{formatCurrency(order.amount)}</td>
+                                                    <td className="px-3 py-2 text-end tabular-nums">{formatCurrency(order.amount)}</td>
                                                     {report.costAvailable ? (
-                                                        <td className={`px-3 py-2 text-right tabular-nums ${order.grossProfit < 0 ? "text-red-600" : ""}`}>
+                                                        <td className={`px-3 py-2 text-end tabular-nums ${order.grossProfit < 0 ? "text-red-600" : ""}`}>
                                                             {order.deliveredRevenue > 0 ? (
                                                                 <>
                                                                     {formatCurrency(order.grossProfit)}
                                                                     <span className="block text-xs text-(--ink-soft)">{formatNumber((order.grossProfit / order.deliveredRevenue) * 100)}%</span>
                                                                 </>
                                                             ) : (
-                                                                <span className="text-xs text-(--ink-soft)">not delivered yet</span>
+                                                                <span className="text-xs text-(--ink-soft)">{t("cfr.notDeliveredYet")}</span>
                                                             )}
                                                         </td>
                                                     ) : null}
@@ -711,10 +715,10 @@ export function CustomerFollowupReport() {
                                 <tfoot>
                                     <tr className="border-t-2 border-(--line) font-semibold">
                                         <td className="px-3 py-2" colSpan={3}>
-                                            Total ({detail.orderCount} order{detail.orderCount === 1 ? "" : "s"})
+                                            {t("cfr.totalOrders", { count: tn("cfr.ordersCount", detail.orderCount) })}
                                         </td>
-                                        <td className="px-3 py-2 text-right tabular-nums">{formatCurrency(detail.salesTotal)}</td>
-                                        {report.costAvailable ? <td className="px-3 py-2 text-right tabular-nums">{formatCurrency(detail.grossProfit)}</td> : null}
+                                        <td className="px-3 py-2 text-end tabular-nums">{formatCurrency(detail.salesTotal)}</td>
+                                        {report.costAvailable ? <td className="px-3 py-2 text-end tabular-nums">{formatCurrency(detail.grossProfit)}</td> : null}
                                     </tr>
                                 </tfoot>
                             </table>
@@ -727,19 +731,20 @@ export function CustomerFollowupReport() {
 }
 
 function OrderLines({ order, loading, error, onRetry }: { order: MyOrderDetails | undefined; loading: boolean; error: string | undefined; onRetry: () => void }) {
+    const { t } = useI18n();
     if (loading || (!order && !error)) {
         return (
             <p className="flex items-center gap-2 py-3 text-sm text-(--ink-soft)">
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Loading the order lines...
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> {t("cfr.loadingTheOrderLines")}
             </p>
         );
     }
     if (error || !order) {
         return (
             <p className="flex flex-wrap items-center gap-3 py-3 text-sm text-red-600">
-                <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" /> {error ?? "Could not load this order."}
+                <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" /> {error ?? t("cfr.couldNotLoadOrder")}
                 <button type="button" onClick={onRetry} className="rounded-lg border border-(--line) bg-white px-2.5 py-1 text-xs font-medium text-(--ink)">
-                    Try again
+                    {t("cfr.tryAgain")}
                 </button>
             </p>
         );
@@ -749,46 +754,46 @@ function OrderLines({ order, loading, error, onRetry }: { order: MyOrderDetails 
         <div className="rounded-xl border border-(--line) bg-white p-4">
             <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-4">
                 <div>
-                    <dt className="text-xs text-(--ink-soft)">Status</dt>
+                    <dt className="text-xs text-(--ink-soft)">{t("cfr.status")}</dt>
                     <dd className="font-medium">{order.state}</dd>
                 </div>
                 <div>
-                    <dt className="text-xs text-(--ink-soft)">Payment terms</dt>
-                    <dd className="font-medium">{order.paymentTerms || "Not set"}</dd>
+                    <dt className="text-xs text-(--ink-soft)">{t("cfr.paymentTerms")}</dt>
+                    <dd className="font-medium">{order.paymentTerms || t("common.notSet")}</dd>
                 </div>
                 <div>
-                    <dt className="text-xs text-(--ink-soft)">Salesperson</dt>
+                    <dt className="text-xs text-(--ink-soft)">{t("cfr.salesperson")}</dt>
                     <dd className="font-medium">{order.salesperson || "-"}</dd>
                 </div>
                 <div>
-                    <dt className="text-xs text-(--ink-soft)">Customer reference</dt>
+                    <dt className="text-xs text-(--ink-soft)">{t("cfr.customerReference")}</dt>
                     <dd className="font-medium">{order.customerRef || "-"}</dd>
                 </div>
             </dl>
             <div className="mt-3 overflow-x-auto">
-                <table className="min-w-full text-left text-sm">
+                <table className="min-w-full text-start text-sm">
                     <thead className="text-xs text-(--ink-soft)">
                         <tr>
-                            <th className="py-1.5 pr-3 font-medium">Product</th>
-                            <th className="px-3 py-1.5 text-right font-medium">Qty</th>
-                            <th className="px-3 py-1.5 text-right font-medium">Delivered</th>
-                            <th className="px-3 py-1.5 text-right font-medium">Unit price</th>
-                            <th className="px-3 py-1.5 text-right font-medium">Disc.</th>
-                            <th className="py-1.5 pl-3 text-right font-medium">Subtotal</th>
+                            <th className="py-1.5 pe-3 font-medium">{t("cfr.product")}</th>
+                            <th className="px-3 py-1.5 text-end font-medium">{t("cfr.qty")}</th>
+                            <th className="px-3 py-1.5 text-end font-medium">{t("cfr.delivered")}</th>
+                            <th className="px-3 py-1.5 text-end font-medium">{t("cfr.unitPrice")}</th>
+                            <th className="px-3 py-1.5 text-end font-medium">{t("cfr.disc")}</th>
+                            <th className="py-1.5 ps-3 text-end font-medium">{t("cfr.subtotal")}</th>
                         </tr>
                     </thead>
                     <tbody>
                         {order.lines.map((line) =>
                             line.kind === "product" ? (
                                 <tr key={line.id} className="border-t border-(--line)">
-                                    <td className="py-1.5 pr-3">
+                                    <td className="py-1.5 pe-3">
                                         <span className="block font-medium">{line.productName || line.description}</span>
                                     </td>
-                                    <td className="px-3 py-1.5 text-right tabular-nums">{formatNumber(line.quantity)}</td>
-                                    <td className="px-3 py-1.5 text-right tabular-nums text-(--ink-soft)">{line.delivered === null ? "-" : formatNumber(line.delivered)}</td>
-                                    <td className="px-3 py-1.5 text-right tabular-nums">{formatNumber(line.priceUnit)}</td>
-                                    <td className="px-3 py-1.5 text-right tabular-nums text-(--ink-soft)">{line.discount ? `${formatNumber(line.discount)}%` : "-"}</td>
-                                    <td className="py-1.5 pl-3 text-right font-medium tabular-nums">{formatNumber(line.subtotal)}</td>
+                                    <td className="px-3 py-1.5 text-end tabular-nums">{formatNumber(line.quantity)}</td>
+                                    <td className="px-3 py-1.5 text-end tabular-nums text-(--ink-soft)">{line.delivered === null ? "-" : formatNumber(line.delivered)}</td>
+                                    <td className="px-3 py-1.5 text-end tabular-nums">{formatNumber(line.priceUnit)}</td>
+                                    <td className="px-3 py-1.5 text-end tabular-nums text-(--ink-soft)">{line.discount ? `${formatNumber(line.discount)}%` : "-"}</td>
+                                    <td className="py-1.5 ps-3 text-end font-medium tabular-nums">{formatNumber(line.subtotal)}</td>
                                 </tr>
                             ) : (
                                 <tr key={line.id} className="border-t border-(--line)">
@@ -802,11 +807,11 @@ function OrderLines({ order, loading, error, onRetry }: { order: MyOrderDetails 
                 </table>
             </div>
             <div className="mt-3 flex flex-col items-end gap-0.5 border-t border-(--line) pt-2 text-sm">
-                <p className="text-(--ink-soft)">Untaxed {money(order.amountUntaxed)}</p>
-                <p className="text-(--ink-soft)">VAT {money(order.amountTax)}</p>
-                <p className="font-semibold">Total {money(order.amountTotal)}</p>
+                <p className="text-(--ink-soft)">{t("cfr.untaxed", { value: money(order.amountUntaxed) })}</p>
+                <p className="text-(--ink-soft)">{t("cfr.vat", { value: money(order.amountTax) })}</p>
+                <p className="font-semibold">{t("cfr.total", { value: money(order.amountTotal) })}</p>
             </div>
-            {order.note ? <p className="mt-2 text-xs text-(--ink-soft)">Note: {order.note}</p> : null}
+            {order.note ? <p className="mt-2 text-xs text-(--ink-soft)">{t("cfr.note", { note: order.note })}</p> : null}
         </div>
     );
 }

@@ -7,6 +7,7 @@ import { getCustomers, getProducts, getSalespeople } from "@/lib/client-odoo";
 import { useAuth } from "@/lib/auth-context";
 import { BackorderDetails, OdooCustomerOption, OdooProductOption, OdooSalesperson } from "@/types/odoo";
 import { getDisplayCurrency } from "@/lib/display-currency";
+import { useI18n } from "@/lib/i18n/provider";
 
 type ManualLine = {
     id: string;
@@ -68,6 +69,7 @@ function SearchableListBox({
     onLoadMore?: () => void;
     onSelect: (value: string) => void;
 }) {
+    const { t } = useI18n();
     const [query, setQuery] = useState("");
     const [menuOpen, setMenuOpen] = useState(false);
     const selectedOption = options.find((option) => String(option.id) === selectedId);
@@ -82,7 +84,7 @@ function SearchableListBox({
             <span className="mb-2 block font-medium">{label}</span>
             <div className="relative">
                 <Search
-                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
+                    className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
                     aria-hidden="true"
                 />
                 <input
@@ -109,7 +111,7 @@ function SearchableListBox({
                     placeholder={placeholder}
                     disabled={disabled}
                     required
-                    className="w-full rounded-xl border border-(--line) bg-white py-2 pl-10 pr-3"
+                    className="w-full rounded-xl border border-(--line) bg-white py-2 ps-10 pe-3"
                 />
             </div>
 
@@ -125,7 +127,7 @@ function SearchableListBox({
                                         setQuery(option.name);
                                         setMenuOpen(false);
                                     }}
-                                    className="w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-(--chip)"
+                                    className="w-full rounded-lg px-3 py-2 text-start text-sm hover:bg-(--chip)"
                                 >
                                     <span className="block text-(--ink)">{option.name}</span>
                                     {option.subtitle ? (
@@ -135,10 +137,10 @@ function SearchableListBox({
                             </li>
                         ))}
                         {loading ? (
-                            <li className="px-3 py-2 text-xs text-(--ink-soft)">Loading...</li>
+                            <li className="px-3 py-2 text-xs text-(--ink-soft)">{t("manual.loading")}</li>
                         ) : null}
                         {!loading && filteredOptions.length === 0 ? (
-                            <li className="px-3 py-2 text-xs text-(--ink-soft)">{emptyMessage ?? "No results found."}</li>
+                            <li className="px-3 py-2 text-xs text-(--ink-soft)">{emptyMessage ?? t("manual.noResults")}</li>
                         ) : null}
                     </ul>
                     {hasMore && onLoadMore ? (
@@ -146,9 +148,9 @@ function SearchableListBox({
                             <button
                                 type="button"
                                 onMouseDown={onLoadMore}
-                                className="w-full rounded-lg px-3 py-2 text-left text-sm text-(--brand) hover:bg-(--chip)"
+                                className="w-full rounded-lg px-3 py-2 text-start text-sm text-(--brand) hover:bg-(--chip)"
                             >
-                                Load more
+                                {t("manual.loadMore")}
                             </button>
                         </div>
                     ) : null}
@@ -159,6 +161,7 @@ function SearchableListBox({
 }
 
 export default function ManualBackorderPage() {
+    const { t } = useI18n();
     const PRODUCT_PAGE_SIZE = 10;
     const { user } = useAuth();
     const [orderNumber, setOrderNumber] = useState("");
@@ -200,11 +203,11 @@ export default function ManualBackorderPage() {
             setCustomers(response.customers);
             customersLoadedRef.current = true;
         } catch (loadError) {
-            setError(loadError instanceof Error ? loadError.message : "Failed to load customers from Odoo.");
+            setError(loadError instanceof Error ? loadError.message : t("manual.failedToLoadCustomers"));
         } finally {
             setLoadingCustomers(false);
         }
-    }, [loadingCustomers]);
+    }, [loadingCustomers, t]);
 
     const ensureSalespeopleLoaded = useCallback(async () => {
         if (salespeopleLoadedRef.current || loadingSalespeople) {
@@ -219,11 +222,11 @@ export default function ManualBackorderPage() {
             setSalespeople(response.salespeople);
             salespeopleLoadedRef.current = true;
         } catch (loadError) {
-            setError(loadError instanceof Error ? loadError.message : "Failed to load salespeople from Odoo.");
+            setError(loadError instanceof Error ? loadError.message : t("manual.failedToLoadSalespeople"));
         } finally {
             setLoadingSalespeople(false);
         }
-    }, [loadingSalespeople]);
+    }, [loadingSalespeople, t]);
 
     const loadProducts = useCallback(
         async ({ query, offset, append }: { query: string; offset: number; append: boolean }) => {
@@ -258,12 +261,12 @@ export default function ManualBackorderPage() {
                 setHasMoreProducts(response.hasMore);
                 setProductOffset(offset + response.products.length);
             } catch (loadError) {
-                setError(loadError instanceof Error ? loadError.message : "Failed to load products from Odoo.");
+                setError(loadError instanceof Error ? loadError.message : t("manual.failedToLoadProducts"));
             } finally {
                 setLoadingProducts(false);
             }
         },
-        []
+        [t]
     );
 
     useEffect(() => {
@@ -310,7 +313,7 @@ export default function ManualBackorderPage() {
 
     async function performSave(details: BackorderDetails, force = false) {
         if (!user) {
-            setError("User not authenticated.");
+            setError(t("bo.userNotAuth"));
             setSuccess(null);
             return;
         }
@@ -346,16 +349,16 @@ export default function ManualBackorderPage() {
             }
 
             if (!response.ok || result.error || !result.saved) {
-                throw new Error(result.error ?? "Failed to save manual backorder.");
+                throw new Error(result.error ?? t("manual.failedToSaveManual"));
             }
 
             setSavedId(result.saved.id);
-            setSuccess("Manual backorder saved.");
+            setSuccess(t("bo.manualSaved"));
         } catch (saveError) {
             setError(
                 saveError instanceof Error
                     ? saveError.message
-                    : "Failed to save manual backorder."
+                    : t("manual.failedToSaveManual")
             );
         } finally {
             setSaving(false);
@@ -376,19 +379,19 @@ export default function ManualBackorderPage() {
         });
 
         if (!selectedCustomer) {
-            setError("Select a customer from Odoo.");
+            setError(t("bo.selectCustomer"));
             setSuccess(null);
             return;
         }
 
         if (!selectedSalesperson) {
-            setError("Select a salesperson from Odoo.");
+            setError(t("bo.selectSalesperson"));
             setSuccess(null);
             return;
         }
 
         if (validLines.length === 0) {
-            setError("Add at least one product line.");
+            setError(t("bo.addOneLine"));
             setSuccess(null);
             return;
         }
@@ -427,35 +430,35 @@ export default function ManualBackorderPage() {
         <section className="max-w-6xl">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
                 <div>
-                    <h1 className="font-display text-3xl">Add Manual Backorder</h1>
+                    <h1 className="font-display text-3xl">{t("manual.addManualBackorder")}</h1>
                     <p className="mt-1 text-sm text-(--ink-soft)">
-                        Enter the same backorder fields normally loaded from Odoo and save them manually.
+                        {t("manual.enterTheSameBackorder")}
                     </p>
                 </div>
                 <Link
                     href="/orders/pending"
                     className="inline-flex items-center justify-center rounded-xl border border-(--line) bg-white px-4 py-2 text-sm font-medium text-(--ink)"
                 >
-                    Back to Pending Orders
+                    {t("manual.backToPendingOrders")}
                 </Link>
             </div>
 
             <form onSubmit={handleSubmit} className="mt-6 space-y-6">
                 <div className="rounded-2xl border border-(--line) bg-(--card) p-5">
-                    <h2 className="font-display text-xl">Sales Order Information</h2>
+                    <h2 className="font-display text-xl">{t("manual.salesOrderInformation")}</h2>
                     <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                         <label className="block text-sm">
-                            <span className="mb-2 block font-medium">Order Number</span>
+                            <span className="mb-2 block font-medium">{t("manual.orderNumber")}</span>
                             <input
                                 value={orderNumber}
                                 onChange={(event) => setOrderNumber(event.target.value)}
                                 required
                                 className="w-full rounded-xl border border-(--line) bg-white px-3 py-2"
-                                placeholder="Example: MAN-1001"
+                                placeholder={t("manual.exampleMan1001")}
                             />
                         </label>
                         <SearchableListBox
-                            label="Customer Name"
+                            label={t("manual.customerName")}
                             selectedId={customerId}
                             onSelect={setCustomerId}
                             onOpen={() => {
@@ -463,16 +466,16 @@ export default function ManualBackorderPage() {
                             }}
                             disabled={loadingCustomers && customers.length === 0}
                             loading={loadingCustomers}
-                            emptyMessage="No customers found."
-                            placeholder="Search customers"
+                            emptyMessage={t("manual.noCustomers")}
+                            placeholder={t("manual.searchCustomers")}
                             options={customers.map((customer) => ({
                                 id: customer.id,
                                 name: customer.name,
-                                subtitle: customer.salespersonName ? `Salesperson: ${customer.salespersonName}` : undefined,
+                                subtitle: customer.salespersonName ? t("contacts.salespersonLabel", { name: customer.salespersonName }) : undefined,
                             }))}
                         />
                         <SearchableListBox
-                            label="Salesperson"
+                            label={t("manual.salesperson")}
                             selectedId={salespersonId}
                             onSelect={setSalespersonId}
                             onOpen={() => {
@@ -480,15 +483,15 @@ export default function ManualBackorderPage() {
                             }}
                             disabled={loadingSalespeople && salespeople.length === 0}
                             loading={loadingSalespeople}
-                            emptyMessage="No salespeople found."
-                            placeholder="Search salespeople"
+                            emptyMessage={t("manual.noSalespeople")}
+                            placeholder={t("manual.searchSalespeople")}
                             options={salespeople.map((salesperson) => ({
                                 id: salesperson.id,
                                 name: salesperson.name,
                             }))}
                         />
                         <label className="block text-sm">
-                            <span className="mb-2 block font-medium">Order Date</span>
+                            <span className="mb-2 block font-medium">{t("manual.orderDate")}</span>
                             <input
                                 type="date"
                                 value={orderDate}
@@ -498,9 +501,9 @@ export default function ManualBackorderPage() {
                             />
                         </label>
                         <label className="block text-sm">
-                            <span className="mb-2 block font-medium">State</span>
+                            <span className="mb-2 block font-medium">{t("manual.state")}</span>
                             <div className="rounded-xl border border-(--line) bg-(--chip) px-3 py-2 font-medium text-(--ink)">
-                                manual
+                                {t("manual.manual")}
                             </div>
                         </label>
                     </div>
@@ -509,9 +512,9 @@ export default function ManualBackorderPage() {
                 <div className="rounded-2xl border border-(--line) bg-(--card) p-5">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                         <div>
-                            <h2 className="font-display text-xl">Out of Stock Products</h2>
+                            <h2 className="font-display text-xl">{t("manual.outOfStockProducts")}</h2>
                             <p className="mt-1 text-sm text-(--ink-soft)">
-                                Add each product and its shortage values manually.
+                                {t("manual.addEachProductAnd")}
                             </p>
                         </div>
                         <button
@@ -519,7 +522,7 @@ export default function ManualBackorderPage() {
                             onClick={addLine}
                             className="inline-flex items-center justify-center rounded-xl border border-(--line) bg-white px-4 py-2 text-sm font-medium text-(--ink)"
                         >
-                            Add Product Line
+                            {t("manual.addProductLine")}
                         </button>
                     </div>
 
@@ -527,21 +530,21 @@ export default function ManualBackorderPage() {
                         {lines.map((line, index) => (
                             <div key={line.id} className="rounded-2xl border border-(--line) bg-white p-4">
                                 <div className="flex items-center justify-between gap-3">
-                                    <p className="text-sm font-semibold text-(--ink)">Product Line {index + 1}</p>
+                                    <p className="text-sm font-semibold text-(--ink)">{t("bo.productLine", { n: index + 1 })}</p>
                                     <button
                                         type="button"
                                         onClick={() => removeLine(line.id)}
                                         disabled={lines.length === 1}
                                         className="text-sm font-medium text-(--brand) disabled:cursor-not-allowed disabled:opacity-50"
                                     >
-                                        Remove
+                                        {t("manual.remove")}
                                     </button>
                                 </div>
 
                                 <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-5">
                                     <div className="xl:col-span-2">
                                         <SearchableListBox
-                                            label="Product Name"
+                                            label={t("manual.productName")}
                                             selectedId={line.productId}
                                             selectedLabel={
                                                 Number.isFinite(Number(line.productId))
@@ -561,8 +564,8 @@ export default function ManualBackorderPage() {
                                             loading={loadingProducts}
                                             hasMore={hasMoreProducts}
                                             onLoadMore={loadMoreProducts}
-                                            emptyMessage="No products found."
-                                            placeholder="Search products"
+                                            emptyMessage={t("manual.noProducts")}
+                                            placeholder={t("manual.searchProducts")}
                                             options={products.map((product) => ({
                                                 id: product.id,
                                                 name: product.name,
@@ -570,7 +573,7 @@ export default function ManualBackorderPage() {
                                         />
                                     </div>
                                     <label className="block text-sm">
-                                        <span className="mb-2 block font-medium">Ordered Qty</span>
+                                        <span className="mb-2 block font-medium">{t("manual.orderedQty")}</span>
                                         <input
                                             type="number"
                                             min="0"
@@ -581,7 +584,7 @@ export default function ManualBackorderPage() {
                                         />
                                     </label>
                                     <label className="block text-sm">
-                                        <span className="mb-2 block font-medium">Available Qty</span>
+                                        <span className="mb-2 block font-medium">{t("manual.availableQty")}</span>
                                         <input
                                             type="number"
                                             min="0"
@@ -592,7 +595,7 @@ export default function ManualBackorderPage() {
                                         />
                                     </label>
                                     <label className="block text-sm">
-                                        <span className="mb-2 block font-medium">Shortage</span>
+                                        <span className="mb-2 block font-medium">{t("manual.shortage")}</span>
                                         <input
                                             type="number"
                                             min="0"
@@ -603,7 +606,7 @@ export default function ManualBackorderPage() {
                                         />
                                     </label>
                                     <label className="block text-sm">
-                                        <span className="mb-2 block font-medium">Price ({getDisplayCurrency()})</span>
+                                        <span className="mb-2 block font-medium">{t("bo.priceCur", { currency: getDisplayCurrency() })}</span>
                                         <input
                                             type="number"
                                             min="0"
@@ -625,20 +628,20 @@ export default function ManualBackorderPage() {
                         disabled={saving}
                         className="inline-flex items-center justify-center rounded-xl bg-(--brand) px-5 py-2.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                     >
-                        {saving ? "Saving..." : "Save Manual Backorder"}
+                        {saving ? t("manual.saving") : t("manual.saveManualBackorder")}
                     </button>
                     {savedId ? (
                         <Link
                             href={`/orders/pending/manual/${savedId}`}
                             className="inline-flex items-center justify-center rounded-xl border border-(--line) bg-white px-5 py-2.5 text-sm font-medium text-(--ink)"
                         >
-                            Open Saved Backorder
+                            {t("manual.openSavedBackorder")}
                         </Link>
                     ) : null}
                 </div>
 
                 <p className="text-sm text-(--ink-soft)">
-                    Odoo options load on demand when you open each listbox. Products load 10 at a time and support live search.
+                    {t("manual.odooOptionsLoadOn")}
                 </p>
                 {error ? <p className="text-sm text-red-600">{error}</p> : null}
                 {success ? <p className="text-sm text-(--accent)">{success}</p> : null}
@@ -647,10 +650,8 @@ export default function ManualBackorderPage() {
             {showDuplicateConfirm ? (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
                     <div className="rounded-2xl border border-(--line) bg-(--card) p-6 shadow-lg sm:max-w-md">
-                        <h3 className="font-display text-lg">Order Number Already Exists</h3>
-                        <p className="mt-2 text-sm text-(--ink-soft)">
-                            An order with the number "{orderNumber}" already exists. Do you want to override it with the current data?
-                        </p>
+                        <h3 className="font-display text-lg">{t("manual.orderNumberAlreadyExists")}</h3>
+                        <p className="mt-2 text-sm text-(--ink-soft)">{t("rx.manualpagetsx654", { p1: orderNumber })}</p>
                         <div className="mt-6 flex gap-3">
                             <button
                                 type="button"
@@ -660,7 +661,7 @@ export default function ManualBackorderPage() {
                                 }}
                                 className="flex-1 rounded-xl border border-(--line) bg-white px-4 py-2.5 text-sm font-medium text-(--ink) hover:bg-(--chip)"
                             >
-                                Cancel
+                                {t("manual.cancel")}
                             </button>
                             <button
                                 type="button"
@@ -673,7 +674,7 @@ export default function ManualBackorderPage() {
                                 disabled={saving}
                                 className="flex-1 rounded-xl bg-(--brand) px-4 py-2.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-70 hover:opacity-90"
                             >
-                                Override
+                                {t("manual.override")}
                             </button>
                         </div>
                     </div>

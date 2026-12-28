@@ -2,6 +2,7 @@ import { addMsrpBulkItems, getMsrpBulkItems, saveMsrpBulkProgress, setMsrpBulkSt
 import { createMarketSession } from "@/lib/market-price";
 import { fetchViaExtension, getExtensionState, pauseViaExtension } from "@/lib/msrp-extension";
 import { isSearchable, summarizeItem, toMarketProduct, type BulkItem, type BulkJob, type BulkSpeed } from "@/lib/msrp-bulk";
+import { tg } from "@/lib/i18n/provider";
 
 // The background crawler for bulk searches.
 //
@@ -86,7 +87,7 @@ export const crawler = {
     /** Loads a saved job and its rows so they can be looked at (does not start crawling). */
     async open(job: BulkJob) {
         if (state.running && state.job?.id !== job.id) {
-            emitNow({ message: "Another bulk search is still running. Pause it first." });
+            emitNow({ message: tg("crawl.anotherRunning") });
             return;
         }
         if (state.job?.id === job.id && state.items.length > 0) {
@@ -99,7 +100,7 @@ export const crawler = {
             if (state.job?.id !== job.id) return;
             emitNow({ items, loading: false, loadedRows: items.length });
         } catch (error) {
-            emitNow({ loading: false, message: error instanceof Error ? error.message : "Could not load the rows." });
+            emitNow({ loading: false, message: error instanceof Error ? error.message : tg("crawl.couldNotLoadRows") });
         }
     },
 
@@ -126,8 +127,8 @@ export const crawler = {
             emitNow({
                 message:
                     extension === "missing"
-                        ? "The MSRP Finder Helper extension was not found. Install it first (see the Price check tab)."
-                        : "The extension is installed but this site is not allowed yet. Click the extension icon and press 'Allow this site'.",
+                        ? tg("crawl.extMissing")
+                        : tg("crawl.extNotAllowed"),
             });
             return;
         }
@@ -260,7 +261,7 @@ async function run(token: number) {
                 try {
                     ({ quotes, errors } = await session.check(toMarketProduct(first), job.retailers));
                 } catch (error) {
-                    errors = [{ retailer: "all", message: error instanceof Error ? error.message : "Search failed" }];
+                    errors = [{ retailer: "all", message: error instanceof Error ? error.message : tg("crawl.searchFailed") }];
                 }
             }
             if (token !== runToken && quotes.length === 0 && errors.length > 0) {
@@ -297,7 +298,7 @@ async function run(token: number) {
     try {
         await Promise.all(Array.from({ length: Math.min(speed.workers, Math.max(1, groups.length)) }, () => worker()));
     } catch (error) {
-        stoppedBecause = error instanceof Error ? error.message : "The bulk search stopped unexpectedly.";
+        stoppedBecause = error instanceof Error ? error.message : tg("crawl.stopped");
     }
 
     // Anything still unsaved goes out now (a few tries, the network may just have blinked).

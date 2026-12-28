@@ -7,8 +7,10 @@ import { useAuth } from "@/lib/auth-context";
 import { getOrderDetails } from "@/lib/client-odoo";
 import { BackorderDetails } from "@/types/odoo";
 import { getDisplayCurrency } from "@/lib/display-currency";
+import { useI18n } from "@/lib/i18n/provider";
 
 export default function SingleOrderPage() {
+    const { t } = useI18n();
     const params = useParams<{ id: string }>();
     const orderId = Number(params.id);
     const { user } = useAuth();
@@ -32,14 +34,14 @@ export default function SingleOrderPage() {
                 const orderDetails = await getOrderDetails(orderId);
                 setData(orderDetails);
             } catch (loadError) {
-                setError(loadError instanceof Error ? loadError.message : "Failed to load order.");
+                setError(loadError instanceof Error ? loadError.message : t("orderpage.failedToLoadOrder"));
             } finally {
                 setLoading(false);
             }
         }
 
         void load();
-    }, [user, orderId]);
+    }, [user, orderId, t]);
 
     const order = data?.order;
     const lines = data?.lines ?? [];
@@ -72,15 +74,15 @@ export default function SingleOrderPage() {
 
             const result = (await response.json()) as { error?: string };
             if (!response.ok || result.error) {
-                throw new Error(result.error ?? "Failed to save backorder.");
+                throw new Error(result.error ?? t("orderpage.failedToSaveBackorder"));
             }
 
-            setMessage("Backorder saved to Firestore.");
+            setMessage(t("bo.savedFirestore"));
         } catch (saveError) {
             setError(
                 saveError instanceof Error
                     ? saveError.message
-                    : "Failed to save backorder details."
+                    : t("orderpage.failedToSaveBackorder2")
             );
         } finally {
             setSaving(false);
@@ -115,12 +117,12 @@ export default function SingleOrderPage() {
 
             const result = (await response.json()) as { error?: string };
             if (!response.ok || result.error) {
-                throw new Error(result.error ?? "Failed to send email.");
+                throw new Error(result.error ?? t("orderpage.failedToSendEmail"));
             }
 
-            setMessage("Email sent to salesperson successfully.");
+            setMessage(t("bo.emailSent"));
         } catch (emailError) {
-            setError(emailError instanceof Error ? emailError.message : "Failed to send email.");
+            setError(emailError instanceof Error ? emailError.message : t("orderpage.failedToSendEmail"));
         } finally {
             setSendingEmail(false);
         }
@@ -154,15 +156,15 @@ export default function SingleOrderPage() {
 
             const result = (await response.json()) as { error?: string };
             if (!response.ok || result.error) {
-                throw new Error(result.error ?? "Failed to send WhatsApp message.");
+                throw new Error(result.error ?? t("orderpage.failedToSendWhatsapp"));
             }
 
-            setMessage("WhatsApp message sent to salesperson successfully.");
+            setMessage(t("bo.whatsappSent"));
         } catch (whatsAppError) {
             setError(
                 whatsAppError instanceof Error
                     ? whatsAppError.message
-                    : "Failed to send WhatsApp message."
+                    : t("orderpage.failedToSendWhatsapp")
             );
         } finally {
             setSendingWhatsApp(false);
@@ -197,17 +199,17 @@ export default function SingleOrderPage() {
 
             const result = (await response.json()) as { error?: string; salesOrderId?: number };
             if (!response.ok || result.error) {
-                throw new Error(result.error ?? "Failed to convert to sales order.");
+                throw new Error(result.error ?? t("orderpage.failedToConvertTo"));
             }
 
             setMessage(
-                `Sales order created successfully in Odoo. Order ID: ${result.salesOrderId}`
+                t("bo.soCreated", { id: result.salesOrderId ?? "" })
             );
         } catch (convertError) {
             setError(
                 convertError instanceof Error
                     ? convertError.message
-                    : "Failed to convert to sales order."
+                    : t("orderpage.failedToConvertTo")
             );
         } finally {
             setConverting(false);
@@ -216,9 +218,9 @@ export default function SingleOrderPage() {
 
     return (
         <section>
-            <h1 className="font-display text-3xl">Backorder Details - {order?.name ?? `#${orderId}`}</h1>
+            <h1 className="font-display text-3xl">{t("bo.detailsTitle", { name: order?.name ?? `#${orderId}` })}</h1>
             <p className="mt-1 text-sm text-(--ink-soft)">
-                Showing only out of stock products for this sales order.
+                {t("orderpage.showingOnlyOutOf")}
             </p>
 
             <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
@@ -228,7 +230,7 @@ export default function SingleOrderPage() {
                     disabled={saving || loading || !data}
                     className="inline-flex items-center justify-center gap-2 rounded-xl bg-(--brand) px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-70 hover:opacity-90"
                 >
-                    {saving ? "Saving..." : "Save Backorder"}
+                    {saving ? t("orderpage.saving") : t("orderpage.saveBackorder")}
                 </button>
 
                 {isReadyStatus && (
@@ -240,7 +242,7 @@ export default function SingleOrderPage() {
                             className="inline-flex items-center justify-center gap-2 rounded-xl border border-(--line) bg-white px-4 py-2 text-sm font-medium text-(--brand) disabled:cursor-not-allowed disabled:opacity-70 hover:bg-(--chip)"
                         >
                             <Mail className="h-4 w-4" />
-                            {sendingEmail ? "Sending..." : "Email Salesperson"}
+                            {sendingEmail ? t("orderpage.sending") : t("orderpage.emailSalesperson")}
                         </button>
 
                         <button
@@ -250,7 +252,7 @@ export default function SingleOrderPage() {
                             className="inline-flex items-center justify-center gap-2 rounded-xl border border-(--line) bg-white px-4 py-2 text-sm font-medium text-(--brand) disabled:cursor-not-allowed disabled:opacity-70 hover:bg-(--chip)"
                         >
                             <MessageCircle className="h-4 w-4" />
-                            {sendingWhatsApp ? "Sending..." : "WhatsApp Salesperson"}
+                            {sendingWhatsApp ? t("orderpage.sending") : t("orderpage.whatsappSalesperson")}
                         </button>
 
                         <button
@@ -260,7 +262,7 @@ export default function SingleOrderPage() {
                             className="inline-flex items-center justify-center gap-2 rounded-xl bg-(--accent) px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-70 hover:opacity-90"
                         >
                             <ShoppingCart className="h-4 w-4" />
-                            {converting ? "Converting..." : "Convert to Sales Order"}
+                            {converting ? t("orderpage.converting") : t("orderpage.convertToSalesOrder")}
                         </button>
                     </>
                 )}
@@ -268,8 +270,7 @@ export default function SingleOrderPage() {
 
             {!isReadyStatus && (
                 <p className="mt-4 rounded-xl bg-yellow-50 px-4 py-3 text-sm text-(--ink-soft)">
-                    ⓘ Action buttons will be enabled once this backorder reaches Ready status.
-                    Currently: {totalAvailableQty} available, {totalOrderedQty} ordered.
+                    {t("bo.actionsNote", { available: totalAvailableQty, ordered: totalOrderedQty })}
                 </p>
             )}
 
@@ -277,48 +278,48 @@ export default function SingleOrderPage() {
             {message ? <p className="mt-4 text-sm text-(--accent)">{message}</p> : null}
 
             <div className="mt-6 rounded-2xl border border-(--line) bg-(--card) p-5">
-                <h2 className="font-display text-xl">Sales Order Information</h2>
+                <h2 className="font-display text-xl">{t("orderpage.salesOrderInformation")}</h2>
 
-                {loading ? <p className="mt-4 text-sm">Loading order...</p> : null}
+                {loading ? <p className="mt-4 text-sm">{t("orderpage.loadingOrder")}</p> : null}
 
                 {!loading && order ? (
                     <div className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
                         <p>
-                            <span className="text-(--ink-soft)">Customer:</span> {order.customer_name}
+                            <span className="text-(--ink-soft)">{t("orderpage.customer")}</span> {order.customer_name}
                         </p>
                         <p>
-                            <span className="text-(--ink-soft)">Salesperson:</span> {order.salesperson_name}
+                            <span className="text-(--ink-soft)">{t("orderpage.salesperson")}</span> {order.salesperson_name}
                         </p>
                         <p>
-                            <span className="text-(--ink-soft)">Order Date:</span>{" "}
+                            <span className="text-(--ink-soft)">{t("orderpage.orderDate")}</span>{" "}
                             {order.order_date ? order.order_date.slice(0, 10) : "-"}
                         </p>
                         <p>
-                            <span className="text-(--ink-soft)">Payment Terms:</span> {order.payment_terms}
+                            <span className="text-(--ink-soft)">{t("orderpage.paymentTerms")}</span> {order.payment_terms}
                         </p>
                     </div>
                 ) : null}
             </div>
 
             <div className="mt-6 rounded-2xl border border-(--line) bg-(--card) p-5">
-                <h2 className="font-display text-xl">Out of Stock Products</h2>
+                <h2 className="font-display text-xl">{t("orderpage.outOfStockProducts")}</h2>
 
                 {!loading && lines.length === 0 ? (
                     <p className="mt-4 text-sm text-(--ink-soft)">
-                        No out of stock products for this order.
+                        {t("orderpage.noOutOfStock")}
                     </p>
                 ) : null}
 
                 {lines.length > 0 ? (
                     <div className="mt-4 overflow-hidden rounded-xl border border-(--line)">
-                        <table className="w-full border-collapse text-left text-sm">
+                        <table className="w-full border-collapse text-start text-sm">
                             <thead className="bg-(--chip) text-(--ink-soft)">
                                 <tr>
-                                    <th className="px-4 py-3 font-medium">Product</th>
-                                    <th className="px-4 py-3 font-medium">Ordered Quantity</th>
-                                    <th className="px-4 py-3 font-medium">Available Quantity</th>
-                                    <th className="px-4 py-3 font-medium">Shortage</th>
-                                    <th className="px-4 py-3 font-medium">Price</th>
+                                    <th className="px-4 py-3 font-medium">{t("orderpage.product")}</th>
+                                    <th className="px-4 py-3 font-medium">{t("orderpage.orderedQuantity")}</th>
+                                    <th className="px-4 py-3 font-medium">{t("orderpage.availableQuantity")}</th>
+                                    <th className="px-4 py-3 font-medium">{t("orderpage.shortage")}</th>
+                                    <th className="px-4 py-3 font-medium">{t("orderpage.price")}</th>
                                 </tr>
                             </thead>
                             <tbody>

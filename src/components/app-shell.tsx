@@ -10,6 +10,9 @@ import { useSandboxMode } from "@/lib/sandbox-mode";
 import { CompanySelector } from "@/components/company-selector";
 import { APP_DEFINITIONS, defaultAppHrefsForRole } from "@/lib/app-permissions";
 import { logActivity } from "@/lib/client-activity";
+import { LanguageSwitcher } from "@/components/language-switcher";
+import { useI18n } from "@/lib/i18n/provider";
+import { NAV_LABEL_KEYS } from "@/lib/i18n/nav";
 
 // Add new sidebar entries here — each one just needs an icon; the route and
 // label live in `APP_DEFINITIONS` (shared with the per-user permissions
@@ -44,6 +47,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const pathname = usePathname();
     const router = useRouter();
     const { user, role, enabledApps, loading, logout, impersonatedBy, stopImpersonating } = useAuth();
+    const { t } = useI18n();
     const sandboxOn = useSandboxMode();
     const [returning, setReturning] = useState(false);
     const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -178,7 +182,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (loading || !isAllowedPath) {
         return (
             <div className="flex min-h-screen items-center justify-center bg-(--bg) text-(--ink)">
-                <p className="text-sm tracking-wide">Loading your workspace...</p>
+                <p className="text-sm tracking-wide">{t("shell.loadingWorkspace")}</p>
             </div>
         );
     }
@@ -186,7 +190,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const showFull = expanded || pinned;
 
     const fade = (full: boolean, index = 0) => ({
-        className: `overflow-hidden whitespace-nowrap transition-[max-width,opacity,transform] duration-300 ease-out motion-reduce:transition-none ${full ? "max-w-48 translate-x-0 opacity-100" : "max-w-0 -translate-x-2 opacity-0"}`,
+        className: `overflow-hidden whitespace-nowrap transition-[max-width,opacity,transform] duration-300 ease-out motion-reduce:transition-none ${full ? "max-w-48 translate-x-0 opacity-100" : "max-w-0 -translate-x-2 opacity-0 rtl:translate-x-2"}`,
         style: { transitionDelay: full ? `${40 + index * 18}ms` : "0ms" },
     });
 
@@ -195,7 +199,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="shrink-0 overflow-hidden rounded-2xl shadow-[0_10px_24px_rgba(229,26,39,0.18)]">
                 <Image src="/logo.png" alt="Al Amal Odoo++ logo" width={40} height={40} className="h-10 w-10" priority unoptimized />
             </div>
-            <div className={`min-w-0 ${full ? "ml-3" : "ml-0"} transition-[margin] duration-300`}>
+            <div className={`min-w-0 ${full ? "ms-3" : "ms-0"} transition-[margin] duration-300`}>
                 <div {...fade(full)}>
                     <p className="truncate font-display text-lg tracking-tight text-(--brand)">Al Amal Tyres</p>
                     <span className="inline-flex rounded-full bg-[rgba(74,184,72,0.12)] px-2 py-0.5 text-[10px] font-medium uppercase tracking-[0.12em] text-(--accent)">
@@ -216,7 +220,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     <Link
                         key={link.href}
                         href={link.href}
-                        title={full ? undefined : link.label}
+                        title={full ? undefined : t(NAV_LABEL_KEYS[link.href] ?? "nav.dashboard")}
                         onClick={() => {
                             setMobileNavOpen(false);
                             if (desktop && !pinned) {
@@ -235,9 +239,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                             }`}
                     >
                         <Icon className="h-5 w-5 shrink-0 transition-transform duration-200 group-hover:scale-110" aria-hidden="true" />
-                        <span className={`${full ? "ml-3" : "ml-0"} transition-[margin] duration-300`}>
+                        <span className={`${full ? "ms-3" : "ms-0"} transition-[margin] duration-300`}>
                             <span {...fade(full, index)} className={`block ${fade(full, index).className}`}>
-                                {link.label}
+                                {t(NAV_LABEL_KEYS[link.href] ?? "nav.dashboard")}
                             </span>
                         </span>
                     </Link>
@@ -248,16 +252,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
     const renderUser = (full: boolean) => (
         <div className="flex items-center border-t border-(--line) px-4 py-4">
-            <div className={`min-w-0 ${full ? "mr-3 flex-1" : "mr-0"} overflow-hidden whitespace-nowrap transition-[max-width,opacity,margin] duration-300 ease-out motion-reduce:transition-none ${full ? "max-w-56 opacity-100" : "max-w-0 opacity-0"}`}>
-                <p className="text-[11px] uppercase tracking-widest text-(--ink-soft)">Signed in as</p>
+            <div className={`min-w-0 ${full ? "me-3 flex-1" : "me-0"} overflow-hidden whitespace-nowrap transition-[max-width,opacity,margin] duration-300 ease-out motion-reduce:transition-none ${full ? "max-w-56 opacity-100" : "max-w-0 opacity-0"}`}>
+                <p className="text-[11px] uppercase tracking-widest text-(--ink-soft)">{t("shell.signedInAs")}</p>
                 <p className="truncate text-sm font-semibold text-(--ink)">{user?.email}</p>
             </div>
             <button
                 type="button"
                 onClick={() => logout()}
                 className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[rgba(229,26,39,0.2)] bg-white text-(--brand) transition hover:bg-(--chip) hover:text-(--ink)"
-                aria-label="Sign out"
-                title="Sign out"
+                aria-label={t("common.signOut")}
+                title={t("common.signOut")}
             >
                 <LogOut className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -281,13 +285,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="min-h-screen bg-(--bg) text-(--ink) lg:flex">
             {sandboxOn ? (
                 <div className="fixed left-1/2 top-2 z-50 -translate-x-1/2 rounded-full bg-violet-600 px-4 py-1 text-xs font-semibold uppercase tracking-wide text-white shadow-lg">
-                    Sandbox Odoo
+                    {t("shell.sandboxOdoo")}
                 </div>
             ) : null}
             {impersonatedBy ? (
                 <div className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full bg-amber-500 px-4 py-2 text-sm font-medium text-white shadow-lg">
                     <UserCheck className="h-4 w-4" aria-hidden="true" />
-                    <span>Viewing as {user?.email}</span>
+                    <span>{t("shell.viewingAs", { email: user?.email ?? "" })}</span>
                     <button
                         type="button"
                         disabled={returning}
@@ -300,7 +304,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         }}
                         className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-amber-700 hover:bg-amber-50 disabled:opacity-60"
                     >
-                        {returning ? "Returning..." : "Return to admin"}
+                        {returning ? t("shell.returning") : t("shell.returnToAdmin")}
                     </button>
                 </div>
             ) : null}
@@ -316,22 +320,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     onBlur={(event) => {
                         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) closeRail();
                     }}
-                    className={`sticky top-0 flex h-screen flex-col border-r border-(--line) bg-(--card) transition-[width,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${showFull ? "w-64" : "w-18"} ${expanded && !pinned ? "shadow-[12px_0_40px_rgba(8,23,41,0.14)]" : ""}`}
+                    className={`sticky top-0 flex h-screen flex-col border-e border-(--line) bg-(--card) transition-[width,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${showFull ? "w-64" : "w-18"} ${expanded && !pinned ? "shadow-[12px_0_40px_rgba(8,23,41,0.14)] rtl:shadow-[-12px_0_40px_rgba(8,23,41,0.14)]" : ""}`}
                 >
                     <button
                         type="button"
                         onClick={togglePin}
                         aria-pressed={pinned}
-                        aria-label={pinned ? "Unpin sidebar" : "Pin sidebar open"}
-                        title={pinned ? "Unpin sidebar" : "Pin sidebar open"}
+                        aria-label={pinned ? t("shell.unpinSidebar") : t("shell.pinSidebar")}
+                        title={pinned ? t("shell.unpinSidebar") : t("shell.pinSidebar")}
                         tabIndex={showFull ? 0 : -1}
-                        className={`absolute right-3 top-3 inline-flex h-7 w-7 items-center justify-center rounded-full border transition-[opacity,background-color,color] duration-200 ${showFull ? "opacity-100" : "pointer-events-none opacity-0"} ${pinned ? "border-transparent bg-(--brand) text-white" : "border-(--line) bg-white text-(--ink-soft) hover:bg-(--chip) hover:text-(--ink)"}`}
+                        className={`absolute end-3 top-3 inline-flex h-7 w-7 items-center justify-center rounded-full border transition-[opacity,background-color,color] duration-200 ${showFull ? "opacity-100" : "pointer-events-none opacity-0"} ${pinned ? "border-transparent bg-(--brand) text-white" : "border-(--line) bg-white text-(--ink-soft) hover:bg-(--chip) hover:text-(--ink)"}`}
                     >
                         {pinned ? <PinOff className="h-3.5 w-3.5" aria-hidden="true" /> : <Pin className="h-3.5 w-3.5" aria-hidden="true" />}
                     </button>
                     {renderBrand(showFull)}
                     {renderCompany(labelsVisible)}
                     {renderNav(showFull, true)}
+                    {showFull ? (
+                        <div className="px-4 pb-3">
+                            <LanguageSwitcher />
+                        </div>
+                    ) : null}
                     {renderUser(showFull)}
                 </aside>
             </div>
@@ -342,7 +351,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     type="button"
                     onClick={() => setMobileNavOpen(true)}
                     className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[rgba(229,26,39,0.2)] bg-white text-(--brand)"
-                    aria-label="Open navigation"
+                    aria-label={t("shell.openNavigation")}
                 >
                     <Menu className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -369,7 +378,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     aria-hidden="true"
                 />
                 <aside
-                    className={`absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col bg-(--card) shadow-2xl transition-transform duration-300 ease-out ${mobileNavOpen ? "translate-x-0" : "-translate-x-full"
+                    className={`absolute inset-y-0 start-0 flex w-72 max-w-[85vw] flex-col bg-(--card) shadow-2xl transition-transform duration-300 ease-out ${mobileNavOpen ? "translate-x-0" : "-translate-x-full rtl:translate-x-full"
                         }`}
                 >
                     <div className="flex items-center justify-between px-2">
@@ -377,14 +386,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         <button
                             type="button"
                             onClick={() => setMobileNavOpen(false)}
-                            className="mr-4 inline-flex h-9 w-9 items-center justify-center rounded-full border border-(--line) bg-white text-(--ink)"
-                            aria-label="Close navigation"
+                            className="me-4 inline-flex h-9 w-9 items-center justify-center rounded-full border border-(--line) bg-white text-(--ink)"
+                            aria-label={t("shell.closeNavigation")}
                         >
                             <X className="h-4 w-4" aria-hidden="true" />
                         </button>
                     </div>
                     {renderCompany(true)}
                     {renderNav(true, false)}
+                    <div className="px-4 pb-3">
+                        <LanguageSwitcher />
+                    </div>
                     {renderUser(true)}
                 </aside>
             </div>

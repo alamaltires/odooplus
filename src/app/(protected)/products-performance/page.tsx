@@ -17,6 +17,8 @@ import {
     getProductsPerformanceReport,
     searchPurchaseOrders,
 } from "@/lib/client-odoo";
+import { useI18n } from "@/lib/i18n/provider";
+import { fmtNumber } from "@/lib/i18n/format";
 
 type Category = {
     id: number;
@@ -124,7 +126,7 @@ function todayISO() {
 }
 
 function formatNumber(value: number) {
-    return value.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+    return fmtNumber(value, { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 }
 
 function formatCurrency(value: number, currencyCode: string) {
@@ -181,6 +183,7 @@ function sanitizeFileName(value: string) {
 }
 
 export default function ProductsPerformancePage() {
+    const { t, tn } = useI18n();
     const { user } = useAuth();
     const hasLoadedCategoriesRef = useRef(false);
     const hasLoadedBrandsRef = useRef(false);
@@ -267,7 +270,7 @@ export default function ProductsPerformancePage() {
     const brandStats = useMemo(() => {
         const byBrand = new Map<string, { brand: string; products: number; soldQty: number; salesValue: number; purchasedQty: number; purchaseValue: number; totalStock: number; stockValue: number }>();
         for (const row of report?.rows ?? []) {
-            const brand = row.brandName?.trim() || "No brand";
+            const brand = row.brandName?.trim() || t("pp.noBrand");
             const entry = byBrand.get(brand) ?? { brand, products: 0, soldQty: 0, salesValue: 0, purchasedQty: 0, purchaseValue: 0, totalStock: 0, stockValue: 0 };
             entry.products += 1;
             entry.soldQty += row.soldQty;
@@ -279,7 +282,7 @@ export default function ProductsPerformancePage() {
             byBrand.set(brand, entry);
         }
         return Array.from(byBrand.values()).sort((a, b) => b.salesValue - a.salesValue || a.brand.localeCompare(b.brand));
-    }, [report]);
+    }, [report, t]);
 
     useEffect(() => {
         async function loadCategories() {
@@ -301,7 +304,7 @@ export default function ProductsPerformancePage() {
                 setCategories(data.categories.filter((category) => category.model === "product.category"));
             } catch (loadError) {
                 setCategoriesError(
-                    loadError instanceof Error ? loadError.message : "Failed to load product categories."
+                    loadError instanceof Error ? loadError.message : t("pp.failedToLoadProduct")
                 );
             } finally {
                 setCategoriesLoading(false);
@@ -309,7 +312,7 @@ export default function ProductsPerformancePage() {
         }
 
         void loadCategories();
-    }, [user]);
+    }, [user, t]);
 
     useEffect(() => {
         if (!user) return;
@@ -358,14 +361,14 @@ export default function ProductsPerformancePage() {
                 const data = await getProductBrands();
                 setBrands(data.brands);
             } catch (loadError) {
-                setBrandsError(loadError instanceof Error ? loadError.message : "Failed to load product brands.");
+                setBrandsError(loadError instanceof Error ? loadError.message : t("pp.failedToLoadProduct2"));
             } finally {
                 setBrandsLoading(false);
             }
         }
 
         void loadBrands();
-    }, [user]);
+    }, [user, t]);
 
     useEffect(() => {
         if (!poActivated) {
@@ -568,7 +571,7 @@ export default function ProductsPerformancePage() {
         if (!tableByBrand) return filteredSortedRows.map((row): Item => ({ type: "row", row }));
         const groups = new Map<string, Row[]>();
         for (const row of filteredSortedRows) {
-            const brand = row.brandName?.trim() || "No brand";
+            const brand = row.brandName?.trim() || t("pp.noBrand");
             groups.set(brand, [...(groups.get(brand) ?? []), row]);
         }
         const sum = (rows: Row[], key: "soldQty" | "salesValue" | "purchasedQty" | "purchaseValue" | "totalStock" | "stockValue") => rows.reduce((total, row) => total + row[key], 0);
@@ -589,7 +592,7 @@ export default function ProductsPerformancePage() {
             if (!collapsedBrands.has(brand)) for (const row of rows) items.push({ type: "row", row });
         }
         return items;
-    }, [filteredSortedRows, tableByBrand, collapsedBrands]);
+    }, [filteredSortedRows, tableByBrand, collapsedBrands, t]);
 
     const exportFileName = useMemo(() => {
         const parts = [
@@ -732,7 +735,7 @@ export default function ProductsPerformancePage() {
             setReport(data);
         } catch (generateError) {
             setReportError(
-                generateError instanceof Error ? generateError.message : "Failed to generate products performance report."
+                generateError instanceof Error ? generateError.message : t("pp.failedToGenerateProducts")
             );
         } finally {
             setReportLoading(false);
@@ -780,19 +783,19 @@ export default function ProductsPerformancePage() {
         try {
             const XLSX = await import("xlsx");
             const exportData = filteredSortedRows.map((row) => ({
-                "Product Name": row.productName,
-                Brand: row.brandName,
-                Category: row.categoryName,
-                Lot: row.lots.join(", "),
-                "Sold Qty": row.soldQty,
-                [`Avg Selling Price (${report.currencyCode})`]: row.averageSellingPrice,
-                [`Sales Value (${report.currencyCode})`]: row.salesValue,
-                "Purchased Qty": row.purchasedQty,
-                [`Avg Purchase Price (${report.currencyCode})`]: row.averagePurchasePrice,
-                [`Purchase Value (${report.currencyCode})`]: row.purchaseValue,
-                "Total Stock": row.totalStock,
-                [`Stock Value (${report.currencyCode})`]: row.stockValue,
-                Warehouses: row.stockByWarehouse
+                [t("pp.m.productName")]: row.productName,
+                [t("pp.brand")]: row.brandName,
+                [t("pp.category")]: row.categoryName,
+                [t("pp.lot")]: row.lots.join(", "),
+                [t("pp.m.soldQty")]: row.soldQty,
+                [`${t("pp.m.avgSellingPrice")} (${report.currencyCode})`]: row.averageSellingPrice,
+                [`${t("pp.m.salesValueShort")} (${report.currencyCode})`]: row.salesValue,
+                [t("pp.m.purchasedQty")]: row.purchasedQty,
+                [`${t("pp.m.avgPurchasePrice")} (${report.currencyCode})`]: row.averagePurchasePrice,
+                [`${t("pp.m.purchaseValueShort")} (${report.currencyCode})`]: row.purchaseValue,
+                [t("pp.m.totalStock")]: row.totalStock,
+                [`${t("pp.m.stockValueShort")} (${report.currencyCode})`]: row.stockValue,
+                [t("pp.m.warehouses")]: row.stockByWarehouse
                     .map((warehouse) => `${warehouse.warehouseName}: ${warehouse.quantity}`)
                     .join("; "),
             }));
@@ -829,7 +832,7 @@ export default function ProductsPerformancePage() {
             writeWorkbook(XLSX, workbook, `${exportFileName}.xlsx`);
         } catch (exportError) {
             setReportError(
-                exportError instanceof Error ? exportError.message : "Failed to export products performance report."
+                exportError instanceof Error ? exportError.message : t("pp.failedToExportProducts")
             );
         } finally {
             setExportLoading(null);
@@ -840,12 +843,9 @@ export default function ProductsPerformancePage() {
         <section>
             <div className="flex items-start justify-between gap-4">
                 <div>
-                    <h1 className="font-display text-3xl">Products Performance</h1>
+                    <h1 className="font-display text-3xl">{t("pp.productsPerformance")}</h1>
                     <p className="mt-1 text-sm text-(--ink-soft)">
-                        Scan a purchase order, product, brand, or category — or mix them — to see how much sold and
-                        how much is left in stock, between two dates. Selecting a purchase order measures that
-                        order on its own: it scans only the items in that order, starts on the day it was received, and counts
-                        only the sales orders that delivered those same units (by lot), then shows whether it is profitable up to the end date.
+                        {t("pp.scanAPurchaseOrder")}
                     </p>
                 </div>
                 <TrendingUp className="h-8 w-8 text-(--brand)" aria-hidden="true" />
@@ -854,10 +854,10 @@ export default function ProductsPerformancePage() {
             <form onSubmit={handleGenerate} className="mt-6 rounded-2xl border border-(--line) bg-(--card) p-5">
                 <div className="grid gap-4 lg:grid-cols-2">
                     <label className="relative block">
-                        <span className="mb-2 block text-sm font-medium">Purchase Order</span>
+                        <span className="mb-2 block text-sm font-medium">{t("pp.purchaseOrder")}</span>
                         <div className="relative">
                             <Search
-                                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
+                                className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
                                 aria-hidden="true"
                             />
                             <input
@@ -873,8 +873,8 @@ export default function ProductsPerformancePage() {
                                     setPoActivated(true);
                                 }}
                                 onBlur={() => window.setTimeout(() => setPoMenuOpen(false), 120)}
-                                placeholder="Search purchase order number"
-                                className="w-full rounded-xl border border-(--line) bg-white py-2 pl-10 pr-3"
+                                placeholder={t("pp.searchPurchaseOrderNumber")}
+                                className="w-full rounded-xl border border-(--line) bg-white py-2 ps-10 pe-3"
                             />
                         </div>
 
@@ -884,13 +884,11 @@ export default function ProductsPerformancePage() {
                                 className="absolute z-20 mt-2 max-h-64 w-full overflow-auto rounded-xl border border-(--line) bg-white p-1 shadow-lg"
                             >
                                 {poQuery.trim().length < MIN_SEARCH_QUERY_LENGTH ? (
-                                    <li className="px-3 py-2 text-sm text-(--ink-soft)">
-                                        Type at least {MIN_SEARCH_QUERY_LENGTH} characters to search.
-                                    </li>
+                                    <li className="px-3 py-2 text-sm text-(--ink-soft)">{t("rx.productsperformancepaget887", { p1: MIN_SEARCH_QUERY_LENGTH })}</li>
                                 ) : poLoading ? (
-                                    <li className="px-3 py-2 text-sm text-(--ink-soft)">Searching...</li>
+                                    <li className="px-3 py-2 text-sm text-(--ink-soft)">{t("pp.searching")}</li>
                                 ) : poResults.length === 0 ? (
-                                    <li className="px-3 py-2 text-sm text-(--ink-soft)">No purchase orders found.</li>
+                                    <li className="px-3 py-2 text-sm text-(--ink-soft)">{t("pp.noPurchaseOrdersFound")}</li>
                                 ) : (
                                     <>
                                         {poResults.map((po) => (
@@ -907,17 +905,17 @@ export default function ProductsPerformancePage() {
                                                             setEndDate((current) => (current < receiveDate ? todayISO() : current));
                                                         }
                                                     }}
-                                                    className="w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-(--chip)"
+                                                    className="w-full rounded-lg px-3 py-2 text-start text-sm hover:bg-(--chip)"
                                                 >
                                                     <span className="font-medium">{po.name}</span>
-                                                    <span className="ml-2 text-(--ink-soft)">
-                                                        {po.vendorName} · {po.receiveDate ? `received ${po.receiveDate.slice(0, 10)}` : "not received yet"}
+                                                    <span className="ms-2 text-(--ink-soft)">
+                                                        {po.vendorName} · {po.receiveDate ? t("pp.received", { date: po.receiveDate.slice(0, 10) }) : t("pp.notReceived")}
                                                     </span>
                                                 </button>
                                             </li>
                                         ))}
                                         {poLoadingMore ? (
-                                            <li className="px-3 py-2 text-center text-xs text-(--ink-soft)">Loading more...</li>
+                                            <li className="px-3 py-2 text-center text-xs text-(--ink-soft)">{t("pp.loadingMore")}</li>
                                         ) : null}
                                     </>
                                 )}
@@ -926,10 +924,10 @@ export default function ProductsPerformancePage() {
                     </label>
 
                     <label className="relative block">
-                        <span className="mb-2 block text-sm font-medium">Products</span>
+                        <span className="mb-2 block text-sm font-medium">{t("pp.products")}</span>
                         <div className="relative">
                             <Search
-                                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
+                                className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
                                 aria-hidden="true"
                             />
                             <input
@@ -944,8 +942,8 @@ export default function ProductsPerformancePage() {
                                     setProductActivated(true);
                                 }}
                                 onBlur={() => window.setTimeout(() => setProductMenuOpen(false), 120)}
-                                placeholder="Search by search name, e.g. 2155517 or 215/55R17 Austone"
-                                className="w-full rounded-xl border border-(--line) bg-white py-2 pl-10 pr-3"
+                                placeholder={t("pp.searchBySearchName")}
+                                className="w-full rounded-xl border border-(--line) bg-white py-2 ps-10 pe-3"
                             />
                         </div>
 
@@ -955,13 +953,11 @@ export default function ProductsPerformancePage() {
                                 className="absolute z-20 mt-2 max-h-64 w-full overflow-auto rounded-xl border border-(--line) bg-white p-1 shadow-lg"
                             >
                                 {productQuery.trim().length < MIN_SEARCH_QUERY_LENGTH ? (
-                                    <li className="px-3 py-2 text-sm text-(--ink-soft)">
-                                        Type at least {MIN_SEARCH_QUERY_LENGTH} characters to search.
-                                    </li>
+                                    <li className="px-3 py-2 text-sm text-(--ink-soft)">{t("rx.productsperformancepaget958", { p1: MIN_SEARCH_QUERY_LENGTH })}</li>
                                 ) : productLoading ? (
-                                    <li className="px-3 py-2 text-sm text-(--ink-soft)">Searching...</li>
+                                    <li className="px-3 py-2 text-sm text-(--ink-soft)">{t("pp.searching")}</li>
                                 ) : productResults.length === 0 ? (
-                                    <li className="px-3 py-2 text-sm text-(--ink-soft)">No products found.</li>
+                                    <li className="px-3 py-2 text-sm text-(--ink-soft)">{t("pp.noProductsFound")}</li>
                                 ) : (
                                     <>
                                         {productResults.map((product) => {
@@ -980,7 +976,7 @@ export default function ProductsPerformancePage() {
                                                                 picked ? current.filter((item) => item.id !== product.id) : [...current, product]
                                                             );
                                                         }}
-                                                        className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-(--chip) disabled:cursor-not-allowed disabled:opacity-50 ${picked ? "bg-(--chip) font-medium text-(--brand)" : ""}`}
+                                                        className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-start text-sm hover:bg-(--chip) disabled:cursor-not-allowed disabled:opacity-50 ${picked ? "bg-(--chip) font-medium text-(--brand)" : ""}`}
                                                     >
                                                         <input type="checkbox" checked={picked} disabled={full} readOnly tabIndex={-1} className="h-4 w-4 shrink-0 rounded border-(--line)" />
                                                         {product.name}
@@ -989,7 +985,7 @@ export default function ProductsPerformancePage() {
                                             );
                                         })}
                                         {productLoadingMore ? (
-                                            <li className="px-3 py-2 text-center text-xs text-(--ink-soft)">Loading more...</li>
+                                            <li className="px-3 py-2 text-center text-xs text-(--ink-soft)">{t("pp.loadingMore")}</li>
                                         ) : null}
                                     </>
                                 )}
@@ -998,22 +994,20 @@ export default function ProductsPerformancePage() {
                         {selectedProducts.length > 0 ? (
                             <div className="mt-2">
                                 <div className="mb-1 flex items-center justify-between text-xs text-(--ink-soft)">
-                                    <span>
-                                        {selectedProducts.length} of {MAX_SELECTED_PRODUCTS} selected
-                                    </span>
+                                    <span>{t("rx.productsperformancepaget1001", { p1: selectedProducts.length, p2: MAX_SELECTED_PRODUCTS })}</span>
                                     <button type="button" onClick={() => setSelectedProducts([])} className="font-medium hover:text-(--brand)">
-                                        Clear all
+                                        {t("pp.clearAll")}
                                     </button>
                                 </div>
                                 <div className="flex flex-wrap gap-1.5">
                                     {selectedProducts.map((product) => (
-                                        <span key={product.id} className="inline-flex items-center gap-1 rounded-full border border-(--line) bg-(--chip) py-0.5 pl-2.5 pr-1 text-xs font-medium">
+                                        <span key={product.id} className="inline-flex items-center gap-1 rounded-full border border-(--line) bg-(--chip) py-0.5 ps-2.5 pe-1 text-xs font-medium">
                                             {product.name}
                                             <button
                                                 type="button"
                                                 onClick={() => setSelectedProducts((current) => current.filter((item) => item.id !== product.id))}
                                                 className="rounded-full p-0.5 text-(--ink-soft) hover:bg-white hover:text-(--brand)"
-                                                aria-label={`Remove ${product.name}`}
+                                                aria-label={t("common.removeItem", { name: product.name })}
                                             >
                                                 <X className="h-3 w-3" aria-hidden="true" />
                                             </button>
@@ -1025,10 +1019,10 @@ export default function ProductsPerformancePage() {
                     </label>
 
                     <label className="relative block">
-                        <span className="mb-2 block text-sm font-medium">Brand</span>
+                        <span className="mb-2 block text-sm font-medium">{t("pp.brand")}</span>
                         <div className="relative">
                             <Search
-                                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
+                                className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
                                 aria-hidden="true"
                             />
                             <input
@@ -1040,8 +1034,8 @@ export default function ProductsPerformancePage() {
                                 }}
                                 onFocus={() => setBrandMenuOpen(true)}
                                 onBlur={() => window.setTimeout(() => setBrandMenuOpen(false), 120)}
-                                placeholder={brandsLoading ? "Loading brands..." : "Search brands"}
-                                className="w-full rounded-xl border border-(--line) bg-white py-2 pl-10 pr-3"
+                                placeholder={brandsLoading ? t("pp.loadingBrands") : t("pp.searchBrands")}
+                                className="w-full rounded-xl border border-(--line) bg-white py-2 ps-10 pe-3"
                                 disabled={brandsLoading || Boolean(brandsError)}
                             />
                         </div>
@@ -1057,7 +1051,7 @@ export default function ProductsPerformancePage() {
                                                 setBrandQuery(brand.name);
                                                 setBrandMenuOpen(false);
                                             }}
-                                            className="w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-(--chip)"
+                                            className="w-full rounded-lg px-3 py-2 text-start text-sm hover:bg-(--chip)"
                                         >
                                             {brand.name}
                                         </button>
@@ -1068,10 +1062,10 @@ export default function ProductsPerformancePage() {
                     </label>
 
                     <label className="relative block">
-                        <span className="mb-2 block text-sm font-medium">Category</span>
+                        <span className="mb-2 block text-sm font-medium">{t("pp.category")}</span>
                         <div className="relative">
                             <Search
-                                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
+                                className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
                                 aria-hidden="true"
                             />
                             <input
@@ -1082,8 +1076,8 @@ export default function ProductsPerformancePage() {
                                 }}
                                 onFocus={() => setCategoryMenuOpen(true)}
                                 onBlur={() => window.setTimeout(() => setCategoryMenuOpen(false), 120)}
-                                placeholder={categoriesLoading ? "Loading categories..." : "Search categories"}
-                                className="w-full rounded-xl border border-(--line) bg-white py-2 pl-10 pr-3"
+                                placeholder={categoriesLoading ? t("pp.loadingCategories") : t("pp.searchCategories")}
+                                className="w-full rounded-xl border border-(--line) bg-white py-2 ps-10 pe-3"
                                 disabled={categoriesLoading || Boolean(categoriesError)}
                             />
                         </div>
@@ -1103,7 +1097,7 @@ export default function ProductsPerformancePage() {
                                                         picked ? current.filter((item) => item.id !== category.id) : [...current, category]
                                                     );
                                                 }}
-                                                className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-(--chip) ${picked ? "bg-(--chip) font-medium text-(--brand)" : ""}`}
+                                                className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-start text-sm hover:bg-(--chip) ${picked ? "bg-(--chip) font-medium text-(--brand)" : ""}`}
                                             >
                                                 <input type="checkbox" checked={picked} readOnly tabIndex={-1} className="h-4 w-4 shrink-0 rounded border-(--line)" />
                                                 {category.name}
@@ -1116,13 +1110,13 @@ export default function ProductsPerformancePage() {
                         {selectedCategories.length > 0 ? (
                             <div className="mt-2 flex flex-wrap gap-1.5">
                                 {selectedCategories.map((category) => (
-                                    <span key={category.id} className="inline-flex items-center gap-1 rounded-full border border-(--line) bg-(--chip) py-0.5 pl-2.5 pr-1 text-xs font-medium">
+                                    <span key={category.id} className="inline-flex items-center gap-1 rounded-full border border-(--line) bg-(--chip) py-0.5 ps-2.5 pe-1 text-xs font-medium">
                                         {category.name}
                                         <button
                                             type="button"
                                             onClick={() => setSelectedCategories((current) => current.filter((item) => item.id !== category.id))}
                                             className="rounded-full p-0.5 text-(--ink-soft) hover:bg-white hover:text-(--brand)"
-                                            aria-label={`Remove ${category.name}`}
+                                            aria-label={t("common.removeItem", { name: category.name })}
                                         >
                                             <X className="h-3 w-3" aria-hidden="true" />
                                         </button>
@@ -1133,10 +1127,10 @@ export default function ProductsPerformancePage() {
                     </label>
 
                     <label className="relative block">
-                        <span className="mb-2 block text-sm font-medium">Tire Origin</span>
+                        <span className="mb-2 block text-sm font-medium">{t("pp.tireOrigin")}</span>
                         <div className="relative">
                             <Search
-                                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
+                                className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
                                 aria-hidden="true"
                             />
                             <input
@@ -1147,8 +1141,8 @@ export default function ProductsPerformancePage() {
                                 }}
                                 onFocus={() => setOriginMenuOpen(true)}
                                 onBlur={() => window.setTimeout(() => setOriginMenuOpen(false), 120)}
-                                placeholder={originsLoading ? "Loading origins..." : "Search origins"}
-                                className="w-full rounded-xl border border-(--line) bg-white py-2 pl-10 pr-3"
+                                placeholder={originsLoading ? t("pp.loadingOrigins") : t("pp.searchOrigins")}
+                                className="w-full rounded-xl border border-(--line) bg-white py-2 ps-10 pe-3"
                                 disabled={originsLoading}
                             />
                         </div>
@@ -1167,7 +1161,7 @@ export default function ProductsPerformancePage() {
                                                         picked ? current.filter((item) => item.id !== origin.id) : [...current, origin]
                                                     );
                                                 }}
-                                                className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-(--chip) ${picked ? "bg-(--chip) font-medium text-(--brand)" : ""}`}
+                                                className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-start text-sm hover:bg-(--chip) ${picked ? "bg-(--chip) font-medium text-(--brand)" : ""}`}
                                             >
                                                 <input type="checkbox" checked={picked} readOnly tabIndex={-1} className="h-4 w-4 shrink-0 rounded border-(--line)" />
                                                 {origin.name}
@@ -1180,13 +1174,13 @@ export default function ProductsPerformancePage() {
                         {selectedOrigins.length > 0 ? (
                             <div className="mt-2 flex flex-wrap gap-1.5">
                                 {selectedOrigins.map((origin) => (
-                                    <span key={origin.id} className="inline-flex items-center gap-1 rounded-full border border-(--line) bg-(--chip) py-0.5 pl-2.5 pr-1 text-xs font-medium">
+                                    <span key={origin.id} className="inline-flex items-center gap-1 rounded-full border border-(--line) bg-(--chip) py-0.5 ps-2.5 pe-1 text-xs font-medium">
                                         {origin.name}
                                         <button
                                             type="button"
                                             onClick={() => setSelectedOrigins((current) => current.filter((item) => item.id !== origin.id))}
                                             className="rounded-full p-0.5 text-(--ink-soft) hover:bg-white hover:text-(--brand)"
-                                            aria-label={`Remove ${origin.name}`}
+                                            aria-label={t("common.removeItem", { name: origin.name })}
                                         >
                                             <X className="h-3 w-3" aria-hidden="true" />
                                         </button>
@@ -1197,10 +1191,10 @@ export default function ProductsPerformancePage() {
                     </label>
 
                     <label className="relative block">
-                        <span className="mb-2 block text-sm font-medium">Rim Size</span>
+                        <span className="mb-2 block text-sm font-medium">{t("pp.rimSize")}</span>
                         <div className="relative">
                             <Search
-                                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
+                                className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
                                 aria-hidden="true"
                             />
                             <input
@@ -1211,8 +1205,8 @@ export default function ProductsPerformancePage() {
                                 }}
                                 onFocus={() => setRimMenuOpen(true)}
                                 onBlur={() => window.setTimeout(() => setRimMenuOpen(false), 120)}
-                                placeholder={rimsLoading ? "Loading..." : "Search sizes"}
-                                className="w-full rounded-xl border border-(--line) bg-white py-2 pl-10 pr-3"
+                                placeholder={rimsLoading ? t("pp.loading") : t("pp.searchSizes")}
+                                className="w-full rounded-xl border border-(--line) bg-white py-2 ps-10 pe-3"
                                 disabled={rimsLoading}
                             />
                         </div>
@@ -1231,7 +1225,7 @@ export default function ProductsPerformancePage() {
                                                         picked ? current.filter((item) => item.id !== option.id) : [...current, option]
                                                     );
                                                 }}
-                                                className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-(--chip) ${picked ? "bg-(--chip) font-medium text-(--brand)" : ""}`}
+                                                className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-start text-sm hover:bg-(--chip) ${picked ? "bg-(--chip) font-medium text-(--brand)" : ""}`}
                                             >
                                                 <input type="checkbox" checked={picked} readOnly tabIndex={-1} className="h-4 w-4 shrink-0 rounded border-(--line)" />
                                                 {option.name}
@@ -1244,13 +1238,13 @@ export default function ProductsPerformancePage() {
                         {selectedRims.length > 0 ? (
                             <div className="mt-2 flex flex-wrap gap-1.5">
                                 {selectedRims.map((option) => (
-                                    <span key={option.id} className="inline-flex items-center gap-1 rounded-full border border-(--line) bg-(--chip) py-0.5 pl-2.5 pr-1 text-xs font-medium">
+                                    <span key={option.id} className="inline-flex items-center gap-1 rounded-full border border-(--line) bg-(--chip) py-0.5 ps-2.5 pe-1 text-xs font-medium">
                                         {option.name}
                                         <button
                                             type="button"
                                             onClick={() => setSelectedRims((current) => current.filter((item) => item.id !== option.id))}
                                             className="rounded-full p-0.5 text-(--ink-soft) hover:bg-white hover:text-(--brand)"
-                                            aria-label={`Remove ${option.name}`}
+                                            aria-label={t("common.removeItem", { name: option.name })}
                                         >
                                             <X className="h-3 w-3" aria-hidden="true" />
                                         </button>
@@ -1261,10 +1255,10 @@ export default function ProductsPerformancePage() {
                     </label>
 
                     <label className="relative block">
-                        <span className="mb-2 block text-sm font-medium">Tire Width</span>
+                        <span className="mb-2 block text-sm font-medium">{t("pp.tireWidth")}</span>
                         <div className="relative">
                             <Search
-                                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
+                                className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
                                 aria-hidden="true"
                             />
                             <input
@@ -1275,8 +1269,8 @@ export default function ProductsPerformancePage() {
                                 }}
                                 onFocus={() => setWidthMenuOpen(true)}
                                 onBlur={() => window.setTimeout(() => setWidthMenuOpen(false), 120)}
-                                placeholder={widthsLoading ? "Loading..." : "Search widths"}
-                                className="w-full rounded-xl border border-(--line) bg-white py-2 pl-10 pr-3"
+                                placeholder={widthsLoading ? t("pp.loading") : t("pp.searchWidths")}
+                                className="w-full rounded-xl border border-(--line) bg-white py-2 ps-10 pe-3"
                                 disabled={widthsLoading}
                             />
                         </div>
@@ -1295,7 +1289,7 @@ export default function ProductsPerformancePage() {
                                                         picked ? current.filter((item) => item.id !== option.id) : [...current, option]
                                                     );
                                                 }}
-                                                className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-(--chip) ${picked ? "bg-(--chip) font-medium text-(--brand)" : ""}`}
+                                                className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-start text-sm hover:bg-(--chip) ${picked ? "bg-(--chip) font-medium text-(--brand)" : ""}`}
                                             >
                                                 <input type="checkbox" checked={picked} readOnly tabIndex={-1} className="h-4 w-4 shrink-0 rounded border-(--line)" />
                                                 {option.name}
@@ -1308,13 +1302,13 @@ export default function ProductsPerformancePage() {
                         {selectedWidths.length > 0 ? (
                             <div className="mt-2 flex flex-wrap gap-1.5">
                                 {selectedWidths.map((option) => (
-                                    <span key={option.id} className="inline-flex items-center gap-1 rounded-full border border-(--line) bg-(--chip) py-0.5 pl-2.5 pr-1 text-xs font-medium">
+                                    <span key={option.id} className="inline-flex items-center gap-1 rounded-full border border-(--line) bg-(--chip) py-0.5 ps-2.5 pe-1 text-xs font-medium">
                                         {option.name}
                                         <button
                                             type="button"
                                             onClick={() => setSelectedWidths((current) => current.filter((item) => item.id !== option.id))}
                                             className="rounded-full p-0.5 text-(--ink-soft) hover:bg-white hover:text-(--brand)"
-                                            aria-label={`Remove ${option.name}`}
+                                            aria-label={t("common.removeItem", { name: option.name })}
                                         >
                                             <X className="h-3 w-3" aria-hidden="true" />
                                         </button>
@@ -1325,10 +1319,10 @@ export default function ProductsPerformancePage() {
                     </label>
 
                     <label className="relative block">
-                        <span className="mb-2 block text-sm font-medium">Aspect Ratio</span>
+                        <span className="mb-2 block text-sm font-medium">{t("pp.aspectRatio")}</span>
                         <div className="relative">
                             <Search
-                                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
+                                className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
                                 aria-hidden="true"
                             />
                             <input
@@ -1339,8 +1333,8 @@ export default function ProductsPerformancePage() {
                                 }}
                                 onFocus={() => setRatioMenuOpen(true)}
                                 onBlur={() => window.setTimeout(() => setRatioMenuOpen(false), 120)}
-                                placeholder={ratiosLoading ? "Loading..." : "Search ratios"}
-                                className="w-full rounded-xl border border-(--line) bg-white py-2 pl-10 pr-3"
+                                placeholder={ratiosLoading ? t("pp.loading") : t("pp.searchRatios")}
+                                className="w-full rounded-xl border border-(--line) bg-white py-2 ps-10 pe-3"
                                 disabled={ratiosLoading}
                             />
                         </div>
@@ -1359,7 +1353,7 @@ export default function ProductsPerformancePage() {
                                                         picked ? current.filter((item) => item.id !== option.id) : [...current, option]
                                                     );
                                                 }}
-                                                className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-(--chip) ${picked ? "bg-(--chip) font-medium text-(--brand)" : ""}`}
+                                                className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-start text-sm hover:bg-(--chip) ${picked ? "bg-(--chip) font-medium text-(--brand)" : ""}`}
                                             >
                                                 <input type="checkbox" checked={picked} readOnly tabIndex={-1} className="h-4 w-4 shrink-0 rounded border-(--line)" />
                                                 {option.name}
@@ -1372,13 +1366,13 @@ export default function ProductsPerformancePage() {
                         {selectedRatios.length > 0 ? (
                             <div className="mt-2 flex flex-wrap gap-1.5">
                                 {selectedRatios.map((option) => (
-                                    <span key={option.id} className="inline-flex items-center gap-1 rounded-full border border-(--line) bg-(--chip) py-0.5 pl-2.5 pr-1 text-xs font-medium">
+                                    <span key={option.id} className="inline-flex items-center gap-1 rounded-full border border-(--line) bg-(--chip) py-0.5 ps-2.5 pe-1 text-xs font-medium">
                                         {option.name}
                                         <button
                                             type="button"
                                             onClick={() => setSelectedRatios((current) => current.filter((item) => item.id !== option.id))}
                                             className="rounded-full p-0.5 text-(--ink-soft) hover:bg-white hover:text-(--brand)"
-                                            aria-label={`Remove ${option.name}`}
+                                            aria-label={t("common.removeItem", { name: option.name })}
                                         >
                                             <X className="h-3 w-3" aria-hidden="true" />
                                         </button>
@@ -1392,7 +1386,7 @@ export default function ProductsPerformancePage() {
 
                     <div className="grid gap-4 sm:grid-cols-2 lg:col-span-2">
                         <label className="block">
-                            <span className="mb-2 block text-sm font-medium">Start Date</span>
+                            <span className="mb-2 block text-sm font-medium">{t("pp.startDate")}</span>
                             <input
                                 type="date"
                                 value={startDate}
@@ -1403,12 +1397,12 @@ export default function ProductsPerformancePage() {
                             />
                             {selectedPurchaseOrder ? (
                                 <p className="mt-1 text-xs text-(--ink-soft)">
-                                    Locked to the day {selectedPurchaseOrder.name} was received{selectedPurchaseOrder.receiveDate ? "" : " (not received yet)"}. Clear the purchase order to edit it.
+                                    {t("pp.lockedTo", { po: selectedPurchaseOrder.name, note: selectedPurchaseOrder.receiveDate ? "" : t("pp.lockedNote") })}
                                 </p>
                             ) : null}
                         </label>
                         <label className="block">
-                            <span className="mb-2 block text-sm font-medium">End Date</span>
+                            <span className="mb-2 block text-sm font-medium">{t("pp.endDate")}</span>
                             <input
                                 type="date"
                                 value={endDate}
@@ -1421,22 +1415,22 @@ export default function ProductsPerformancePage() {
                     </div>
 
                     <label className="block">
-                        <span className="mb-2 block text-sm font-medium">Date Basis</span>
+                        <span className="mb-2 block text-sm font-medium">{t("pp.dateBasis")}</span>
                         <Select2
                             value={selectedPurchaseOrder ? "transaction" : dateBasis}
                             disabled={Boolean(selectedPurchaseOrder)}
                             onChange={(next) => setDateBasis(next as "order" | "transaction")}
                             options={[
-                                { value: "order", label: "Default (Purchase Order + Sales Order date)" },
-                                { value: "transaction", label: "Receiving (validation) + Invoice date" },
+                                { value: "order", label: t("pp.basis.order") },
+                                { value: "transaction", label: t("pp.basis.transaction") },
                             ]}
                         />
                         <p className="mt-1 text-xs text-(--ink-soft)">
                             {selectedPurchaseOrder
-                                ? "Fixed to Receiving + Invoice date while a purchase order is selected."
+                                ? t("pp.fixedToReceivingInvoice")
                                 : dateBasis === "order"
-                                ? "Scopes by the order's own date — when the PO or SO was placed, regardless of when goods moved or invoices were raised."
-                                : "Scopes by when goods were actually received (purchases) and when the customer invoice was raised (sales) — a PO placed in one month but received the next counts toward the month it was received."}
+                                ? t("pp.scopesByTheOrder")
+                                : t("pp.scopesByWhenGoods")}
                         </p>
                     </label>
                 </div>
@@ -1447,16 +1441,16 @@ export default function ProductsPerformancePage() {
                         disabled={reportLoading || !hasAnyScanner}
                         className="rounded-xl bg-(--brand) px-5 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                     >
-                        {reportLoading ? "Generating..." : "Generate Report"}
+                        {reportLoading ? t("pp.generating") : t("pp.generateReport")}
                     </button>
                     {report ? (
-                        <p className="text-sm text-(--ink-soft)">{report.matchedProductCount} product(s) matched.</p>
+                        <p className="text-sm text-(--ink-soft)">{tn("pp.matched", report.matchedProductCount)}</p>
                     ) : null}
                 </div>
 
                 {!hasAnyScanner ? (
                     <p className="mt-4 text-xs text-(--ink-soft)">
-                        Select a purchase order, product, brand, or category (or mix them) to generate a report.
+                        {t("pp.selectAPurchaseOrder")}
                     </p>
                 ) : null}
 
@@ -1477,27 +1471,27 @@ export default function ProductsPerformancePage() {
                         <span className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-300 ${cardsByBrand ? "bg-(--brand)" : "bg-(--line)"}`}>
                             <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform duration-300 ${cardsByBrand ? "translate-x-5.5" : "translate-x-0.5"}`} />
                         </span>
-                        Group statistics by brand
+                        {t("pp.groupStatisticsByBrand")}
                     </button>
                     {cardsByBrand ? (
                         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                             {brandStats.map((stat, index) => {
                                 const share = report.totals.salesValue > 0 ? (stat.salesValue / report.totals.salesValue) * 100 : 0;
                                 const metrics: Array<[string, number, (value: number) => string]> = [
-                                    ["Sold Qty", stat.soldQty, formatNumber],
-                                    ["Sales Value", stat.salesValue, (value) => formatCurrency(value, report.currencyCode)],
-                                    ["Purchased Qty", stat.purchasedQty, formatNumber],
-                                    ["Purchase Value", stat.purchaseValue, (value) => formatCurrency(value, report.currencyCode)],
-                                    ["Current Stock", stat.totalStock, formatNumber],
-                                    ["Stock Value", stat.stockValue, (value) => formatCurrency(value, report.currencyCode)],
+                                    [t("pp.m.soldQty"), stat.soldQty, formatNumber],
+                                    [t("pp.m.salesValueShort"), stat.salesValue, (value) => formatCurrency(value, report.currencyCode)],
+                                    [t("pp.m.purchasedQty"), stat.purchasedQty, formatNumber],
+                                    [t("pp.m.purchaseValueShort"), stat.purchaseValue, (value) => formatCurrency(value, report.currencyCode)],
+                                    [t("pp.m.currentStock"), stat.totalStock, formatNumber],
+                                    [t("pp.m.stockValueShort"), stat.stockValue, (value) => formatCurrency(value, report.currencyCode)],
                                 ];
                                 return (
                                     <article key={stat.brand} style={cardStyle(index)} className={`rounded-2xl border border-(--line) bg-(--card) p-5 shadow-[0_8px_20px_rgba(8,23,41,0.05)] ${CARD_MOTION}`}>
                                         <div className="flex items-start justify-between gap-2">
                                             <p className="font-display text-xl">{stat.brand}</p>
-                                            <span className="shrink-0 rounded-full bg-(--chip) px-2.5 py-0.5 text-xs font-medium">{stat.products} product{stat.products === 1 ? "" : "s"}</span>
+                                            <span className="shrink-0 rounded-full bg-(--chip) px-2.5 py-0.5 text-xs font-medium">{tn("pp.productCount", stat.products)}</span>
                                         </div>
-                                        <p className="mt-1 text-xs text-(--ink-soft)">{share.toFixed(1)}% of total sales value</p>
+                                        <p className="mt-1 text-xs text-(--ink-soft)">{t("pp.shareOfSales", { percent: fmtNumber(share, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}</p>
                                         <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-(--chip)">
                                             <BarFill percent={Math.min(100, share)} />
                                         </div>
@@ -1516,27 +1510,27 @@ export default function ProductsPerformancePage() {
                     ) : (
                     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                         <article style={cardStyle(0)} className={`rounded-2xl border border-(--line) bg-(--card) p-5 shadow-[0_8px_20px_rgba(8,23,41,0.05)] ${CARD_MOTION}`}>
-                            <p className="text-sm text-(--ink-soft)">Sold Qty ({report.startDate} → {report.endDate})</p>
+                            <p className="text-sm text-(--ink-soft)">{t("pp.m.soldQtyRange", { start: report.startDate, end: report.endDate })}</p>
                             <p className="mt-2 font-display text-3xl"><CountUp value={report.totals.soldQty} format={formatNumber} /></p>
                         </article>
                         <article style={cardStyle(1)} className={`rounded-2xl border border-(--line) bg-(--card) p-5 shadow-[0_8px_20px_rgba(8,23,41,0.05)] ${CARD_MOTION}`}>
-                            <p className="text-sm text-(--ink-soft)">Sales Value ({report.currencyCode})</p>
+                            <p className="text-sm text-(--ink-soft)">{t("pp.m.salesValue", { currency: report.currencyCode })}</p>
                             <p className="mt-2 font-display text-3xl"><CountUp value={report.totals.salesValue} format={(value) => formatCurrency(value, report.currencyCode)} /></p>
                         </article>
                         <article style={cardStyle(2)} className={`rounded-2xl border border-(--line) bg-(--card) p-5 shadow-[0_8px_20px_rgba(8,23,41,0.05)] ${CARD_MOTION}`}>
-                            <p className="text-sm text-(--ink-soft)">Purchased Qty ({report.startDate} → {report.endDate})</p>
+                            <p className="text-sm text-(--ink-soft)">{t("pp.m.purchasedQtyRange", { start: report.startDate, end: report.endDate })}</p>
                             <p className="mt-2 font-display text-3xl"><CountUp value={report.totals.purchasedQty} format={formatNumber} /></p>
                         </article>
                         <article style={cardStyle(3)} className={`rounded-2xl border border-(--line) bg-(--card) p-5 shadow-[0_8px_20px_rgba(8,23,41,0.05)] ${CARD_MOTION}`}>
-                            <p className="text-sm text-(--ink-soft)">Purchase Value ({report.currencyCode})</p>
+                            <p className="text-sm text-(--ink-soft)">{t("pp.m.purchaseValue", { currency: report.currencyCode })}</p>
                             <p className="mt-2 font-display text-3xl"><CountUp value={report.totals.purchaseValue} format={(value) => formatCurrency(value, report.currencyCode)} /></p>
                         </article>
                         <article style={cardStyle(4)} className={`rounded-2xl border border-(--line) bg-(--card) p-5 shadow-[0_8px_20px_rgba(8,23,41,0.05)] ${CARD_MOTION}`}>
-                            <p className="text-sm text-(--ink-soft)">Current Stock (all warehouses)</p>
+                            <p className="text-sm text-(--ink-soft)">{t("pp.currentStockAllWarehouses")}</p>
                             <p className="mt-2 font-display text-3xl"><CountUp value={report.totals.totalStock} format={formatNumber} /></p>
                         </article>
                         <article style={cardStyle(5)} className={`rounded-2xl border border-(--line) bg-(--card) p-5 shadow-[0_8px_20px_rgba(8,23,41,0.05)] ${CARD_MOTION}`}>
-                            <p className="text-sm text-(--ink-soft)">Stock Value ({report.currencyCode})</p>
+                            <p className="text-sm text-(--ink-soft)">{t("pp.m.stockValue", { currency: report.currencyCode })}</p>
                             <p className="mt-2 font-display text-3xl"><CountUp value={report.totals.stockValue} format={(value) => formatCurrency(value, report.currencyCode)} /></p>
                         </article>
                     </div>
@@ -1551,49 +1545,49 @@ export default function ProductsPerformancePage() {
                         return (
                             <div className="space-y-3">
                                 <p className="text-sm text-(--ink-soft)">
-                                    {report.purchaseOrderDetails.name}, {report.startDate} → {report.endDate}. Everything is measured at this order&apos;s own cost per unit. Other purchases of the same products are not mixed in: when a lot is shared with other orders, its sales are split first-in-first-out, so this order never shows more sold than it bought.
+                                    {t("pp.marginIntro", { po: report.purchaseOrderDetails.name, start: report.startDate, end: report.endDate })}
                                 </p>
                                 <div className="grid gap-4 lg:grid-cols-2">
                                     <div className={`rounded-2xl border p-5 ${tone(sold.margin)}`}>
-                                        <p className="text-sm font-medium">Margin on sold products</p>
+                                        <p className="text-sm font-medium">{t("pp.marginOnSoldProducts")}</p>
                                         <p className={`mt-1 font-display text-3xl ${text(sold.margin)}`}>{signed(sold.margin)}</p>
-                                        <p className={`text-sm font-medium ${text(sold.margin)}`}>{sold.marginPercent.toFixed(1)}% of sales</p>
+                                        <p className={`text-sm font-medium ${text(sold.margin)}`}>{t("pp.pctOfSales", { percent: fmtNumber(sold.marginPercent, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}</p>
                                         <dl className="mt-4 grid gap-3 sm:grid-cols-3">
                                             <div>
-                                                <dt className="text-xs text-(--ink-soft)">Sold qty</dt>
+                                                <dt className="text-xs text-(--ink-soft)">{t("pp.soldQty")}</dt>
                                                 <dd className="text-lg font-semibold tabular-nums">{formatNumber(sold.qty)}</dd>
                                             </div>
                                             <div>
-                                                <dt className="text-xs text-(--ink-soft)">Sales</dt>
+                                                <dt className="text-xs text-(--ink-soft)">{t("pp.sales")}</dt>
                                                 <dd className="text-lg font-semibold tabular-nums">{formatCurrency(sold.sales, code)}</dd>
                                             </div>
                                             <div>
-                                                <dt className="text-xs text-(--ink-soft)">Cost of sold</dt>
+                                                <dt className="text-xs text-(--ink-soft)">{t("pp.costOfSold")}</dt>
                                                 <dd className="text-lg font-semibold tabular-nums">{formatCurrency(sold.cost, code)}</dd>
                                             </div>
                                         </dl>
                                     </div>
                                     <div className={`rounded-2xl border p-5 ${tone(stock.margin)}`}>
-                                        <p className="text-sm font-medium">Margin on remaining stock</p>
+                                        <p className="text-sm font-medium">{t("pp.marginOnRemainingStock")}</p>
                                         <p className={`mt-1 font-display text-3xl ${text(stock.margin)}`}>{signed(stock.margin)}</p>
-                                        <p className={`text-sm font-medium ${text(stock.margin)}`}>{stock.marginPercent.toFixed(1)}% at the price they sold for</p>
+                                        <p className={`text-sm font-medium ${text(stock.margin)}`}>{t("pp.pctAtSoldPrice", { percent: fmtNumber(stock.marginPercent, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}</p>
                                         <dl className="mt-4 grid gap-3 sm:grid-cols-3">
                                             <div>
-                                                <dt className="text-xs text-(--ink-soft)">Left in stock</dt>
+                                                <dt className="text-xs text-(--ink-soft)">{t("pp.leftInStock")}</dt>
                                                 <dd className="text-lg font-semibold tabular-nums">{formatNumber(stock.qty)}</dd>
                                             </div>
                                             <div>
-                                                <dt className="text-xs text-(--ink-soft)">Cost of remaining</dt>
+                                                <dt className="text-xs text-(--ink-soft)">{t("pp.costOfRemaining")}</dt>
                                                 <dd className="text-lg font-semibold tabular-nums">{formatCurrency(stock.cost, code)}</dd>
                                             </div>
                                             <div>
-                                                <dt className="text-xs text-(--ink-soft)">Worth at sold price</dt>
+                                                <dt className="text-xs text-(--ink-soft)">{t("pp.worthAtSoldPrice")}</dt>
                                                 <dd className="text-lg font-semibold tabular-nums">{formatCurrency(stock.sellValue, code)}</dd>
                                             </div>
                                         </dl>
                                         {stock.unpricedQty > 0 ? (
                                             <p className="mt-3 text-xs text-(--ink-soft)">
-                                                {formatNumber(stock.unpricedQty)} units (cost {formatCurrency(stock.unpricedCost, code)}) are of products with no sale yet, so they have no price to estimate with and are left out of this margin.
+                                                {t("pp.unpricedNote", { qty: formatNumber(stock.unpricedQty), cost: formatCurrency(stock.unpricedCost, code) })}
                                             </p>
                                         ) : null}
                                     </div>
@@ -1603,28 +1597,28 @@ export default function ProductsPerformancePage() {
                                     if (left.length === 0) return null;
                                     return (
                                         <div className="overflow-x-auto rounded-2xl border border-(--line) bg-(--card)">
-                                            <p className="px-5 pt-4 text-sm font-medium">Remaining stock by product ({left.length})</p>
-                                            <table className="mt-2 min-w-full border-collapse text-left text-sm">
+                                            <p className="px-5 pt-4 text-sm font-medium">{t("pp.remainingByProduct", { count: formatNumber(left.length) })}</p>
+                                            <table className="mt-2 min-w-full border-collapse text-start text-sm">
                                                 <thead className="bg-(--chip) text-xs text-(--ink-soft)">
                                                     <tr>
-                                                        <th className="px-4 py-2 font-medium">Product</th>
-                                                        <th className="px-4 py-2 text-right font-medium">Left</th>
-                                                        <th className="px-4 py-2 text-right font-medium">Unit cost</th>
-                                                        <th className="px-4 py-2 text-right font-medium">Cost of remaining</th>
-                                                        <th className="px-4 py-2 text-right font-medium">Sold price (avg)</th>
-                                                        <th className="px-4 py-2 text-right font-medium">Margin on remaining</th>
+                                                        <th className="px-4 py-2 font-medium">{t("pp.product")}</th>
+                                                        <th className="px-4 py-2 text-end font-medium">{t("pp.left")}</th>
+                                                        <th className="px-4 py-2 text-end font-medium">{t("pp.unitCost")}</th>
+                                                        <th className="px-4 py-2 text-end font-medium">{t("pp.costOfRemaining")}</th>
+                                                        <th className="px-4 py-2 text-end font-medium">{t("pp.soldPriceAvg")}</th>
+                                                        <th className="px-4 py-2 text-end font-medium">{t("pp.marginOnRemaining")}</th>
                                                     </tr>
                                                 </thead>
                                                 <tbody>
                                                     {left.map((row) => (
                                                         <tr key={row.productId} className="border-t border-(--line)/70">
                                                             <td className="px-4 py-2 font-medium">{row.productName}</td>
-                                                            <td className="px-4 py-2 text-right tabular-nums">{formatNumber(row.totalStock)}</td>
-                                                            <td className="px-4 py-2 text-right tabular-nums">{formatCurrency(row.unitCost ?? 0, code)}</td>
-                                                            <td className="px-4 py-2 text-right tabular-nums">{formatCurrency(row.stockCost ?? 0, code)}</td>
-                                                            <td className="px-4 py-2 text-right tabular-nums">{row.soldQty > 0 ? formatCurrency(row.averageSellingPrice, code) : <span className="text-(--ink-soft)">no sale yet</span>}</td>
-                                                            <td className={`px-4 py-2 text-right font-medium tabular-nums ${row.stockMargin === null || row.stockMargin === undefined ? "text-(--ink-soft)" : row.stockMargin >= 0 ? "text-emerald-700" : "text-red-700"}`}>
-                                                                {row.stockMargin === null || row.stockMargin === undefined ? "not priced yet" : signed(row.stockMargin)}
+                                                            <td className="px-4 py-2 text-end tabular-nums">{formatNumber(row.totalStock)}</td>
+                                                            <td className="px-4 py-2 text-end tabular-nums">{formatCurrency(row.unitCost ?? 0, code)}</td>
+                                                            <td className="px-4 py-2 text-end tabular-nums">{formatCurrency(row.stockCost ?? 0, code)}</td>
+                                                            <td className="px-4 py-2 text-end tabular-nums">{row.soldQty > 0 ? formatCurrency(row.averageSellingPrice, code) : <span className="text-(--ink-soft)">{t("pp.noSaleYet")}</span>}</td>
+                                                            <td className={`px-4 py-2 text-end font-medium tabular-nums ${row.stockMargin === null || row.stockMargin === undefined ? "text-(--ink-soft)" : row.stockMargin >= 0 ? "text-emerald-700" : "text-red-700"}`}>
+                                                                {row.stockMargin === null || row.stockMargin === undefined ? t("pp.notPricedYet") : signed(row.stockMargin)}
                                                             </td>
                                                         </tr>
                                                     ))}
@@ -1639,16 +1633,15 @@ export default function ProductsPerformancePage() {
 
                     {report.unconvertedCurrencyCodes.length > 0 ? (
                         <p className="text-sm text-red-600">
-                            No exchange rate is configured for {report.unconvertedCurrencyCodes.join(", ")} at your
-                            home company — sales in those currencies are excluded from the sales value above.
+                            {t("pp.noRate", { list: report.unconvertedCurrencyCodes.join(", ") })}
                         </p>
                     ) : null}
 
                     {report.purchaseOrderDetails && report.orderCheck ? (
                         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-(--line) bg-(--card) p-5">
-                            <p className="text-sm text-(--ink-soft)">Check what {report.purchaseOrderDetails.name} bought against what sold, and open the sales orders behind it.</p>
+                            <p className="text-sm text-(--ink-soft)">{t("pp.checkIntro", { po: report.purchaseOrderDetails.name })}</p>
                             <button type="button" onClick={() => setPoCheckOpen(true)} className="rounded-xl bg-(--brand) px-4 py-2 text-sm font-semibold text-white">
-                                Open purchase order check
+                                {t("pp.openPurchaseOrderCheck")}
                             </button>
                         </div>
                     ) : null}
@@ -1666,33 +1659,33 @@ export default function ProductsPerformancePage() {
 
                     {report.purchaseOrderDetails ? (
                         <div className="rounded-2xl border border-(--line) bg-(--card) p-5">
-                            <h2 className="font-display text-2xl">Purchase Order Details</h2>
+                            <h2 className="font-display text-2xl">{t("pp.purchaseOrderDetails")}</h2>
                             <p className="mt-1 text-sm text-(--ink-soft)">
-                                {report.purchaseOrderDetails.name} — this applies to the whole report, not per warehouse.
+                                {t("pp.poScope", { po: report.purchaseOrderDetails.name })}
                             </p>
                             <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                                 <div>
-                                    <p className="text-xs text-(--ink-soft)">Vendor</p>
+                                    <p className="text-xs text-(--ink-soft)">{t("pp.vendor")}</p>
                                     <p className="mt-1 text-sm font-medium">{report.purchaseOrderDetails.vendorName || "-"}</p>
                                 </div>
                                 <div>
-                                    <p className="text-xs text-(--ink-soft)">Vendor Reference</p>
+                                    <p className="text-xs text-(--ink-soft)">{t("pp.vendorReference")}</p>
                                     <p className="mt-1 text-sm font-medium">{report.purchaseOrderDetails.vendorReference || "-"}</p>
                                 </div>
                                 <div>
-                                    <p className="text-xs text-(--ink-soft)">Deliver To</p>
+                                    <p className="text-xs text-(--ink-soft)">{t("pp.deliverTo")}</p>
                                     <p className="mt-1 text-sm font-medium">{report.purchaseOrderDetails.deliverTo || "-"}</p>
                                 </div>
                                 <div>
-                                    <p className="text-xs text-(--ink-soft)">Confirmation Date</p>
+                                    <p className="text-xs text-(--ink-soft)">{t("pp.confirmationDate")}</p>
                                     <p className="mt-1 text-sm font-medium">{formatDateTime(report.purchaseOrderDetails.confirmationDate)}</p>
                                 </div>
                                 <div>
-                                    <p className="text-xs text-(--ink-soft)">Expected Arrival</p>
+                                    <p className="text-xs text-(--ink-soft)">{t("pp.expectedArrival")}</p>
                                     <p className="mt-1 text-sm font-medium">{formatDateTime(report.purchaseOrderDetails.expectedArrival)}</p>
                                 </div>
                                 <div>
-                                    <p className="text-xs text-(--ink-soft)">Arrival</p>
+                                    <p className="text-xs text-(--ink-soft)">{t("pp.arrival")}</p>
                                     <p className="mt-1 text-sm font-medium">{formatDateTime(report.purchaseOrderDetails.arrival)}</p>
                                 </div>
                             </div>
@@ -1702,9 +1695,9 @@ export default function ProductsPerformancePage() {
                     <div className="rounded-2xl border border-(--line) bg-(--card) p-5">
                         <div className="flex flex-wrap items-start justify-between gap-3">
                             <div>
-                                <h2 className="font-display text-2xl">Product Performance</h2>
+                                <h2 className="font-display text-2xl">{t("pp.productPerformance")}</h2>
                                 <p className="mt-1 text-sm text-(--ink-soft)">
-                                    Average selling price is total sales value divided by quantity sold in the selected period.
+                                    {t("pp.averageSellingPriceIs")}
                                 </p>
                             </div>
 
@@ -1717,7 +1710,7 @@ export default function ProductsPerformancePage() {
                                         className="inline-flex items-center gap-2 rounded-xl border border-(--line) bg-white px-4 py-2 text-sm font-medium text-(--ink) disabled:cursor-not-allowed disabled:opacity-70"
                                     >
                                         <Download className="h-4 w-4" aria-hidden="true" />
-                                        {exportLoading === "csv" ? "Exporting CSV..." : "Export CSV"}
+                                        {exportLoading === "csv" ? t("pp.exportingCsv") : t("pp.exportCsv")}
                                     </button>
                                     <button
                                         type="button"
@@ -1726,17 +1719,17 @@ export default function ProductsPerformancePage() {
                                         className="inline-flex items-center gap-2 rounded-xl bg-(--brand) px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                                     >
                                         <Download className="h-4 w-4" aria-hidden="true" />
-                                        {exportLoading === "xlsx" ? "Exporting Excel..." : "Export Excel"}
+                                        {exportLoading === "xlsx" ? t("pp.exportingExcel") : t("pp.exportExcel")}
                                     </button>
                                 </div>
                             ) : null}
                         </div>
 
-                        {reportLoading ? <p className="mt-3 text-sm">Loading report data...</p> : null}
+                        {reportLoading ? <p className="mt-3 text-sm">{t("pp.loadingReportData")}</p> : null}
 
                         {!reportLoading && report.rows.length === 0 ? (
                             <p className="mt-3 text-sm text-(--ink-soft)">
-                                No products matched these filters for the selected period.
+                                {t("pp.noProductsMatchedThese")}
                             </p>
                         ) : null}
 
@@ -1752,7 +1745,7 @@ export default function ProductsPerformancePage() {
                                 <span className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-300 ${tableByBrand ? "bg-(--brand)" : "bg-(--line)"}`}>
                                     <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform duration-300 ${tableByBrand ? "translate-x-5.5" : "translate-x-0.5"}`} />
                                 </span>
-                                Group table by brand
+                                {t("pp.groupTableByBrand")}
                             </button>
                             {tableByBrand ? (
                                 <div className="flex gap-2">
@@ -1761,14 +1754,14 @@ export default function ProductsPerformancePage() {
                                         onClick={() => setCollapsedBrands(new Set())}
                                         className="rounded-lg border border-(--line) bg-white px-3 py-1.5 text-xs font-medium hover:bg-(--chip)"
                                     >
-                                        Expand all
+                                        {t("pp.expandAll")}
                                     </button>
                                     <button
                                         type="button"
-                                        onClick={() => setCollapsedBrands(new Set(filteredSortedRows.map((row) => row.brandName?.trim() || "No brand")))}
+                                        onClick={() => setCollapsedBrands(new Set(filteredSortedRows.map((row) => row.brandName?.trim() || t("pp.noBrand"))))}
                                         className="rounded-lg border border-(--line) bg-white px-3 py-1.5 text-xs font-medium hover:bg-(--chip)"
                                     >
-                                        Collapse all
+                                        {t("pp.collapseAll")}
                                     </button>
                                 </div>
                             ) : null}
@@ -1778,71 +1771,71 @@ export default function ProductsPerformancePage() {
                         {report.rows.length > 0 ? (
                             <div className="mt-4 relative">
                                 <Search
-                                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
+                                    className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
                                     aria-hidden="true"
                                 />
                                 <input
                                     type="search"
                                     value={tableSearch}
                                     onChange={(event) => setTableSearch(event.target.value)}
-                                    placeholder="Search products, brands, or categories…"
-                                    className="w-full rounded-xl border border-(--line) bg-white py-2 pl-10 pr-4 text-sm"
+                                    placeholder={t("pp.searchProductsBrandsOr")}
+                                    className="w-full rounded-xl border border-(--line) bg-white py-2 ps-10 pe-4 text-sm"
                                 />
                             </div>
                         ) : null}
 
                         {report.rows.length > 0 ? (
                             <div className="mt-3 overflow-x-auto rounded-xl border border-(--line)">
-                                <table className="min-w-full border-collapse text-left text-sm">
+                                <table className="min-w-full border-collapse text-start text-sm">
                                     <thead className="bg-(--chip) text-(--ink-soft)">
                                         <tr>
                                             <th className="border border-(--line) px-4 py-3 font-medium" />
                                             <th className="border border-(--line) px-4 py-3 font-medium">
                                                 <button type="button" onClick={() => handleSort("productName")} className="cursor-pointer">
-                                                    Product{getSortIndicator("productName")}
+                                                    {t("pp.product")}{getSortIndicator("productName")}
                                                 </button>
                                             </th>
-                                            <th className="border border-(--line) px-4 py-3 font-medium">Brand</th>
-                                            <th className="border border-(--line) px-4 py-3 font-medium">Category</th>
-                                            <th className="border border-(--line) px-4 py-3 font-medium">Lot</th>
+                                            <th className="border border-(--line) px-4 py-3 font-medium">{t("pp.brand")}</th>
+                                            <th className="border border-(--line) px-4 py-3 font-medium">{t("pp.category")}</th>
+                                            <th className="border border-(--line) px-4 py-3 font-medium">{t("pp.lot")}</th>
                                             <th className="border border-(--line) px-4 py-3 font-medium">
                                                 <button type="button" onClick={() => handleSort("soldQty")} className="cursor-pointer">
-                                                    Sold Qty{getSortIndicator("soldQty")}
+                                                    {t("pp.m.soldQty")}{getSortIndicator("soldQty")}
                                                 </button>
                                             </th>
                                             <th className="border border-(--line) px-4 py-3 font-medium">
                                                 <button type="button" onClick={() => handleSort("averageSellingPrice")} className="cursor-pointer">
-                                                    Avg Selling Price{getSortIndicator("averageSellingPrice")}
+                                                    {t("pp.m.avgSellingPrice")}{getSortIndicator("averageSellingPrice")}
                                                 </button>
                                             </th>
                                             <th className="border border-(--line) px-4 py-3 font-medium">
                                                 <button type="button" onClick={() => handleSort("salesValue")} className="cursor-pointer">
-                                                    Sales Value{getSortIndicator("salesValue")}
+                                                    {t("pp.m.salesValueShort")}{getSortIndicator("salesValue")}
                                                 </button>
                                             </th>
                                             <th className="border border-(--line) px-4 py-3 font-medium">
                                                 <button type="button" onClick={() => handleSort("purchasedQty")} className="cursor-pointer">
-                                                    Purchased Qty{getSortIndicator("purchasedQty")}
+                                                    {t("pp.m.purchasedQty")}{getSortIndicator("purchasedQty")}
                                                 </button>
                                             </th>
                                             <th className="border border-(--line) px-4 py-3 font-medium">
                                                 <button type="button" onClick={() => handleSort("averagePurchasePrice")} className="cursor-pointer">
-                                                    Avg Purchase Price{getSortIndicator("averagePurchasePrice")}
+                                                    {t("pp.m.avgPurchasePrice")}{getSortIndicator("averagePurchasePrice")}
                                                 </button>
                                             </th>
                                             <th className="border border-(--line) px-4 py-3 font-medium">
                                                 <button type="button" onClick={() => handleSort("purchaseValue")} className="cursor-pointer">
-                                                    Purchase Value{getSortIndicator("purchaseValue")}
+                                                    {t("pp.m.purchaseValueShort")}{getSortIndicator("purchaseValue")}
                                                 </button>
                                             </th>
                                             <th className="border border-(--line) px-4 py-3 font-medium">
                                                 <button type="button" onClick={() => handleSort("totalStock")} className="cursor-pointer">
-                                                    Total Stock{getSortIndicator("totalStock")}
+                                                    {t("pp.m.totalStock")}{getSortIndicator("totalStock")}
                                                 </button>
                                             </th>
                                             <th className="border border-(--line) px-4 py-3 font-medium">
                                                 <button type="button" onClick={() => handleSort("stockValue")} className="cursor-pointer">
-                                                    Stock Value{getSortIndicator("stockValue")}
+                                                    {t("pp.m.stockValueShort")}{getSortIndicator("stockValue")}
                                                 </button>
                                             </th>
                                         </tr>
@@ -1850,9 +1843,7 @@ export default function ProductsPerformancePage() {
                                     <tbody>
                                         {filteredSortedRows.length === 0 ? (
                                             <tr>
-                                                <td colSpan={13} className="border border-(--line) px-4 py-6 text-center text-sm text-(--ink-soft)">
-                                                    No products match &ldquo;{tableSearch}&rdquo;.
-                                                </td>
+                                                <td colSpan={13} className="border border-(--line) px-4 py-6 text-center text-sm text-(--ink-soft)">{t("rx.productsperformancepaget1852", { p1: tableSearch })}</td>
                                             </tr>
                                         ) : null}
                                         {tableItems.map((item) => {
@@ -1876,7 +1867,7 @@ export default function ProductsPerformancePage() {
                                                             {collapsed ? <ChevronRight className="inline h-4 w-4" aria-hidden="true" /> : <ChevronDown className="inline h-4 w-4" aria-hidden="true" />}
                                                         </td>
                                                         <td colSpan={4} className="border border-(--line) px-4 py-3">
-                                                            {item.brand} <span className="ml-1 text-xs font-normal text-(--ink-soft)">{item.rows.length} product{item.rows.length === 1 ? "" : "s"}</span>
+                                                            {item.brand} <span className="ms-1 text-xs font-normal text-(--ink-soft)">{tn("asst.nProducts", item.rows.length)}</span>
                                                         </td>
                                                         <td className="border border-(--line) px-4 py-3">{formatNumber(item.soldQty)}</td>
                                                         <td className="border border-(--line) px-4 py-3" />
@@ -1900,7 +1891,7 @@ export default function ProductsPerformancePage() {
                                                                     type="button"
                                                                     onClick={() => toggleExpanded(row.productId)}
                                                                     className="inline-flex items-center justify-center rounded-lg p-1 hover:bg-(--chip)"
-                                                                    aria-label={expanded ? "Hide warehouse breakdown" : "Show warehouse breakdown"}
+                                                                    aria-label={expanded ? t("pp.hideWarehouseBreakdown") : t("pp.showWarehouseBreakdown")}
                                                                 >
                                                                     {expanded ? (
                                                                         <ChevronDown className="h-4 w-4" aria-hidden="true" />
@@ -1944,7 +1935,7 @@ export default function ProductsPerformancePage() {
                                                             <td className="border border-(--line) bg-(--chip) px-4 py-3" />
                                                             <td colSpan={12} className="border border-(--line) bg-(--chip) px-4 py-3">
                                                                 <p className="text-xs font-medium text-(--ink)">
-                                                                    Stock by warehouse
+                                                                    {t("pp.stockByWarehouse")}
                                                                 </p>
                                                                 <div className="mt-2 grid gap-x-6 gap-y-1 sm:grid-cols-2 lg:grid-cols-3">
                                                                     {row.stockByWarehouse.map((warehouse) => (

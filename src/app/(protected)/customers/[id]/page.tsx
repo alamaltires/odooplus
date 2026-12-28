@@ -9,6 +9,8 @@ import { useAuth } from "@/lib/auth-context";
 import { OdooCustomerReport } from "@/types/odoo";
 import { BrandSalesTree } from "@/components/brand-sales-tree";
 import { getDisplayCurrency } from "@/lib/display-currency";
+import { useI18n } from "@/lib/i18n/provider";
+import { fmtDate } from "@/lib/i18n/format";
 
 function formatNumber(value: number) {
     return value.toLocaleString(undefined, {
@@ -22,7 +24,7 @@ function formatCurrency(value: number) {
 }
 
 function formatDate(value: string) {
-    return new Date(`${value}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+    return fmtDate(new Date(`${value}T00:00:00`), { day: "numeric", month: "short", year: "numeric" });
 }
 
 function formatDateTime(value: string) {
@@ -59,15 +61,17 @@ function MetricCard({
 }
 
 export default function CustomerReportPage() {
+    const { t } = useI18n();
     // useSearchParams needs a Suspense boundary.
     return (
-        <Suspense fallback={<p className="text-sm text-(--ink-soft)">Loading customer report...</p>}>
+        <Suspense fallback={<p className="text-sm text-(--ink-soft)">{t("custpage.loadingCustomerReport")}</p>}>
             <CustomerReportContent />
         </Suspense>
     );
 }
 
 function CustomerReportContent() {
+    const { t } = useI18n();
     const params = useParams<{ id: string }>();
     const searchParams = useSearchParams();
     // Set when opened from Salesperson Activity: the report then covers only that period.
@@ -112,7 +116,7 @@ function CustomerReportContent() {
                 setReport(data);
             } catch (loadError) {
                 setError(
-                    loadError instanceof Error ? loadError.message : "Failed to load customer report."
+                    loadError instanceof Error ? loadError.message : t("custpage.failedToLoadCustomer")
                 );
             } finally {
                 setLoading(false);
@@ -120,7 +124,7 @@ function CustomerReportContent() {
         }
 
         void loadReport();
-    }, [customerId, user, rangeStart, rangeEnd]);
+    }, [customerId, user, rangeStart, rangeEnd, t]);
 
     return (
         <section>
@@ -131,20 +135,20 @@ function CustomerReportContent() {
                         className="inline-flex items-center gap-2 text-sm text-(--ink-soft) hover:text-(--ink)"
                     >
                         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                        Back to Salesperson Activity
+                        {t("custpage.backToSalespersonActivity")}
                     </Link>
                     <h1 className="mt-3 font-display text-3xl">
                         {report?.customer.customerName ?? `Customer #${params.id}`}
                     </h1>
                     <p className="mt-1 text-sm text-(--ink-soft)">
-                        Customer report with top brands, total sales, last CRM visit, and open quotations.
+                        {t("custpage.customerReportWithTop")}
                     </p>
                 </div>
             </div>
 
             <div className="mt-6 flex flex-wrap items-end gap-3 rounded-2xl border border-(--line) bg-(--card) p-4">
                 <label className="block text-sm">
-                    <span className="mb-1.5 block font-medium">Start date</span>
+                    <span className="mb-1.5 block font-medium">{t("custpage.startDate")}</span>
                     <input
                         type="date"
                         value={draftStart}
@@ -154,7 +158,7 @@ function CustomerReportContent() {
                     />
                 </label>
                 <label className="block text-sm">
-                    <span className="mb-1.5 block font-medium">End date</span>
+                    <span className="mb-1.5 block font-medium">{t("custpage.endDate")}</span>
                     <input
                         type="date"
                         value={draftEnd}
@@ -169,7 +173,7 @@ function CustomerReportContent() {
                     disabled={!draftStart || !draftEnd || draftStart > draftEnd || loading}
                     className="rounded-xl bg-(--brand) px-5 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                    Apply
+                    {t("custpage.apply")}
                 </button>
                 {range ? (
                     <button
@@ -178,7 +182,7 @@ function CustomerReportContent() {
                         disabled={loading}
                         className="rounded-xl border border-(--line) bg-white px-4 py-2 text-sm font-medium disabled:opacity-60"
                     >
-                        All time
+                        {t("custpage.allTime")}
                     </button>
                 ) : null}
             </div>
@@ -187,9 +191,7 @@ function CustomerReportContent() {
                 <div className="mt-4 flex items-start gap-3 rounded-2xl border border-sky-200 bg-sky-50 p-4 text-sky-950">
                     <CalendarRange className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
                     <p className="text-sm">
-                        <span className="font-semibold">Date-range report:</span> sales figures and brand breakdowns cover only{" "}
-                        <span className="font-semibold">{formatDate(range.startDate)}</span> to <span className="font-semibold">{formatDate(range.endDate)}</span>.
-                        Open quotations and the last CRM visit are not limited to this period.
+                        <span className="font-semibold">{t("custpage.dateRangeReport")}</span> {t("custpage.salesFiguresOnly", { from: formatDate(range.startDate), to: formatDate(range.endDate) })}{t("custpage.openQuotationsAndThe")}
                     </p>
                 </div>
             ) : null}
@@ -200,52 +202,52 @@ function CustomerReportContent() {
                 </div>
             ) : null}
 
-            {loading ? <p className="mt-6 text-sm text-(--ink-soft)">Loading customer report...</p> : null}
+            {loading ? <p className="mt-6 text-sm text-(--ink-soft)">{t("custpage.loadingCustomerReport")}</p> : null}
 
             {report ? (
                 <div className="mt-6 space-y-6">
                     <div className="rounded-2xl border border-(--line) bg-(--card) p-5">
                         <div className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
                             <p>
-                                <span className="text-(--ink-soft)">Salesperson:</span> {report.customer.salespersonName || "-"}
+                                <span className="text-(--ink-soft)">{t("custpage.salesperson")}</span> {report.customer.salespersonName || "-"}
                             </p>
                             <p>
-                                <span className="text-(--ink-soft)">Email:</span> {report.customer.email || "-"}
+                                <span className="text-(--ink-soft)">{t("custpage.email")}</span> {report.customer.email || "-"}
                             </p>
                             <p>
-                                <span className="text-(--ink-soft)">Phone:</span> {report.customer.phone || "-"}
+                                <span className="text-(--ink-soft)">{t("custpage.phone")}</span> {report.customer.phone || "-"}
                             </p>
                             <p>
-                                <span className="text-(--ink-soft)">City:</span> {report.customer.city || "-"}
+                                <span className="text-(--ink-soft)">{t("custpage.city")}</span> {report.customer.city || "-"}
                             </p>
                         </div>
                     </div>
 
                     <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
                         <MetricCard
-                            title="Total Sales"
+                            title={t("custpage.totalSales")}
                             value={formatCurrency(report.totalSales)}
-                            description={range ? "Confirmed sales in the selected period." : "Confirmed sales across all completed sales orders for this customer."}
+                            description={range ? t("custpage.confirmedSalesInThe") : t("custpage.confirmedSalesAcrossAll")}
                             icon={BadgeDollarSign}
                         />
                         <MetricCard
-                            title="Last Visit"
+                            title={t("custpage.lastVisit")}
                             value={formatDateTime(report.lastVisitDate)}
                             description={report.lastVisitDate
-                                ? `${report.lastVisitReference || "CRM visit"}${report.lastVisitSalespersonName ? ` by ${report.lastVisitSalespersonName}` : ""}`
-                                : "No CRM visit found."}
+                                ? `${report.lastVisitReference || t("custpage.crmVisit")}${report.lastVisitSalespersonName ? ` by ${report.lastVisitSalespersonName}` : ""}`
+                                : t("custpage.noCrmVisitFound")}
                             icon={Clock3}
                         />
                         <MetricCard
-                            title="Open Quotations"
+                            title={t("custpage.openQuotations")}
                             value={formatNumber(report.openQuotationCount)}
-                            description="Current quotations still in draft or sent state."
+                            description={t("custpage.currentQuotationsStillIn")}
                             icon={ClipboardList}
                         />
                         <MetricCard
-                            title="Tracked Brands"
+                            title={t("custpage.trackedBrands")}
                             value={formatNumber(report.topBrands.length)}
-                            description="Distinct brands sold to this customer."
+                            description={t("custpage.distinctBrandsSoldTo")}
                             icon={Building2}
                         />
                     </div>
@@ -253,32 +255,32 @@ function CustomerReportContent() {
                     <div className="space-y-6">
                         <div className="rounded-2xl border border-(--line) bg-(--card) p-5">
                             <div>
-                                <h2 className="font-display text-2xl">Most Sold Categories</h2>
+                                <h2 className="font-display text-2xl">{t("custpage.mostSoldCategories")}</h2>
                                 <p className="text-sm text-(--ink-soft)">
-                                    Ranked by total confirmed sales for this customer.
+                                    {t("custpage.rankedByTotalConfirmed")}
                                 </p>
                             </div>
 
                             {report.topCategories.length === 0 ? (
                                 <p className="mt-4 text-sm text-(--ink-soft)">
-                                    No sold categories were found for this customer.
+                                    {t("custpage.noSoldCategoriesWere")}
                                 </p>
                             ) : (
                                 <div className="mt-4 overflow-hidden rounded-xl border border-(--line)">
-                                    <table className="w-full border-collapse text-left text-sm">
+                                    <table className="w-full border-collapse text-start text-sm">
                                         <thead className="bg-(--chip) text-(--ink-soft)">
                                             <tr>
-                                                <th className="px-4 py-3 font-medium">Category</th>
-                                                <th className="px-4 py-3 font-medium text-right">Quantity Sold</th>
-                                                <th className="px-4 py-3 font-medium text-right">Total Sales</th>
+                                                <th className="px-4 py-3 font-medium">{t("custpage.category")}</th>
+                                                <th className="px-4 py-3 font-medium text-end">{t("custpage.quantitySold")}</th>
+                                                <th className="px-4 py-3 font-medium text-end">{t("custpage.totalSales")}</th>
                                             </tr>
                                         </thead>
                                         <tbody>
                                             {report.topCategories.map((category) => (
                                                 <tr key={category.brandName} className="border-t border-(--line)">
                                                     <td className="px-4 py-3">{category.brandName}</td>
-                                                    <td className="px-4 py-3 text-right">{formatNumber(category.quantitySold)}</td>
-                                                    <td className="px-4 py-3 text-right">{formatCurrency(category.totalSales)}</td>
+                                                    <td className="px-4 py-3 text-end">{formatNumber(category.quantitySold)}</td>
+                                                    <td className="px-4 py-3 text-end">{formatCurrency(category.totalSales)}</td>
                                                 </tr>
                                             ))}
                                         </tbody>
@@ -288,9 +290,9 @@ function CustomerReportContent() {
                         </div>
                         <div className="rounded-2xl border border-(--line) bg-(--card) p-5">
                             <div>
-                                <h2 className="font-display text-2xl">Most Sold Brands</h2>
+                                <h2 className="font-display text-2xl">{t("custpage.mostSoldBrands")}</h2>
                                 <p className="text-sm text-(--ink-soft)">
-                                    Ranked by total confirmed sales. Open a brand to see its categories, then a category to see its products.
+                                    {t("custpage.rankedByTotalConfirmed2")}
                                 </p>
                             </div>
 

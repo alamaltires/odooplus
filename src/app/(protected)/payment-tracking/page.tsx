@@ -4,16 +4,20 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { CalendarClock, ChevronDown, ChevronRight, Download, Pause, RefreshCw } from "lucide-react";
 import { getPaymentPlan, getPaymentTracking, savePaymentBudget, savePaymentPlanEntry } from "@/lib/client-odoo";
 import { writeWorkbook } from "@/lib/client-activity";
+import { useI18n } from "@/lib/i18n/provider";
+import { fmtDate, fmtNumber } from "@/lib/i18n/format";
+import type { MessageKey } from "@/lib/i18n/messages/en";
 import type { PayItem, PaymentPlan, PaymentTrackingResponse, PlanEntry } from "@/lib/payment-tracking";
 
 type Row = PayItem & { effective: string; planned: boolean; hold: boolean; note: string; bucket: string };
 type View = "months" | "vendors" | "weeks";
 
-const full = new Intl.NumberFormat("en-AE", { maximumFractionDigits: 0 });
-const exact = new Intl.NumberFormat("en-AE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const compact = new Intl.NumberFormat("en-AE", { notation: "compact", maximumFractionDigits: 2 });
+// Number formatters follow the language of the page (Western digits in both languages).
+const full = { format: (value: number) => fmtNumber(value, { maximumFractionDigits: 0 }) };
+const exact = { format: (value: number) => fmtNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) };
+const compact = { format: (value: number) => fmtNumber(value, { notation: "compact", maximumFractionDigits: 2 }) };
 
-const KIND_LABEL: Record<PayItem["kind"], string> = { bill: "Bill", draft: "Draft bill", po: "PO estimate" };
+const KIND_LABEL: Record<PayItem["kind"], MessageKey> = { bill: "pt.kind.bill", draft: "pt.kind.draft", po: "pt.kind.po" };
 const KIND_STYLE: Record<PayItem["kind"], string> = {
     bill: "bg-(--brand-soft) text-(--ink)",
     draft: "bg-amber-100 text-amber-800",
@@ -28,11 +32,16 @@ function addDays(iso: string, days: number) {
 
 function monthLabel(key: string, long = false) {
     const [year, month] = key.split("-").map(Number);
-    return new Date(Date.UTC(year, month - 1, 1)).toLocaleString("en-US", { month: long ? "long" : "short", year: long ? "numeric" : "2-digit", timeZone: "UTC" });
+    return fmtDate(new Date(Date.UTC(year, month - 1, 1)), { month: long ? "long" : "short", year: long ? "numeric" : "2-digit", timeZone: "UTC" });
+}
+
+function monthName(key: string) {
+    const [year, month] = key.split("-").map(Number);
+    return fmtDate(new Date(Date.UTC(year, month - 1, 1)), { month: "long", timeZone: "UTC" });
 }
 
 function dayLabel(iso: string) {
-    return new Date(`${iso}T00:00:00Z`).toLocaleString("en-US", { day: "numeric", month: "short", timeZone: "UTC" });
+    return fmtDate(new Date(`${iso}T00:00:00Z`), { day: "numeric", month: "short", timeZone: "UTC" });
 }
 
 function monthsFrom(today: string, count: number) {
@@ -50,6 +59,7 @@ function mondayOf(iso: string) {
 }
 
 export default function PaymentTrackingPage() {
+    const { t, tn } = useI18n();
     const [data, setData] = useState<PaymentTrackingResponse | null>(null);
     const [plan, setPlan] = useState<(PaymentPlan & { canEdit: boolean }) | null>(null);
     const [loading, setLoading] = useState(true);
@@ -71,11 +81,11 @@ export default function PaymentTrackingPage() {
             setData(result);
             setPlan(saved);
         } catch (loadError) {
-            setError(loadError instanceof Error ? loadError.message : "Could not load the vendor payments.");
+            setError(loadError instanceof Error ? loadError.message : t("pt.loadFailed"));
         } finally {
             setLoading(false);
         }
-    }, [includeOrders, includeDrafts]);
+    }, [includeOrders, includeDrafts, t]);
 
     useEffect(() => {
         void load();
@@ -147,7 +157,7 @@ export default function PaymentTrackingPage() {
             setPlan(await savePaymentPlanEntry(key, entry));
             setEditing(null);
         } catch (saveError) {
-            setError(saveError instanceof Error ? saveError.message : "Could not save.");
+            setError(saveError instanceof Error ? saveError.message : t("pt.saveFailed"));
         } finally {
             setSaving(false);
         }
@@ -159,7 +169,7 @@ export default function PaymentTrackingPage() {
         try {
             setPlan(await savePaymentBudget(month, amount));
         } catch (saveError) {
-            setError(saveError instanceof Error ? saveError.message : "Could not save the budget.");
+            setError(saveError instanceof Error ? saveError.message : t("pt.budgetFailed"));
         }
     }
 
@@ -167,25 +177,25 @@ export default function PaymentTrackingPage() {
         if (!data) return;
         const XLSX = await import("xlsx");
         const sheet = visibleRows.map((row) => ({
-            "Due date (plan)": row.effective,
-            "Odoo due date": row.dueDate,
-            Month: row.bucket === "overdue" ? "Overdue" : row.bucket === "hold" ? "On hold" : row.effective.slice(0, 7),
-            Vendor: row.vendorName,
-            Type: KIND_LABEL[row.kind],
-            Reference: row.ref,
-            "Vendor reference": row.supplierRef,
-            Company: row.companyName,
-            [`Amount (${data.currency})`]: row.amount,
-            "Before vendor credit": row.gross,
-            "Original currency": row.foreignCurrency,
-            "Original amount": row.foreignAmount ?? "",
-            "Payment term": row.term,
-            Instalment: row.installment,
-            Estimated: row.estimated ? "Yes" : "",
-            Note: row.note,
+            [t("pt.xl.duePlan")]: row.effective,
+            [t("pt.xl.odooDue")]: row.dueDate,
+            [t("pt.xl.month")]: row.bucket === "overdue" ? t("pt.overdue") : row.bucket === "hold" ? t("pt.onHold") : row.effective.slice(0, 7),
+            [t("pt.xl.vendor")]: row.vendorName,
+            [t("pt.xl.type")]: t(KIND_LABEL[row.kind]),
+            [t("pt.xl.reference")]: row.ref,
+            [t("pt.xl.vendorRef")]: row.supplierRef,
+            [t("pt.xl.company")]: row.companyName,
+            [t("pt.xl.amount", { currency: data.currency })]: row.amount,
+            [t("pt.xl.gross")]: row.gross,
+            [t("pt.xl.origCurrency")]: row.foreignCurrency,
+            [t("pt.xl.origAmount")]: row.foreignAmount ?? "",
+            [t("pt.xl.term")]: row.term,
+            [t("pt.xl.instalment")]: row.installment,
+            [t("pt.xl.estimated")]: row.estimated ? t("pt.xl.yes") : "",
+            [t("pt.xl.note")]: row.note,
         }));
         const workbook = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(sheet), "Vendor payments");
+        XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(sheet), t("pt.xl.sheet"));
         writeWorkbook(XLSX, workbook, `vendor-payments-${today}.xlsx`);
     }
 
@@ -207,28 +217,28 @@ export default function PaymentTrackingPage() {
     const headline = !data
         ? ""
         : kpis.overdue > 0
-          ? `AED ${full.format(kpis.overdue + kpis.restOfMonth)} to pay by the end of ${monthLabel(thisMonth, true).split(" ")[0]} — AED ${full.format(kpis.overdue)} of it already overdue.`
-          : `AED ${full.format(kpis.restOfMonth)} still to pay this month, AED ${full.format(kpis.nextMonth)} next month.`;
+          ? t("pt.headline.overdue", { currency: "AED", total: full.format(kpis.overdue + kpis.restOfMonth), month: monthName(thisMonth), overdue: full.format(kpis.overdue) })
+          : t("pt.headline.ok", { currency: "AED", rest: full.format(kpis.restOfMonth), next: full.format(kpis.nextMonth) });
 
     return (
         <section>
             <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
-                    <h1 className="font-display text-3xl">Payment Tracking</h1>
-                    <p className="mt-1 text-sm text-(--ink-soft)">What we owe our vendors and when it falls due, straight from Odoo — bills, draft bills and open purchase orders.</p>
+                    <h1 className="font-display text-3xl">{t("pt.title")}</h1>
+                    <p className="mt-1 text-sm text-(--ink-soft)">{t("pt.subtitle")}</p>
                 </div>
                 <div className="flex items-center gap-2">
                     <button type="button" onClick={() => void exportExcel()} disabled={!data} className="inline-flex items-center gap-2 rounded-xl border border-(--line) bg-white px-4 py-2 text-sm font-medium disabled:opacity-50">
-                        <Download className="h-4 w-4" aria-hidden="true" /> Export
+                        <Download className="h-4 w-4" aria-hidden="true" /> {t("pt.export")}
                     </button>
                     <button type="button" onClick={() => void load()} disabled={loading} className="inline-flex items-center gap-2 rounded-xl bg-(--brand) px-4 py-2 text-sm font-medium text-white disabled:opacity-60">
-                        <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} aria-hidden="true" /> {loading ? "Loading..." : "Refresh"}
+                        <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} aria-hidden="true" /> {loading ? t("pt.loading") : t("pt.refresh")}
                     </button>
                 </div>
             </div>
 
             {error ? <p className="mt-4 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p> : null}
-            {loading && !data ? <p className="mt-6 text-sm text-(--ink-soft)">Reading the vendor ledger from Odoo... this can take a little while.</p> : null}
+            {loading && !data ? <p className="mt-6 text-sm text-(--ink-soft)">{t("pt.reading")}</p> : null}
 
             {data && plan ? (
                 <>
@@ -237,37 +247,37 @@ export default function PaymentTrackingPage() {
                             <CalendarClock className="h-5 w-5 text-(--brand)" aria-hidden="true" />
                             {headline}
                         </p>
-                        {data.unconverted.length > 0 ? <p className="mt-3 text-xs text-amber-700">No exchange rate for {data.unconverted.join(", ")}: those amounts are shown unconverted.</p> : null}
+                        {data.unconverted.length > 0 ? <p className="mt-3 text-xs text-amber-700">{t("pt.noRate", { list: data.unconverted.join(t("cs.list.sep")) })}</p> : null}
                     </div>
 
                     <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
-                        <Kpi label="Overdue" value={kpis.overdue} tone="red" hint={`${kpis.overdueVendors} vendors`} onClick={() => { setView("months"); setSelected("overdue"); }} />
-                        <Kpi label="Next 7 days" value={kpis.week} onClick={() => setView("weeks")} />
-                        <Kpi label="Rest of this month" value={kpis.restOfMonth} onClick={() => { setView("months"); setSelected(thisMonth); }} />
-                        <Kpi label={nextMonth ? monthLabel(nextMonth, true).split(" ")[0] : "Next month"} value={kpis.nextMonth} onClick={() => { setView("months"); setSelected(nextMonth); }} />
-                        <Kpi label="Next 90 days" value={kpis.ninety} />
-                        <Kpi label="On hold" value={kpis.held} tone="muted" hint="not counted" onClick={() => { setView("months"); setSelected("hold"); }} />
+                        <Kpi label={t("pt.kpi.overdue")} value={kpis.overdue} tone="red" hint={t("pt.kpi.vendors", { count: fmtNumber(kpis.overdueVendors) })} onClick={() => { setView("months"); setSelected("overdue"); }} />
+                        <Kpi label={t("pt.kpi.week")} value={kpis.week} onClick={() => setView("weeks")} />
+                        <Kpi label={t("pt.kpi.rest")} value={kpis.restOfMonth} onClick={() => { setView("months"); setSelected(thisMonth); }} />
+                        <Kpi label={nextMonth ? monthName(nextMonth) : t("pt.kpi.nextMonth")} value={kpis.nextMonth} onClick={() => { setView("months"); setSelected(nextMonth); }} />
+                        <Kpi label={t("pt.kpi.ninety")} value={kpis.ninety} />
+                        <Kpi label={t("pt.kpi.hold")} value={kpis.held} tone="muted" hint={t("pt.kpi.notCounted")} onClick={() => { setView("months"); setSelected("hold"); }} />
                     </div>
 
                     <div className="mt-4 flex flex-wrap items-end gap-3 rounded-2xl border border-(--line) bg-(--card) p-4 text-sm">
                         <div className="inline-flex rounded-xl border border-(--line) bg-white p-1">
-                            {([["months", "By month"], ["weeks", "Next 8 weeks"], ["vendors", "Vendor × month"]] as const).map(([key, label]) => (
+                            {([["months", "pt.view.months"], ["weeks", "pt.view.weeks"], ["vendors", "pt.view.vendors"]] as const).map(([key, label]) => (
                                 <button key={key} type="button" onClick={() => setView(key)} className={`rounded-lg px-3 py-1.5 font-medium ${view === key ? "bg-(--brand) text-white" : "text-(--ink-soft)"}`}>
-                                    {label}
+                                    {t(label)}
                                 </button>
                             ))}
                         </div>
                         <label className="block min-w-48 flex-1">
-                            <span className="mb-1 block text-xs text-(--ink-soft)">Find a vendor, bill or PO</span>
-                            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="e.g. Hankook or PO00123" className="w-full rounded-xl border border-(--line) bg-white px-3 py-2" />
+                            <span className="mb-1 block text-xs text-(--ink-soft)">{t("pt.find")}</span>
+                            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("pt.findPh")} className="w-full rounded-xl border border-(--line) bg-white px-3 py-2" />
                         </label>
                         {[
-                            { label: "Open purchase orders", on: includeOrders, set: setIncludeOrders },
-                            { label: "Draft bills", on: includeDrafts, set: setIncludeDrafts },
+                            { label: t("pt.openPos"), on: includeOrders, set: setIncludeOrders },
+                            { label: t("pt.draftBills"), on: includeDrafts, set: setIncludeDrafts },
                         ].map((toggle) => (
                             <button key={toggle.label} type="button" role="switch" aria-checked={toggle.on} onClick={() => toggle.set((current) => !current)} className="flex items-center gap-3 pb-2 text-sm font-medium">
                                 <span className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-300 ${toggle.on ? "bg-(--brand)" : "bg-(--line)"}`}>
-                                    <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform duration-300 ${toggle.on ? "translate-x-5.5" : "translate-x-0.5"}`} />
+                                    <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform duration-300 ${toggle.on ? "translate-x-5.5 rtl:-translate-x-5.5" : "translate-x-0.5 rtl:-translate-x-0.5"}`} />
                                 </span>
                                 {toggle.label}
                             </button>
@@ -278,11 +288,11 @@ export default function PaymentTrackingPage() {
                         <>
                             <div className="mt-4 rounded-2xl border border-(--line) bg-(--card) p-5">
                                 <div className="flex items-baseline justify-between gap-3">
-                                    <h2 className="font-display text-xl">Cash needed, month by month</h2>
+                                    <h2 className="font-display text-xl">{t("pt.cashTitle")}</h2>
                                     <p className="flex items-center gap-3 text-xs text-(--ink-soft)">
-                                        <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-(--brand)" /> Bills</span>
-                                        <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border border-(--brand) bg-(--brand-soft)" /> Estimates</span>
-                                        <span className="inline-flex items-center gap-1"><span className="h-0 w-4 border-t-2 border-dashed border-gray-800" /> Cash set aside</span>
+                                        <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm bg-(--brand)" /> {t("pt.legend.bills")}</span>
+                                        <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border border-(--brand) bg-(--brand-soft)" /> {t("pt.legend.estimates")}</span>
+                                        <span className="inline-flex items-center gap-1"><span className="h-0 w-4 border-t-2 border-dashed border-gray-800" /> {t("pt.legend.setAside")}</span>
                                     </p>
                                 </div>
                                 <div className="mt-4 flex items-end gap-1.5 overflow-x-auto pb-1 sm:gap-3">
@@ -300,9 +310,9 @@ export default function PaymentTrackingPage() {
                                                         <span className={key === "overdue" ? "bg-red-300" : "border border-(--brand) bg-(--brand-soft)"} style={{ height: total > 0 ? `${((entry?.estimated ?? 0) / total) * 100}%` : 0 }} />
                                                         <span className={key === "overdue" ? "bg-red-500" : "bg-(--brand)"} style={{ height: total > 0 ? `${((entry?.confirmed ?? 0) / total) * 100}%` : 0 }} />
                                                     </span>
-                                                    {budget !== undefined ? <span className="absolute left-0 right-0 border-t-2 border-dashed border-gray-800" style={{ bottom: height(budget) }} /> : null}
+                                                    {budget !== undefined ? <span className="absolute inset-x-0 border-t-2 border-dashed border-gray-800" style={{ bottom: height(budget) }} /> : null}
                                                 </span>
-                                                <span className="text-xs font-medium">{key === "overdue" ? "Overdue" : key === "later" ? "Later" : monthLabel(key)}</span>
+                                                <span className="text-xs font-medium">{key === "overdue" ? t("pt.overdue") : key === "later" ? t("pt.later") : monthLabel(key)}</span>
                                             </button>
                                         );
                                     })}
@@ -312,9 +322,9 @@ export default function PaymentTrackingPage() {
                             <div className="mt-4 rounded-2xl border border-(--line) bg-(--card) p-5">
                                 <div className="flex flex-wrap items-center justify-between gap-3">
                                     <div>
-                                        <h2 className="font-display text-xl">{activeKey === "overdue" ? "Overdue" : activeKey === "later" ? "Later than 12 months" : activeKey === "hold" ? "On hold" : monthLabel(activeKey, true)}</h2>
+                                        <h2 className="font-display text-xl">{activeKey === "overdue" ? t("pt.overdue") : activeKey === "later" ? t("pt.laterThan") : activeKey === "hold" ? t("pt.onHold") : monthLabel(activeKey, true)}</h2>
                                         <p className="text-sm text-(--ink-soft)">
-                                            {currency} {exact.format(selectedTotal)} · {vendorGroups.length} vendor{vendorGroups.length === 1 ? "" : "s"} · {selectedRows.length} payment{selectedRows.length === 1 ? "" : "s"}
+                                            {currency} {exact.format(selectedTotal)} · {tn("pt.vendors", vendorGroups.length)} · {tn("pt.payments", selectedRows.length)}
                                         </p>
                                     </div>
                                     {months.includes(activeKey) ? (
@@ -323,27 +333,27 @@ export default function PaymentTrackingPage() {
                                 </div>
 
                                 <div className="mt-4 divide-y divide-(--line) rounded-xl border border-(--line) bg-white">
-                                    {vendorGroups.length === 0 ? <p className="p-4 text-sm text-(--ink-soft)">Nothing to pay here.</p> : null}
+                                    {vendorGroups.length === 0 ? <p className="p-4 text-sm text-(--ink-soft)">{t("pt.nothing")}</p> : null}
                                     {vendorGroups.map((group) => {
                                         const open = openVendors.has(group.id) || search.trim().length > 0;
                                         return (
                                             <Fragment key={group.id}>
-                                                <button type="button" onClick={() => setOpenVendors((current) => { const next = new Set(current); if (next.has(group.id)) next.delete(group.id); else next.add(group.id); return next; })} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-(--chip)/50">
-                                                    {open ? <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" /> : <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />}
+                                                <button type="button" onClick={() => setOpenVendors((current) => { const next = new Set(current); if (next.has(group.id)) next.delete(group.id); else next.add(group.id); return next; })} className="flex w-full items-center gap-3 px-4 py-3 text-start hover:bg-(--chip)/50">
+                                                    {open ? <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" /> : <ChevronRight className="h-4 w-4 shrink-0 rtl:rotate-180" aria-hidden="true" />}
                                                     <span className="min-w-0 flex-1 truncate font-medium">{group.name}</span>
-                                                    <span className="text-xs text-(--ink-soft)">{group.rows.length} item{group.rows.length === 1 ? "" : "s"}</span>
-                                                    <span className="w-32 text-right font-semibold">{exact.format(group.total)}</span>
+                                                    <span className="text-xs text-(--ink-soft)">{tn("pt.items", group.rows.length)}</span>
+                                                    <span className="w-32 text-end font-semibold">{exact.format(group.total)}</span>
                                                 </button>
                                                 {open ? (
                                                     <div className="bg-(--chip)/40 px-4 pb-3">
-                                                        <table className="w-full text-left text-sm">
+                                                        <table className="w-full text-start text-sm">
                                                             <thead className="text-xs text-(--ink-soft)">
                                                                 <tr>
-                                                                    <th className="py-2 pr-3 font-medium">Due</th>
-                                                                    <th className="py-2 pr-3 font-medium">Document</th>
-                                                                    <th className="py-2 pr-3 font-medium">Terms</th>
-                                                                    <th className="py-2 pr-3 text-right font-medium">Amount</th>
-                                                                    <th className="py-2 font-medium">Plan</th>
+                                                                    <th className="py-2 pe-3 font-medium">{t("pt.col.due")}</th>
+                                                                    <th className="py-2 pe-3 font-medium">{t("pt.col.document")}</th>
+                                                                    <th className="py-2 pe-3 font-medium">{t("pt.col.terms")}</th>
+                                                                    <th className="py-2 pe-3 text-end font-medium">{t("pt.col.amount")}</th>
+                                                                    <th className="py-2 font-medium">{t("pt.col.plan")}</th>
                                                                 </tr>
                                                             </thead>
                                                             <tbody>
@@ -366,7 +376,7 @@ export default function PaymentTrackingPage() {
                     {view === "vendors" ? <VendorMatrix rows={visibleRows.filter((row) => !row.hold)} months={months} onPick={(month) => { setSelected(month); setView("months"); }} /> : null}
 
                     <p className="mt-4 text-xs text-(--ink-soft)">
-                        Bills are exact: every unpaid instalment in Odoo&apos;s vendor ledger, with vendor credit (advances, refunds) already set against the oldest ones. When a bill&apos;s purchase order has a Bill of Lading date (or else a vendor invoice date), its instalments are re-dated from that date, each by its own payment term line. Draft bills and open purchase orders are estimates: an order is counted for what has not been billed yet, split by its payment term and counted from its Bill of Lading date, else its vendor invoice date, else its order date; a date already in the past is moved to today. Changing a date or putting a payment on hold here only changes this plan, not Odoo.
+                        {t("pt.footnote")}
                     </p>
                 </>
             ) : null}
@@ -377,7 +387,7 @@ export default function PaymentTrackingPage() {
 function Kpi({ label, value, hint, tone, onClick }: { label: string; value: number; hint?: string; tone?: "red" | "muted"; onClick?: () => void }) {
     const color = tone === "red" && value > 0 ? "text-red-600" : tone === "muted" ? "text-(--ink-soft)" : "";
     return (
-        <button type="button" onClick={onClick} disabled={!onClick} className="rounded-xl border border-(--line) bg-(--card) p-3 text-left enabled:hover:bg-(--brand-soft)/40">
+        <button type="button" onClick={onClick} disabled={!onClick} className="rounded-xl border border-(--line) bg-(--card) p-3 text-start enabled:hover:bg-(--brand-soft)/40">
             <p className="text-xs text-(--ink-soft)">{label}</p>
             <p className={`text-xl font-semibold ${color}`}>{compact.format(value)}</p>
             <p className="text-xs text-(--ink-soft)">{hint ?? "AED"}</p>
@@ -388,15 +398,16 @@ function Kpi({ label, value, hint, tone, onClick }: { label: string; value: numb
 function BudgetBox({ month, budget, total, canEdit, onSave }: { month: string; budget: number | undefined; total: number; canEdit: boolean; onSave: (month: string, text: string) => void }) {
     const [text, setText] = useState(budget !== undefined ? String(budget) : "");
     const gap = budget !== undefined ? budget - total : null;
+    const { t } = useI18n();
     return (
         <div className="flex flex-wrap items-end gap-3 text-sm">
             <label className="block">
-                <span className="mb-1 block text-xs text-(--ink-soft)">Cash set aside for vendors in {monthLabel(month)}</span>
-                <input value={text} disabled={!canEdit} onChange={(event) => setText(event.target.value)} onBlur={() => onSave(month, text)} onKeyDown={(event) => event.key === "Enter" && (event.target as HTMLInputElement).blur()} inputMode="decimal" placeholder="not set" className="w-40 rounded-xl border border-(--line) bg-white px-3 py-2 disabled:opacity-60" />
+                <span className="mb-1 block text-xs text-(--ink-soft)">{t("pt.budgetLabel", { month: monthLabel(month) })}</span>
+                <input value={text} disabled={!canEdit} onChange={(event) => setText(event.target.value)} onBlur={() => onSave(month, text)} onKeyDown={(event) => event.key === "Enter" && (event.target as HTMLInputElement).blur()} inputMode="decimal" placeholder={t("pt.notSet")} className="w-40 rounded-xl border border-(--line) bg-white px-3 py-2 disabled:opacity-60" />
             </label>
             {gap !== null ? (
                 <span className={`rounded-full px-3 py-1.5 text-xs font-semibold ${gap < 0 ? "bg-red-100 text-red-700" : "bg-green-100 text-green-700"}`}>
-                    {gap < 0 ? `Short by ${full.format(-gap)}` : `${full.format(gap)} to spare`}
+                    {gap < 0 ? t("pt.short", { amount: full.format(-gap) }) : t("pt.spare", { amount: full.format(gap) })}
                 </span>
             ) : null}
         </div>
@@ -407,35 +418,36 @@ function ItemRow({ row, today, currency, canEdit, editing, saving, onEdit, onSav
     const [date, setDate] = useState(row.planned ? row.effective : "");
     const [note, setNote] = useState(row.note);
     const [hold, setHold] = useState(row.hold);
+    const { t, tn } = useI18n();
     const late = row.effective < today ? Math.round((Date.parse(today) - Date.parse(row.effective)) / 86400000) : 0;
     return (
         <>
             <tr className="border-t border-(--line) align-top">
-                <td className="whitespace-nowrap py-2 pr-3">
+                <td className="whitespace-nowrap py-2 pe-3">
                     <span className={late > 0 ? "font-medium text-red-600" : ""}>{dayLabel(row.effective)}</span>
-                    {late > 0 ? <span className="block text-xs text-red-600">{late} days late</span> : null}
-                    {row.planned ? <span className="block text-xs text-(--ink-soft)">was {dayLabel(row.dueDate)}</span> : null}
-                    {row.movedToToday && !row.planned ? <span className="block text-xs text-(--ink-soft)">expected any day</span> : null}
+                    {late > 0 ? <span className="block text-xs text-red-600">{tn("pt.daysLate", late)}</span> : null}
+                    {row.planned ? <span className="block text-xs text-(--ink-soft)">{t("pt.was", { date: dayLabel(row.dueDate) })}</span> : null}
+                    {row.movedToToday && !row.planned ? <span className="block text-xs text-(--ink-soft)">{t("pt.anyDay")}</span> : null}
                 </td>
-                <td className="py-2 pr-3">
-                    <span className={`mr-2 rounded-full px-2 py-0.5 text-xs font-semibold ${KIND_STYLE[row.kind]}`}>{KIND_LABEL[row.kind]}</span>
+                <td className="py-2 pe-3">
+                    <span className={`me-2 rounded-full px-2 py-0.5 text-xs font-semibold ${KIND_STYLE[row.kind]}`}>{t(KIND_LABEL[row.kind])}</span>
                     <span className="font-medium">{row.ref}</span>
-                    {row.installment ? <span className="ml-1 text-xs text-(--ink-soft)">({row.installment})</span> : null}
-                    {row.basis ? <span className="ml-2 rounded-full bg-(--chip) px-2 py-0.5 text-[11px] font-medium text-(--ink-soft)">{row.basis} date</span> : null}
+                    {row.installment ? <span className="ms-1 text-xs text-(--ink-soft)">({row.installment})</span> : null}
+                    {row.basis ? <span className="ms-2 rounded-full bg-(--chip) px-2 py-0.5 text-[11px] font-medium text-(--ink-soft)">{t("pt.basisDate", { basis: row.basis })}</span> : null}
                     <span className="block text-xs text-(--ink-soft)">{[row.supplierRef, row.companyName].filter(Boolean).join(" · ")}</span>
                     {row.note ? <span className="block text-xs italic text-(--ink-soft)">{row.note}</span> : null}
                 </td>
-                <td className="py-2 pr-3 text-xs text-(--ink-soft)">{row.term || "-"}</td>
-                <td className="whitespace-nowrap py-2 pr-3 text-right">
+                <td className="py-2 pe-3 text-xs text-(--ink-soft)">{row.term || "-"}</td>
+                <td className="whitespace-nowrap py-2 pe-3 text-end">
                     <span className="font-medium">{exact.format(row.amount)}</span>
-                    {row.creditApplied > 0 ? <span className="block text-xs text-green-700">credit −{exact.format(row.creditApplied)}</span> : null}
+                    {row.creditApplied > 0 ? <span className="block text-xs text-green-700">{t("pt.creditLine", { amount: exact.format(row.creditApplied) })}</span> : null}
                     {row.foreignAmount !== null && row.foreignCurrency && row.foreignCurrency !== currency ? <span className="block text-xs text-(--ink-soft)">{row.foreignCurrency} {exact.format(row.foreignAmount)}</span> : null}
                 </td>
                 <td className="py-2">
-                    {row.hold ? <span className="mr-2 inline-flex items-center gap-1 rounded-full bg-gray-200 px-2 py-0.5 text-xs font-semibold"><Pause className="h-3 w-3" aria-hidden="true" /> Hold</span> : null}
+                    {row.hold ? <span className="me-2 inline-flex items-center gap-1 rounded-full bg-gray-200 px-2 py-0.5 text-xs font-semibold"><Pause className="h-3 w-3" aria-hidden="true" /> {t("pt.hold")}</span> : null}
                     {canEdit ? (
                         <button type="button" onClick={onEdit} className="rounded-lg border border-(--line) bg-white px-2.5 py-1 text-xs font-medium">
-                            {editing ? "Close" : row.planned || row.note || row.hold ? "Edit plan" : "Plan"}
+                            {editing ? t("pt.close") : row.planned || row.note || row.hold ? t("pt.editPlan") : t("pt.plan")}
                         </button>
                     ) : null}
                 </td>
@@ -445,21 +457,21 @@ function ItemRow({ row, today, currency, canEdit, editing, saving, onEdit, onSav
                     <td colSpan={5} className="px-3 py-3">
                         <div className="flex flex-wrap items-end gap-3 text-sm">
                             <label className="block">
-                                <span className="mb-1 block text-xs text-(--ink-soft)">Pay on</span>
+                                <span className="mb-1 block text-xs text-(--ink-soft)">{t("pt.payOn")}</span>
                                 <input type="date" value={date} onChange={(event) => setDate(event.target.value)} className="rounded-xl border border-(--line) px-3 py-2" />
                             </label>
                             <label className="block min-w-56 flex-1">
-                                <span className="mb-1 block text-xs text-(--ink-soft)">Note</span>
-                                <input value={note} onChange={(event) => setNote(event.target.value)} maxLength={300} placeholder="e.g. agreed to pay in two parts" className="w-full rounded-xl border border-(--line) px-3 py-2" />
+                                <span className="mb-1 block text-xs text-(--ink-soft)">{t("pt.note")}</span>
+                                <input value={note} onChange={(event) => setNote(event.target.value)} maxLength={300} placeholder={t("pt.notePh")} className="w-full rounded-xl border border-(--line) px-3 py-2" />
                             </label>
                             <label className="flex items-center gap-2 pb-2">
-                                <input type="checkbox" checked={hold} onChange={(event) => setHold(event.target.checked)} /> Put on hold
+                                <input type="checkbox" checked={hold} onChange={(event) => setHold(event.target.checked)} /> {t("pt.putOnHold")}
                             </label>
                             <button type="button" disabled={saving} onClick={() => onSave({ plannedDate: date || undefined, note, hold })} className="rounded-xl bg-(--brand) px-4 py-2 font-medium text-white disabled:opacity-60">
-                                Save
+                                {t("pt.save")}
                             </button>
                             <button type="button" disabled={saving} onClick={() => onSave(null)} className="rounded-xl border border-(--line) px-4 py-2 font-medium disabled:opacity-60">
-                                Back to Odoo&apos;s date
+                                {t("pt.backToOdoo")}
                             </button>
                         </div>
                     </td>
@@ -470,6 +482,7 @@ function ItemRow({ row, today, currency, canEdit, editing, saving, onEdit, onSav
 }
 
 function WeeksView({ rows, today, currency }: { rows: Row[]; today: string; currency: string }) {
+    const { t } = useI18n();
     const overdue = rows.filter((row) => row.effective < today);
     const start = mondayOf(today);
     const weeks = Array.from({ length: 8 }, (_, index) => {
@@ -481,12 +494,12 @@ function WeeksView({ rows, today, currency }: { rows: Row[]; today: string; curr
     const max = Math.max(1, ...weeks.map((week) => week.total));
     return (
         <div className="mt-4 rounded-2xl border border-(--line) bg-(--card) p-5">
-            <h2 className="font-display text-xl">Next 8 weeks</h2>
-            <p className="text-sm text-(--ink-soft)">What falls due each week. Overdue payments are listed first.</p>
+            <h2 className="font-display text-xl">{t("pt.weeks.title")}</h2>
+            <p className="text-sm text-(--ink-soft)">{t("pt.weeks.sub")}</p>
             <div className="mt-4 space-y-3">
                 {overdue.length > 0 ? (
                     <div className="rounded-xl border border-red-200 bg-red-50 p-3">
-                        <p className="flex justify-between font-medium text-red-700"><span>Overdue</span><span>{currency} {exact.format(overdue.reduce((sum, row) => sum + row.amount, 0))}</span></p>
+                        <p className="flex justify-between font-medium text-red-700"><span>{t("pt.overdue")}</span><span>{currency} {exact.format(overdue.reduce((sum, row) => sum + row.amount, 0))}</span></p>
                         <p className="mt-1 text-xs text-red-700">{Array.from(new Set(overdue.map((row) => row.vendorName))).slice(0, 6).join(", ")}{new Set(overdue.map((row) => row.vendorName)).size > 6 ? "..." : ""}</p>
                     </div>
                 ) : null}
@@ -506,7 +519,7 @@ function WeeksView({ rows, today, currency }: { rows: Row[]; today: string; curr
                             {top.length > 0 ? (
                                 <p className="mt-2 text-xs text-(--ink-soft)">
                                     {top.slice(0, 5).map(([name, amount]) => `${name} ${compact.format(amount)}`).join(" · ")}
-                                    {top.length > 5 ? ` · +${top.length - 5} more` : ""}
+                                    {top.length > 5 ? t("pt.more", { count: top.length - 5 }) : ""}
                                 </p>
                             ) : null}
                         </div>
@@ -518,6 +531,7 @@ function WeeksView({ rows, today, currency }: { rows: Row[]; today: string; curr
 }
 
 function VendorMatrix({ rows, months, onPick }: { rows: Row[]; months: string[]; onPick: (month: string) => void }) {
+    const { t } = useI18n();
     const matrix = useMemo(() => {
         const vendors = new Map<number, { name: string; cells: Record<string, number>; total: number }>();
         for (const row of rows) {
@@ -532,49 +546,49 @@ function VendorMatrix({ rows, months, onPick }: { rows: Row[]; months: string[];
     const peak = Math.max(1, ...matrix.flatMap((vendor) => Object.values(vendor.cells)));
     const columns = ["overdue", ...months, "later"];
     const cell = (value: number | undefined, key: string) => {
-        if (!value) return <td key={key} className="px-2 py-1.5 text-right text-(--ink-soft)/40">·</td>;
+        if (!value) return <td key={key} className="px-2 py-1.5 text-end text-(--ink-soft)/40">·</td>;
         const alpha = 0.12 + 0.55 * Math.min(1, value / peak);
         const color = key === "overdue" ? `rgba(239, 68, 68, ${alpha})` : `rgba(37, 99, 235, ${alpha})`;
         return (
-            <td key={key} className="px-2 py-1.5 text-right" style={{ background: color }}>
+            <td key={key} className="px-2 py-1.5 text-end" style={{ background: color }}>
                 {key !== "overdue" && key !== "later" ? <button type="button" onClick={() => onPick(key)} className="font-medium">{compact.format(value)}</button> : <span className="font-medium">{compact.format(value)}</span>}
             </td>
         );
     };
     return (
         <div className="mt-4 rounded-2xl border border-(--line) bg-(--card) p-5">
-            <h2 className="font-display text-xl">Who we pay, and in which month</h2>
-            <p className="text-sm text-(--ink-soft)">Darker means more money. Click a figure to see the payments behind it.</p>
+            <h2 className="font-display text-xl">{t("pt.matrix.title")}</h2>
+            <p className="text-sm text-(--ink-soft)">{t("pt.matrix.sub")}</p>
             <div className="mt-4 overflow-x-auto rounded-xl border border-(--line) bg-white">
                 <table className="w-full text-sm">
                     <thead className="bg-(--chip) text-xs text-(--ink-soft)">
                         <tr>
-                            <th className="sticky left-0 bg-(--chip) px-3 py-2 text-left font-medium">Vendor</th>
+                            <th className="sticky start-0 bg-(--chip) px-3 py-2 text-start font-medium">{t("pt.matrix.vendor")}</th>
                             {columns.map((key) => (
-                                <th key={key} className="px-2 py-2 text-right font-medium">{key === "overdue" ? "Overdue" : key === "later" ? "Later" : monthLabel(key)}</th>
+                                <th key={key} className="px-2 py-2 text-end font-medium">{key === "overdue" ? t("pt.overdue") : key === "later" ? t("pt.later") : monthLabel(key)}</th>
                             ))}
-                            <th className="px-3 py-2 text-right font-medium">Total</th>
+                            <th className="px-3 py-2 text-end font-medium">{t("pt.matrix.total")}</th>
                         </tr>
                     </thead>
                     <tbody>
                         {matrix.map((vendor) => (
                             <tr key={vendor.name} className="border-t border-(--line)">
-                                <td className="sticky left-0 max-w-56 truncate bg-white px-3 py-1.5 font-medium">{vendor.name}</td>
+                                <td className="sticky start-0 max-w-56 truncate bg-white px-3 py-1.5 font-medium">{vendor.name}</td>
                                 {columns.map((key) => cell(vendor.cells[key], key))}
-                                <td className="px-3 py-1.5 text-right font-semibold">{full.format(vendor.total)}</td>
+                                <td className="px-3 py-1.5 text-end font-semibold">{full.format(vendor.total)}</td>
                             </tr>
                         ))}
                         {matrix.length === 0 ? (
                             <tr>
-                                <td colSpan={columns.length + 2} className="p-4 text-center text-(--ink-soft)">Nothing to pay.</td>
+                                <td colSpan={columns.length + 2} className="p-4 text-center text-(--ink-soft)">{t("pt.matrix.nothing")}</td>
                             </tr>
                         ) : (
                             <tr className="border-t-2 border-(--line) bg-(--chip) font-semibold">
-                                <td className="sticky left-0 bg-(--chip) px-3 py-2">All vendors</td>
+                                <td className="sticky start-0 bg-(--chip) px-3 py-2">{t("pt.matrix.all")}</td>
                                 {columns.map((key) => (
-                                    <td key={key} className="px-2 py-2 text-right">{full.format(matrix.reduce((sum, vendor) => sum + (vendor.cells[key] ?? 0), 0))}</td>
+                                    <td key={key} className="px-2 py-2 text-end">{full.format(matrix.reduce((sum, vendor) => sum + (vendor.cells[key] ?? 0), 0))}</td>
                                 ))}
-                                <td className="px-3 py-2 text-right">{full.format(matrix.reduce((sum, vendor) => sum + vendor.total, 0))}</td>
+                                <td className="px-3 py-2 text-end">{full.format(matrix.reduce((sum, vendor) => sum + vendor.total, 0))}</td>
                             </tr>
                         )}
                     </tbody>

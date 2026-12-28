@@ -18,6 +18,8 @@ import {
     getTireDimensionOptions,
 } from "@/lib/client-odoo";
 import { writeWorkbook } from "@/lib/client-activity";
+import { useI18n } from "@/lib/i18n/provider";
+import type { MessageKey } from "@/lib/i18n/messages/en";
 
 type Category = {
     id: number;
@@ -78,15 +80,15 @@ type SortDirection = "asc" | "desc";
 
 type GroupBy = "none" | keyof ReportRow["attributes"];
 
-const GROUP_BY_OPTIONS: Array<{ value: GroupBy; label: string }> = [
-    { value: "none", label: "No grouping" },
-    { value: "brand", label: "Brand" },
-    { value: "category", label: "Category" },
-    { value: "origin", label: "Origin" },
-    { value: "tireOrigin", label: "Tire Origin" },
-    { value: "rimSize", label: "Rim Size" },
-    { value: "aspectRatio", label: "Aspect Ratio" },
-    { value: "tireWidth", label: "Tire Width" },
+const GROUP_BY_OPTIONS: Array<{ value: GroupBy; label: MessageKey }> = [
+    { value: "none", label: "po.g.none" },
+    { value: "brand", label: "po.g.brand" },
+    { value: "category", label: "po.g.category" },
+    { value: "origin", label: "po.g.origin" },
+    { value: "tireOrigin", label: "po.g.tireOrigin" },
+    { value: "rimSize", label: "po.g.rimSize" },
+    { value: "aspectRatio", label: "po.g.aspectRatio" },
+    { value: "tireWidth", label: "po.g.tireWidth" },
 ];
 
 const MAX_FILTER_SELECTIONS = 50;
@@ -100,13 +102,14 @@ function formatSuggestedRestock(
     suggestedRestock: number,
     currentStock: number,
     incomingQty: number,
-    averageMonthlySales: number
+    averageMonthlySales: number,
+    t: (key: MessageKey, params?: Record<string, string | number>) => string
 ) {
     if (suggestedRestock <= 0) {
         // Stock on the way counts as stock already covered.
         const overStockAmount = Math.max(0, Math.ceil(currentStock + incomingQty - averageMonthlySales));
         return {
-            restockDisplayValue: `Over stock by ${overStockAmount}`,
+            restockDisplayValue: t("po.overStock", { count: overStockAmount }),
             roundedSuggestedRestock: null,
             isOverStock: true,
         };
@@ -127,6 +130,7 @@ function sanitizeFileName(value: string) {
 }
 
 export default function PurchaseOrderPage() {
+    const { t, tn } = useI18n();
     const { user } = useAuth();
     const hasLoadedCategoriesRef = useRef(false);
     const hasLoadedBrandsRef = useRef(false);
@@ -211,7 +215,7 @@ export default function PurchaseOrderPage() {
                 setCategoriesError(
                     loadError instanceof Error
                         ? loadError.message
-                        : "Failed to load product categories."
+                        : t("po.failedToLoadProduct")
                 );
             } finally {
                 setCategoriesLoading(false);
@@ -219,7 +223,7 @@ export default function PurchaseOrderPage() {
         }
 
         void loadCategories();
-    }, [user]);
+    }, [user, t]);
 
     useEffect(() => {
         async function loadBrands() {
@@ -243,7 +247,7 @@ export default function PurchaseOrderPage() {
                 setBrandsError(
                     loadError instanceof Error
                         ? loadError.message
-                        : "Failed to load product brands."
+                        : t("po.failedToLoadProduct2")
                 );
             } finally {
                 setBrandsLoading(false);
@@ -251,7 +255,7 @@ export default function PurchaseOrderPage() {
         }
 
         void loadBrands();
-    }, [user]);
+    }, [user, t]);
 
     useEffect(() => {
         if (!user) {
@@ -331,9 +335,9 @@ export default function PurchaseOrderPage() {
 
     const displayRows = useMemo<DisplayReportRow[]>(() => {
         return rows.map((row) => {
-            const formatted = formatSuggestedRestock(row.suggestedRestock, row.currentStock, row.incomingQty, row.averageMonthlySales);
+            const formatted = formatSuggestedRestock(row.suggestedRestock, row.currentStock, row.incomingQty, row.averageMonthlySales, t);
             const baseRestock = formatted.roundedSuggestedRestock ?? 0;
-            const before = formatSuggestedRestock(row.suggestedRestockBeforeIncoming, row.currentStock, 0, row.averageMonthlySales);
+            const before = formatSuggestedRestock(row.suggestedRestockBeforeIncoming, row.currentStock, 0, row.averageMonthlySales, t);
             return {
                 ...row,
                 ...formatted,
@@ -343,7 +347,7 @@ export default function PurchaseOrderPage() {
                 suggestedRestockWithPending: baseRestock + row.pendingFromBackorders,
             };
         });
-    }, [rows]);
+    }, [rows, t]);
 
     const filteredDisplayRows = useMemo(() => {
         const q = tableSearch.trim().toLowerCase();
@@ -364,7 +368,8 @@ export default function PurchaseOrderPage() {
         return sortDirection === "asc" ? sortedRows : sortedRows.reverse();
     }, [filteredDisplayRows, sortColumn, sortDirection]);
 
-    const groupLabel = GROUP_BY_OPTIONS.find((option) => option.value === groupBy)?.label ?? "";
+    const groupOption = GROUP_BY_OPTIONS.find((option) => option.value === groupBy);
+    const groupLabel = groupOption ? t(groupOption.label) : "";
 
     // Rows split into groups (one unnamed group when not grouping); each keeps the active sort.
     const groupedRows = useMemo(() => {
@@ -374,7 +379,7 @@ export default function PurchaseOrderPage() {
 
         const byGroup = new Map<string, DisplayReportRow[]>();
         for (const row of sortedFilteredDisplayRows) {
-            const key = row.attributes?.[groupBy]?.trim() || "Not set";
+            const key = row.attributes?.[groupBy]?.trim() || t("po.notSet");
             byGroup.set(key, [...(byGroup.get(key) ?? []), row]);
         }
 
@@ -383,7 +388,7 @@ export default function PurchaseOrderPage() {
             if (b.key === "Not set") return -1;
             return a.key.localeCompare(b.key, undefined, { numeric: true });
         });
-    }, [groupBy, sortedFilteredDisplayRows]);
+    }, [groupBy, sortedFilteredDisplayRows, t]);
 
     const exportFileName = useMemo(() => {
         const categoryName = selectedCategory?.name ?? categoryQuery;
@@ -449,7 +454,7 @@ export default function PurchaseOrderPage() {
             setReportError(
                 generateError instanceof Error
                     ? generateError.message
-                    : "Failed to generate purchase order report."
+                    : t("po.failedToGeneratePurchase")
             );
         } finally {
             setReportLoading(false);
@@ -468,27 +473,27 @@ export default function PurchaseOrderPage() {
             const XLSX = await import("xlsx");
             const exportRows = groupedRows.flatMap((group) => group.rows);
             const exportData = exportRows.map((row) => ({
-                ...(groupBy !== "none" ? { [groupLabel]: row.attributes?.[groupBy]?.trim() || "Not set" } : {}),
-                "Product Name": row.productName,
-                "Sold in Period": row.soldInPeriod,
-                "Current Stock": row.currentStock,
-                "Stock by Lot / Warehouse": (row.stockByLot ?? [])
+                ...(groupBy !== "none" ? { [groupLabel]: row.attributes?.[groupBy]?.trim() || t("po.notSet") } : {}),
+                [t("po.h.productName")]: row.productName,
+                [t("po.h.soldInPeriod")]: row.soldInPeriod,
+                [t("po.h.currentStock")]: row.currentStock,
+                [t("po.h.stockByLot")]: (row.stockByLot ?? [])
                     .map((lot) => `${lot.lotName} (${Math.ceil(lot.quantity)}): ${lot.warehouses.map((warehouse) => `${warehouse.name} ${Math.ceil(warehouse.quantity)}`).join(", ")}`)
                     .join("\n"),
-                "On the Way": row.incomingQty,
-                "On the Way (PO)": row.incomingOrders.map((order) => `${order.name} (${order.quantity})`).join(", "),
+                [t("po.h.onTheWay")]: row.incomingQty,
+                [t("po.h.onTheWayPo")]: row.incomingOrders.map((order) => `${order.name} (${order.quantity})`).join(", "),
                 ...(showExcludedColumn
                     ? {
-                        "Excluded Sold Qty": row.excludedSoldQty,
-                        "Excluded Incoming Qty": row.excludedIncomingQty,
-                        "Excluded Orders": row.excludedItems
+                        [t("po.h.excludedSold")]: row.excludedSoldQty,
+                        [t("po.h.excludedIncoming")]: row.excludedIncomingQty,
+                        [t("po.h.excludedOrders")]: row.excludedItems
                             .map((item) => `${item.document} (${Math.ceil(item.quantity)}, ${item.reasons.join("/")})`)
                             .join(", "),
                     }
                     : {}),
-                "Average Monthly Sales": Math.ceil(row.averageMonthlySales),
-                "Suggested Restock (without On the Way)": row.restockBeforeIncomingDisplayValue,
-                "Suggested Restock (with On the Way)": row.restockDisplayValue,
+                [t("po.h.averageMonthlySales")]: Math.ceil(row.averageMonthlySales),
+                [t("po.h.restockWithout")]: row.restockBeforeIncomingDisplayValue,
+                [t("po.h.restockWith")]: row.restockDisplayValue,
             }));
 
             const worksheet = XLSX.utils.json_to_sheet(exportData);
@@ -525,7 +530,7 @@ export default function PurchaseOrderPage() {
             setReportError(
                 exportError instanceof Error
                     ? exportError.message
-                    : "Failed to export purchase order report."
+                    : t("po.failedToExportPurchase")
             );
         } finally {
             setExportLoading(null);
@@ -564,9 +569,9 @@ export default function PurchaseOrderPage() {
         <section>
             <div className="flex items-start justify-between gap-4">
                 <div>
-                    <h1 className="font-display text-3xl">Purchase Order</h1>
+                    <h1 className="font-display text-3xl">{t("po.purchaseOrder")}</h1>
                     <p className="mt-1 text-sm text-(--ink-soft)">
-                        Generate a category-based restock report from Odoo sales data.
+                        {t("po.generateACategoryBased")}
                     </p>
                 </div>
                 <div className="flex items-center gap-3">
@@ -574,7 +579,7 @@ export default function PurchaseOrderPage() {
                         href="/purchase-order/from-backorder"
                         className="inline-flex items-center rounded-xl border border-(--line) bg-white px-4 py-2 text-sm font-medium text-(--ink)"
                     >
-                        Purchase From Backorder
+                        {t("po.purchaseFromBackorder")}
                     </Link>
                     <FileSpreadsheet className="h-8 w-8 text-(--brand)" aria-hidden="true" />
                 </div>
@@ -586,10 +591,10 @@ export default function PurchaseOrderPage() {
             >
                 <div className="grid gap-4 lg:grid-cols-2">
                     <label className="relative block">
-                        <span className="mb-2 block text-sm font-medium">Category Selector</span>
+                        <span className="mb-2 block text-sm font-medium">{t("po.categorySelector")}</span>
                         <div className="relative">
                             <Search
-                                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
+                                className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
                                 aria-hidden="true"
                             />
                             <input
@@ -603,8 +608,8 @@ export default function PurchaseOrderPage() {
                                 onBlur={() => {
                                     window.setTimeout(() => setCategoryMenuOpen(false), 120);
                                 }}
-                                placeholder={categoriesLoading ? "Loading categories..." : "Search categories"}
-                                className="w-full rounded-xl border border-(--line) bg-white py-2 pl-10 pr-3"
+                                placeholder={categoriesLoading ? t("po.loadingCategories") : t("po.searchCategories")}
+                                className="w-full rounded-xl border border-(--line) bg-white py-2 ps-10 pe-3"
                                 disabled={categoriesLoading || Boolean(categoriesError)}
                             />
                         </div>
@@ -620,7 +625,7 @@ export default function PurchaseOrderPage() {
                                                 setCategoryQuery(category.name);
                                                 setCategoryMenuOpen(false);
                                             }}
-                                            className="w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-(--chip)"
+                                            className="w-full rounded-lg px-3 py-2 text-start text-sm hover:bg-(--chip)"
                                         >
                                             {category.name}
                                         </button>
@@ -630,17 +635,15 @@ export default function PurchaseOrderPage() {
                         ) : null}
 
                         {selectedCategory ? (
-                            <p className="mt-2 text-xs text-(--ink-soft)">
-                                Selected category source: {selectedCategory.model}
-                            </p>
+                            <p className="mt-2 text-xs text-(--ink-soft)">{t("rx.purchaseorderpagetsx638", { p1: selectedCategory.model })}</p>
                         ) : null}
                     </label>
 
                     <label className="relative block">
-                        <span className="mb-2 block text-sm font-medium">Brand Selector</span>
+                        <span className="mb-2 block text-sm font-medium">{t("po.brandSelector")}</span>
                         <div className="relative">
                             <Search
-                                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
+                                className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
                                 aria-hidden="true"
                             />
                             <input
@@ -654,8 +657,8 @@ export default function PurchaseOrderPage() {
                                 onBlur={() => {
                                     window.setTimeout(() => setBrandMenuOpen(false), 120);
                                 }}
-                                placeholder={brandsLoading ? "Loading brands..." : "Search brands"}
-                                className="w-full rounded-xl border border-(--line) bg-white py-2 pl-10 pr-3"
+                                placeholder={brandsLoading ? t("po.loadingBrands") : t("po.searchBrands")}
+                                className="w-full rounded-xl border border-(--line) bg-white py-2 ps-10 pe-3"
                                 disabled={brandsLoading || Boolean(brandsError)}
                             />
                         </div>
@@ -671,7 +674,7 @@ export default function PurchaseOrderPage() {
                                                 setBrandQuery(brand.name);
                                                 setBrandMenuOpen(false);
                                             }}
-                                            className="w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-(--chip)"
+                                            className="w-full rounded-lg px-3 py-2 text-start text-sm hover:bg-(--chip)"
                                         >
                                             {brand.name}
                                         </button>
@@ -682,10 +685,10 @@ export default function PurchaseOrderPage() {
                     </label>
 
                     <div className="relative block">
-                        <span className="mb-2 block text-sm font-medium">Product</span>
+                        <span className="mb-2 block text-sm font-medium">{t("po.product")}</span>
                         <div className="relative">
                             <Search
-                                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
+                                className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
                                 aria-hidden="true"
                             />
                             <input
@@ -698,17 +701,17 @@ export default function PurchaseOrderPage() {
                                 onBlur={() => {
                                     window.setTimeout(() => setProductMenuOpen(false), 120);
                                 }}
-                                placeholder={`Search products (min ${MIN_PRODUCT_QUERY_LENGTH} characters)`}
-                                className="w-full rounded-xl border border-(--line) bg-white py-2 pl-10 pr-3"
+                                placeholder={t("po.searchProductsMin", { min: MIN_PRODUCT_QUERY_LENGTH })}
+                                className="w-full rounded-xl border border-(--line) bg-white py-2 ps-10 pe-3"
                             />
                         </div>
 
                         {productMenuOpen && productQuery.trim().length >= MIN_PRODUCT_QUERY_LENGTH ? (
                             <ul className="absolute z-20 mt-2 max-h-64 w-full overflow-auto rounded-xl border border-(--line) bg-white p-1 shadow-lg">
                                 {productLoading ? (
-                                    <li className="px-3 py-2 text-sm text-(--ink-soft)">Searching...</li>
+                                    <li className="px-3 py-2 text-sm text-(--ink-soft)">{t("po.searching")}</li>
                                 ) : productResults.length === 0 ? (
-                                    <li className="px-3 py-2 text-sm text-(--ink-soft)">No products found.</li>
+                                    <li className="px-3 py-2 text-sm text-(--ink-soft)">{t("po.noProductsFound")}</li>
                                 ) : (
                                     productResults.map((product) => (
                                         <li key={product.id}>
@@ -721,7 +724,7 @@ export default function PurchaseOrderPage() {
                                                     setProductQuery("");
                                                     setProductMenuOpen(false);
                                                 }}
-                                                className="w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-(--chip)"
+                                                className="w-full rounded-lg px-3 py-2 text-start text-sm hover:bg-(--chip)"
                                             >
                                                 {product.name}
                                             </button>
@@ -738,7 +741,7 @@ export default function PurchaseOrderPage() {
                                         {product.name}
                                         <button
                                             type="button"
-                                            aria-label={`Remove ${product.name}`}
+                                            aria-label={t("common.removeItem", { name: product.name })}
                                             onClick={() => setSelectedProducts((current) => current.filter((item) => item.id !== product.id))}
                                             className="text-(--ink-soft)"
                                         >
@@ -751,21 +754,21 @@ export default function PurchaseOrderPage() {
                     </div>
 
                     {([
-                        ["Origin", originOptions, selectedOrigins, setSelectedOrigins],
-                        ["Tire Origin", tireOriginOptions, selectedTireOrigins, setSelectedTireOrigins],
-                        ["Rim Size", rimOptions, selectedRims, setSelectedRims],
-                        ["Aspect Ratio", ratioOptions, selectedRatios, setSelectedRatios],
-                        ["Tire Width", widthOptions, selectedWidths, setSelectedWidths],
+                        ["origin", originOptions, selectedOrigins, setSelectedOrigins],
+                        ["tireOrigin", tireOriginOptions, selectedTireOrigins, setSelectedTireOrigins],
+                        ["rimSize", rimOptions, selectedRims, setSelectedRims],
+                        ["aspectRatio", ratioOptions, selectedRatios, setSelectedRatios],
+                        ["tireWidth", widthOptions, selectedWidths, setSelectedWidths],
                     ] as const).map(([label, options, values, setValues]) => (
                         <div key={label} className="block">
-                            <span className="mb-2 block text-sm font-medium">{label}</span>
+                            <span className="mb-2 block text-sm font-medium">{t(`po.filter.${label}`)}</span>
                             <LimitedMultiSelect
                                 values={values}
                                 onChange={setValues}
                                 options={options}
                                 max={MAX_FILTER_SELECTIONS}
-                                placeholder={`All ${label.toLowerCase()}s`}
-                                searchPlaceholder={`Search ${label.toLowerCase()}...`}
+                                placeholder={t(`po.filter.allPh.${label}`)}
+                                searchPlaceholder={t(`po.filter.searchPh.${label}`)}
                                 loading={filterOptionsLoading}
                             />
                         </div>
@@ -773,7 +776,7 @@ export default function PurchaseOrderPage() {
 
                     <div className="grid gap-4 sm:grid-cols-2">
                         <label className="block">
-                            <span className="mb-2 block text-sm font-medium">Product Performance - Start Date</span>
+                            <span className="mb-2 block text-sm font-medium">{t("po.productPerformanceStartDate")}</span>
                             <input
                                 type="date"
                                 value={startDate}
@@ -783,7 +786,7 @@ export default function PurchaseOrderPage() {
                             />
                         </label>
                         <label className="block">
-                            <span className="mb-2 block text-sm font-medium">Product Performance - End Date</span>
+                            <span className="mb-2 block text-sm font-medium">{t("po.productPerformanceEndDate")}</span>
                             <input
                                 type="date"
                                 value={endDate}
@@ -796,13 +799,13 @@ export default function PurchaseOrderPage() {
                     </div>
 
                     <label className="block">
-                        <span className="mb-2 block text-sm font-medium">Stock Duration</span>
+                        <span className="mb-2 block text-sm font-medium">{t("po.stockDuration")}</span>
                         <Select2
                             value={String(stockDurationMonths)}
                             onChange={(next) => setStockDurationMonths(Number(next))}
                             options={Array.from({ length: 12 }, (_, index) => index + 1).map((month) => ({
                                 value: String(month),
-                                label: `${month} Month${month > 1 ? "s" : ""}`,
+                                label: tn("po.months", month),
                             }))}
                         />
                     </label>
@@ -811,11 +814,11 @@ export default function PurchaseOrderPage() {
                 <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2">
                     <label className="flex cursor-pointer items-center gap-2 text-sm">
                         <input type="checkbox" checked={excludeDropshipping} onChange={(event) => setExcludeDropshipping(event.target.checked)} className="h-4 w-4" />
-                        Exclude dropshipping
+                        {t("po.excludeDropshipping")}
                     </label>
                     <label className="flex cursor-pointer items-center gap-2 text-sm">
                         <input type="checkbox" checked={excludeInternalCompanies} onChange={(event) => setExcludeInternalCompanies(event.target.checked)} className="h-4 w-4" />
-                        Exclude purchases between internal companies
+                        {t("po.excludePurchasesBetweenInternal")}
                     </label>
                 </div>
 
@@ -830,19 +833,17 @@ export default function PurchaseOrderPage() {
                         }
                         className="rounded-xl bg-(--brand) px-5 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                     >
-                        {reportLoading ? "Generating..." : "Generate Report"}
+                        {reportLoading ? t("po.generating") : t("po.generateReport")}
                     </button>
 
                     {monthsInRange ? (
-                        <p className="text-sm text-(--ink-soft)">
-                            AMS period: {monthsInRange.toFixed(2)} month(s)
-                        </p>
+                        <p className="text-sm text-(--ink-soft)">{t("rx.purchaseorderpagetsx842", { p1: monthsInRange.toFixed(2) })}</p>
                     ) : null}
                 </div>
 
                 {!hasAnyFilter ? (
                     <p className="mt-4 text-xs text-(--ink-soft)">
-                        Select at least one filter (product, category, brand, origin, rim size, aspect ratio or width) to generate a report.
+                        {t("po.selectAtLeastOne")}
                     </p>
                 ) : null}
 
@@ -854,7 +855,7 @@ export default function PurchaseOrderPage() {
             <div className="mt-6 rounded-2xl border border-(--line) bg-(--card) p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
-                        <h2 className="font-display text-2xl">Suggested Restock</h2>
+                        <h2 className="font-display text-2xl">{t("po.suggestedRestock")}</h2>
                     </div>
 
                     {displayRows.length > 0 ? (
@@ -866,7 +867,7 @@ export default function PurchaseOrderPage() {
                                 className="inline-flex items-center gap-2 rounded-xl border border-(--line) bg-white px-4 py-2 text-sm font-medium text-(--ink) disabled:cursor-not-allowed disabled:opacity-70"
                             >
                                 <Download className="h-4 w-4" aria-hidden="true" />
-                                {exportLoading === "csv" ? "Exporting CSV..." : "Export CSV"}
+                                {exportLoading === "csv" ? t("po.exportingCsv") : t("po.exportCsv")}
                             </button>
                             <button
                                 type="button"
@@ -875,17 +876,17 @@ export default function PurchaseOrderPage() {
                                 className="inline-flex items-center gap-2 rounded-xl bg-(--brand) px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                             >
                                 <Download className="h-4 w-4" aria-hidden="true" />
-                                {exportLoading === "xlsx" ? "Exporting Excel..." : "Export Excel"}
+                                {exportLoading === "xlsx" ? t("po.exportingExcel") : t("po.exportExcel")}
                             </button>
                         </div>
                     ) : null}
                 </div>
 
-                {reportLoading ? <p className="mt-3 text-sm">Loading report data...</p> : null}
+                {reportLoading ? <p className="mt-3 text-sm">{t("po.loadingReportData")}</p> : null}
 
                 {!reportLoading && displayRows.length === 0 ? (
                     <p className="mt-3 text-sm text-(--ink-soft)">
-                        No results yet. Select a category and date range, then generate the report.
+                        {t("po.noResultsYetSelect")}
                     </p>
                 ) : null}
 
@@ -893,19 +894,19 @@ export default function PurchaseOrderPage() {
                     <div className="mt-4 flex flex-wrap items-center gap-3">
                         <div className="relative min-w-60 flex-1">
                             <Search
-                                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
+                                className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
                                 aria-hidden="true"
                             />
                             <input
                                 type="search"
                                 value={tableSearch}
                                 onChange={(e) => setTableSearch(e.target.value)}
-                                placeholder="Search products…"
-                                className="w-full rounded-xl border border-(--line) bg-white py-2 pl-10 pr-4 text-sm"
+                                placeholder={t("po.searchProducts")}
+                                className="w-full rounded-xl border border-(--line) bg-white py-2 ps-10 pe-4 text-sm"
                             />
                         </div>
                         <div className="flex items-center gap-2">
-                            <span className="text-sm font-medium">Group by</span>
+                            <span className="text-sm font-medium">{t("po.groupBy")}</span>
                             <div className="w-48">
                                 <Select2
                                     value={groupBy}
@@ -923,14 +924,14 @@ export default function PurchaseOrderPage() {
                                         onClick={() => setCollapsedGroups(new Set())}
                                         className="rounded-xl border border-(--line) bg-white px-3 py-2 text-sm"
                                     >
-                                        Expand all
+                                        {t("po.expandAll")}
                                     </button>
                                     <button
                                         type="button"
                                         onClick={() => setCollapsedGroups(new Set(groupedRows.map((group) => group.key)))}
                                         className="rounded-xl border border-(--line) bg-white px-3 py-2 text-sm"
                                     >
-                                        Collapse all
+                                        {t("po.collapseAll")}
                                     </button>
                                 </div>
                             ) : null}
@@ -940,40 +941,40 @@ export default function PurchaseOrderPage() {
 
                 {displayRows.length > 0 ? (
                     <div className="mt-3 overflow-x-auto rounded-xl border border-(--line)">
-                        <table className="min-w-full border-collapse text-left text-sm">
+                        <table className="min-w-full border-collapse text-start text-sm">
                             <thead className="bg-(--chip) text-(--ink-soft)">
                                 <tr>
                                     <th className="border border-(--line) px-4 py-3 font-medium">
                                         <button type="button" onClick={() => handleSort("productName")} className="cursor-pointer">
-                                            Product Name{getSortIndicator("productName")}
+                                            {t("po.h.productName")}{getSortIndicator("productName")}
                                         </button>
                                     </th>
                                     <th className="border border-(--line) px-4 py-3 font-medium">
                                         <button type="button" onClick={() => handleSort("soldInPeriod")} className="cursor-pointer">
-                                            Sold in Period{getSortIndicator("soldInPeriod")}
+                                            {t("po.h.soldInPeriod")}{getSortIndicator("soldInPeriod")}
                                         </button>
                                     </th>
                                     <th className="border border-(--line) px-4 py-3 font-medium">
                                         <button type="button" onClick={() => handleSort("currentStock")} className="cursor-pointer">
-                                            Current Stock{getSortIndicator("currentStock")}
+                                            {t("po.h.currentStock")}{getSortIndicator("currentStock")}
                                         </button>
                                     </th>
                                     <th className="border border-(--line) px-4 py-3 font-medium">
                                         <button type="button" onClick={() => handleSort("incomingQty")} className="cursor-pointer">
-                                            On the Way{getSortIndicator("incomingQty")}
+                                            {t("po.h.onTheWay")}{getSortIndicator("incomingQty")}
                                         </button>
                                     </th>
                                     {showExcludedColumn ? (
-                                        <th className="border border-(--line) px-4 py-3 font-medium">Excluded QTY</th>
+                                        <th className="border border-(--line) px-4 py-3 font-medium">{t("po.excludedQty")}</th>
                                     ) : null}
                                     <th className="border border-(--line) px-4 py-3 font-medium">
                                         <button type="button" onClick={() => handleSort("averageMonthlySales")} className="cursor-pointer">
-                                            Avg Monthly Sales{getSortIndicator("averageMonthlySales")}
+                                            {t("po.h.avgMonthlySales")}{getSortIndicator("averageMonthlySales")}
                                         </button>
                                     </th>
                                     <th className="border border-(--line) px-4 py-3 font-medium">
                                         <button type="button" onClick={() => handleSort("suggestedRestock")} className="cursor-pointer">
-                                            Suggested Restock{getSortIndicator("suggestedRestock")}
+                                            {t("po.h.suggestedRestock")}{getSortIndicator("suggestedRestock")}
                                         </button>
                                     </th>
                                 </tr>
@@ -981,9 +982,7 @@ export default function PurchaseOrderPage() {
                             <tbody>
                                 {sortedFilteredDisplayRows.length === 0 ? (
                                     <tr>
-                                        <td colSpan={showExcludedColumn ? 7 : 6} className="border border-(--line) px-4 py-6 text-center text-sm text-(--ink-soft)">
-                                            No products match &ldquo;{tableSearch}&rdquo;.
-                                        </td>
+                                        <td colSpan={showExcludedColumn ? 7 : 6} className="border border-(--line) px-4 py-6 text-center text-sm text-(--ink-soft)">{t("rx.purchaseorderpagetsx989", { p1: tableSearch })}</td>
                                     </tr>
                                 ) : null}
                                 {groupedRows.map((group) => (
@@ -995,12 +994,12 @@ export default function PurchaseOrderPage() {
                                                 type="button"
                                                 onClick={() => toggleGroup(group.key)}
                                                 aria-expanded={!collapsedGroups.has(group.key)}
-                                                className="mr-2 inline-flex w-4 cursor-pointer justify-center"
+                                                className="me-2 inline-flex w-4 cursor-pointer justify-center"
                                             >
                                                 {collapsedGroups.has(group.key) ? "▶" : "▼"}
                                             </button>
                                             {groupLabel}: {group.key}
-                                            <span className="ml-2 font-normal text-(--ink-soft)">{group.rows.length} product(s)</span>
+                                            <span className="ms-2 font-normal text-(--ink-soft)">{tn("po.productsCount", group.rows.length)}</span>
                                         </td>
                                         <td className="border border-(--line) px-4 py-2">{Math.ceil(group.rows.reduce((sum, row) => sum + row.soldInPeriod, 0))}</td>
                                         <td className="border border-(--line) px-4 py-2">{Math.ceil(group.rows.reduce((sum, row) => sum + row.currentStock, 0))}</td>
@@ -1009,9 +1008,7 @@ export default function PurchaseOrderPage() {
                                         <td className="border border-(--line) px-4 py-2">{Math.ceil(group.rows.reduce((sum, row) => sum + row.averageMonthlySales, 0))}</td>
                                         <td className="border border-(--line) px-4 py-2">
                                             {group.rows.reduce((sum, row) => sum + (row.roundedSuggestedRestock ?? 0), 0)}
-                                            <div className="mt-0.5 text-xs font-normal leading-tight text-(--ink-soft)">
-                                                ({group.rows.reduce((sum, row) => sum + (row.roundedSuggestedRestockBeforeIncoming ?? 0), 0)} without OTW)
-                                            </div>
+                                            <div className="mt-0.5 text-xs font-normal leading-tight text-(--ink-soft)">{t("rx.purchaseorderpagetsx1017", { p1: group.rows.reduce((sum, row) => sum + (row.roundedSuggestedRestockBeforeIncoming ?? 0), 0) })}</div>
                                         </td>
                                     </tr>
                                 ) : null}
@@ -1028,7 +1025,7 @@ export default function PurchaseOrderPage() {
                                                             <p className="whitespace-nowrap font-medium">
                                                                 {lot.lotName} <span className="text-(--ink-soft)">({Math.ceil(lot.quantity)})</span>
                                                             </p>
-                                                            <ul className="ml-3 border-l border-(--line) pl-2 text-(--ink-soft)">
+                                                            <ul className="ms-3 border-s border-(--line) ps-2 text-(--ink-soft)">
                                                                 {lot.warehouses.map((warehouse) => (
                                                                     <li key={warehouse.name} className="whitespace-nowrap">
                                                                         {warehouse.name} · {Math.ceil(warehouse.quantity)}
@@ -1064,11 +1061,11 @@ export default function PurchaseOrderPage() {
                                                         onClick={() => setExcludedFor(row)}
                                                         className="rounded-lg border border-(--line) bg-white px-3 py-1 text-xs font-medium hover:bg-(--chip)"
                                                     >
-                                                        Excluded QTY
-                                                        <span className="ml-1.5 text-(--ink-soft)">
+                                                        {t("po.excludedQty")}
+                                                        <span className="ms-1.5 text-(--ink-soft)">
                                                             {[
-                                                                row.excludedSoldQty > 0 ? `${Math.ceil(row.excludedSoldQty)} sold` : null,
-                                                                row.excludedIncomingQty > 0 ? `${Math.ceil(row.excludedIncomingQty)} incoming` : null,
+                                                                row.excludedSoldQty > 0 ? t("po.nSold", { count: Math.ceil(row.excludedSoldQty) }) : null,
+                                                                row.excludedIncomingQty > 0 ? t("po.nIncoming", { count: Math.ceil(row.excludedIncomingQty) }) : null,
                                                             ]
                                                                 .filter(Boolean)
                                                                 .join(" · ")}
@@ -1085,7 +1082,7 @@ export default function PurchaseOrderPage() {
                                         >
                                             {row.restockDisplayValue}
                                             <div className="mt-0.5 text-xs font-normal leading-tight text-(--ink-soft)">
-                                                ({row.restockBeforeIncomingDisplayValue} without OTW)
+                                                {t("po.withoutOtw", { value: row.restockBeforeIncomingDisplayValue })}
                                             </div>
                                         </td>
                                     </tr>
@@ -1108,11 +1105,11 @@ export default function PurchaseOrderPage() {
                     <div className="max-h-[85vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-(--card) p-5 shadow-xl" onClick={(event) => event.stopPropagation()}>
                         <div className="flex items-start justify-between gap-3">
                             <div>
-                                <h3 className="font-display text-xl">Excluded quantity</h3>
+                                <h3 className="font-display text-xl">{t("po.excludedQuantity")}</h3>
                                 <p className="mt-0.5 text-sm text-(--ink-soft)">{excludedFor.productName}</p>
                             </div>
                             <button type="button" onClick={() => setExcludedFor(null)} className="rounded-lg px-2 py-1 text-sm text-(--ink-soft)">
-                                Close
+                                {t("po.close")}
                             </button>
                         </div>
 
@@ -1123,17 +1120,17 @@ export default function PurchaseOrderPage() {
                             return (
                                 <div key={kind} className="mt-4">
                                     <p className="text-sm font-semibold">
-                                        {kind === "sale" ? "Removed from Sold in Period" : "Removed from On the Way"}
-                                        <span className="ml-2 font-normal text-(--ink-soft)">{Math.ceil(total)} total</span>
+                                        {kind === "sale" ? t("po.removedFromSoldIn") : t("po.removedFromOnThe")}
+                                        <span className="ms-2 font-normal text-(--ink-soft)">{t("po.totalCount", { count: Math.ceil(total) })}</span>
                                     </p>
                                     <div className="mt-2 overflow-x-auto rounded-xl border border-(--line)">
-                                        <table className="min-w-full text-left text-sm">
+                                        <table className="min-w-full text-start text-sm">
                                             <thead className="bg-(--chip) text-(--ink-soft)">
                                                 <tr>
-                                                    <th className="px-3 py-2 font-medium">{kind === "sale" ? "Sales order" : "Purchase order"}</th>
-                                                    <th className="px-3 py-2 font-medium">{kind === "sale" ? "Customer" : "Vendor"}</th>
-                                                    <th className="px-3 py-2 font-medium">Reason</th>
-                                                    <th className="px-3 py-2 text-right font-medium">Qty</th>
+                                                    <th className="px-3 py-2 font-medium">{kind === "sale" ? t("po.salesOrder") : t("po.purchaseOrderCol")}</th>
+                                                    <th className="px-3 py-2 font-medium">{kind === "sale" ? t("po.customer") : t("po.vendor")}</th>
+                                                    <th className="px-3 py-2 font-medium">{t("po.reason")}</th>
+                                                    <th className="px-3 py-2 text-end font-medium">{t("po.qty")}</th>
                                                 </tr>
                                             </thead>
                                             <tbody>
@@ -1142,7 +1139,7 @@ export default function PurchaseOrderPage() {
                                                         <td className="px-3 py-2 font-medium">{item.document}</td>
                                                         <td className="px-3 py-2 text-(--ink-soft)">{item.partner || "—"}</td>
                                                         <td className="px-3 py-2">{item.reasons.join(", ")}</td>
-                                                        <td className="px-3 py-2 text-right font-medium">{Math.ceil(item.quantity)}</td>
+                                                        <td className="px-3 py-2 text-end font-medium">{Math.ceil(item.quantity)}</td>
                                                     </tr>
                                                 ))}
                                             </tbody>

@@ -46,11 +46,19 @@ import {
 } from "@/lib/client-odoo";
 import type { MapShipment } from "@/components/shipment-map";
 import { lookupPort, positionBySchedule, type LatLng } from "@/lib/shipment-route";
+import { useI18n } from "@/lib/i18n/provider";
+import type { MessageKey } from "@/lib/i18n/messages/en";
+import { fmtDate, fmtNumber } from "@/lib/i18n/format";
+
+function MapLoading() {
+    const { t } = useI18n();
+    return <p className="mt-6 text-sm text-(--ink-soft)">{t("potr.loadingMap")}</p>;
+}
 
 // Leaflet touches `window`, so the map is only ever loaded in the browser.
 const ShipmentMap = dynamic(() => import("@/components/shipment-map").then((module) => module.ShipmentMap), {
     ssr: false,
-    loading: () => <p className="mt-6 text-sm text-(--ink-soft)">Loading map...</p>,
+    loading: () => <MapLoading />,
 });
 
 type BlGroup = {
@@ -62,27 +70,30 @@ type BlGroup = {
     declaredQty: number;
 };
 
+type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
+type PluralTranslate = (base: Parameters<ReturnType<typeof useI18n>["tn"]>[0], count: number, params?: Record<string, string | number>) => string;
+
 type Stage = "waiting" | "departed" | "arrived" | "delivered";
 type FilterKey = "all" | "transit" | "arrived" | "released" | "untracked";
 type ShipmentSort = "smart" | "port-first" | "arrival-asc" | "arrival-desc" | "units-desc" | "units-asc" | "order-desc" | "order-asc" | "vendor";
 
-const SHIPMENT_SORTS: Array<{ key: ShipmentSort; label: string }> = [
-    { key: "smart", label: "Smart · overdue first, then soonest" },
-    { key: "port-first", label: "At destination port · first" },
-    { key: "arrival-asc", label: "Arrival date · nearest first" },
-    { key: "arrival-desc", label: "Arrival date · furthest first" },
-    { key: "units-desc", label: "Units · most first" },
-    { key: "units-asc", label: "Units · fewest first" },
-    { key: "order-desc", label: "PO date · newest first" },
-    { key: "order-asc", label: "PO date · oldest first" },
-    { key: "vendor", label: "Vendor · A to Z" },
+const SHIPMENT_SORTS: Array<{ key: ShipmentSort; label: MessageKey }> = [
+    { key: "smart", label: "potr.sort.smart" },
+    { key: "port-first", label: "potr.sort.port-first" },
+    { key: "arrival-asc", label: "potr.sort.arrival-asc" },
+    { key: "arrival-desc", label: "potr.sort.arrival-desc" },
+    { key: "units-desc", label: "potr.sort.units-desc" },
+    { key: "units-asc", label: "potr.sort.units-asc" },
+    { key: "order-desc", label: "potr.sort.order-desc" },
+    { key: "order-asc", label: "potr.sort.order-asc" },
+    { key: "vendor", label: "potr.sort.vendor" },
 ];
 
-const STAGES: Array<{ key: Stage; label: string }> = [
-    { key: "waiting", label: "Loading" },
-    { key: "departed", label: "Sailing" },
-    { key: "arrived", label: "At port" },
-    { key: "delivered", label: "Delivered" },
+const STAGES: Array<{ key: Stage; label: MessageKey }> = [
+    { key: "waiting", label: "potr.stage.waiting" },
+    { key: "departed", label: "potr.stage.departed" },
+    { key: "arrived", label: "potr.stage.arrived" },
+    { key: "delivered", label: "potr.stage.delivered" },
 ];
 
 const DAY = 86_400_000;
@@ -110,22 +121,22 @@ function toDate(value: string | undefined | null) {
 function formatDate(value: string | undefined | null, withTime = false) {
     const date = toDate(value);
     if (!date) return "—";
-    return date.toLocaleString("en-GB", {
+    return fmtDate(date, {
         day: "numeric",
         month: "short",
         ...(withTime ? { hour: "2-digit", minute: "2-digit" } : { year: "numeric" }),
     });
 }
 
-function timeAgo(iso: string | undefined | null) {
+function timeAgo(iso: string | undefined | null, t: Translate) {
     const date = toDate(iso);
     if (!date) return "";
     const minutes = Math.round((Date.now() - date.getTime()) / 60000);
-    if (minutes < 1) return "just now";
-    if (minutes < 60) return `${minutes} min ago`;
+    if (minutes < 1) return t("potr.ago.justNow");
+    if (minutes < 60) return t("potr.ago.min", { count: fmtNumber(minutes) });
     const hours = Math.round(minutes / 60);
-    if (hours < 24) return `${hours} h ago`;
-    return `${Math.round(hours / 24)} d ago`;
+    if (hours < 24) return t("potr.ago.hour", { count: fmtNumber(hours) });
+    return t("potr.ago.day", { count: fmtNumber(Math.round(hours / 24)) });
 }
 
 /** The carrier's wording is clipped in places ("Unloaded from at Port…"); tidy it up. */
@@ -232,14 +243,14 @@ function etaOf(group: BlGroup, tracking: ShipmentTracking | undefined): Eta {
     return { date, days, fromOdoo: !fromCarrier && !fromStop, stopName: !fromCarrier && fromStop ? lastStop?.name : undefined };
 }
 
-function etaChip(days: number | null, stage: Stage) {
-    if (stage === "delivered") return { text: "Delivered", className: "bg-emerald-100 text-emerald-800" };
-    if (stage === "arrived") return { text: "At destination port", className: "bg-emerald-100 text-emerald-800" };
-    if (days === null) return { text: "No ETA", className: "bg-(--chip) text-(--ink-soft)" };
-    if (days < 0) return { text: `${Math.abs(days)} day${Math.abs(days) === 1 ? "" : "s"} late`, className: "bg-red-100 text-red-700" };
-    if (days === 0) return { text: "Arrives today", className: "bg-amber-100 text-amber-800" };
-    if (days <= 7) return { text: `In ${days} day${days === 1 ? "" : "s"}`, className: "bg-amber-100 text-amber-800" };
-    return { text: `In ${days} days`, className: "bg-sky-100 text-sky-800" };
+function etaChip(days: number | null, stage: Stage, t: Translate, tn: PluralTranslate) {
+    if (stage === "delivered") return { text: t("potr.eta.delivered"), className: "bg-emerald-100 text-emerald-800" };
+    if (stage === "arrived") return { text: t("potr.eta.atPort"), className: "bg-emerald-100 text-emerald-800" };
+    if (days === null) return { text: t("potr.eta.none"), className: "bg-(--chip) text-(--ink-soft)" };
+    if (days < 0) return { text: tn("potr.eta.late", Math.abs(days)), className: "bg-red-100 text-red-700" };
+    if (days === 0) return { text: t("potr.eta.today"), className: "bg-amber-100 text-amber-800" };
+    if (days <= 7) return { text: tn("potr.eta.in", days), className: "bg-amber-100 text-amber-800" };
+    return { text: tn("potr.eta.in", days), className: "bg-sky-100 text-sky-800" };
 }
 
 /** A received PO delivered straight to the customer (Odoo "Deliver to" = Dropship) keeps its Update button. */
@@ -248,6 +259,7 @@ function isDropshipGroup(group: { orders: Array<{ deliverTo?: string | null }> }
 }
 
 export default function PoTrackingPage() {
+    const { t, tn } = useI18n();
     const { role } = useAuth();
     // Prices in the PO modal are for purchasing and admins only.
     const canSeePrices = role === "purchase" || role === "admin";
@@ -339,11 +351,11 @@ export default function PoTrackingPage() {
             const data = await getPoTrackingOrders({ includeReceived: true });
             setOrders(data.orders);
         } catch (error) {
-            setOrdersError(error instanceof Error ? error.message : "Failed to load purchase orders.");
+            setOrdersError(error instanceof Error ? error.message : t("potr.failedToLoadPurchase"));
         } finally {
             setOrdersLoading(false);
         }
-    }, []);
+    }, [t]);
 
     useEffect(() => {
         void loadOrders();
@@ -628,7 +640,7 @@ export default function PoTrackingPage() {
         try {
             const status = await checkPoTrackingPassword(passwordInput);
             if (!status.valid) {
-                setPasswordPrompt({ error: "Incorrect password.", checking: false });
+                setPasswordPrompt({ error: t("potr.incorrectPassword"), checking: false });
                 return;
             }
             passwordRef.current = passwordInput;
@@ -636,7 +648,7 @@ export default function PoTrackingPage() {
             passwordResolver.current?.(passwordInput);
             passwordResolver.current = null;
         } catch (error) {
-            setPasswordPrompt({ error: error instanceof Error ? error.message : "Could not check the password.", checking: false });
+            setPasswordPrompt({ error: error instanceof Error ? error.message : t("potr.couldNotCheckThe"), checking: false });
         }
     }
 
@@ -663,7 +675,7 @@ export default function PoTrackingPage() {
             if (usedCarrier) setCarrierByBl((current) => ({ ...current, [blNumber]: usedCarrier }));
             if (reveal) revealResult(blNumber);
         } catch (error) {
-            const message = error instanceof Error ? error.message : "Tracking failed.";
+            const message = error instanceof Error ? error.message : t("potr.trackingFailed");
             if (message.includes("update password")) passwordRef.current = undefined;
             if (message.includes("shipping line")) ensureCarriers();
             setTrackingErrors((current) => ({ ...current, [blNumber]: message }));
@@ -674,7 +686,7 @@ export default function PoTrackingPage() {
                 return next;
             });
         }
-    }, [carrierByBl, ensureCarriers, ensurePassword, revealResult]);
+    }, [carrierByBl, ensureCarriers, ensurePassword, revealResult, t]);
 
     async function updateAll() {
         setConfirmBulk(false);
@@ -705,7 +717,7 @@ export default function PoTrackingPage() {
             .catch((loadError) =>
                 setPoModal((current) =>
                     current && current.id === id
-                        ? { ...current, loading: false, error: loadError instanceof Error ? loadError.message : "Failed to load the purchase order." }
+                        ? { ...current, loading: false, error: loadError instanceof Error ? loadError.message : t("potr.failedToLoadThe") }
                         : current
                 )
             );
@@ -724,7 +736,7 @@ export default function PoTrackingPage() {
         const { blNumber, value } = telexModal;
         const date = clear ? null : value;
         if (!clear && !date) {
-            setTelexModal({ ...telexModal, error: "Pick the Telex Release date." });
+            setTelexModal({ ...telexModal, error: t("potr.pickTelex") });
             return;
         }
         setTelexModal({ ...telexModal, saving: true, error: null });
@@ -738,23 +750,23 @@ export default function PoTrackingPage() {
             });
             setTelexModal(null);
         } catch (error) {
-            setTelexModal({ blNumber, value, saving: false, error: error instanceof Error ? error.message : "Could not save the date." });
+            setTelexModal({ blNumber, value, saving: false, error: error instanceof Error ? error.message : t("potr.couldNotSaveThe") });
         }
     }
 
     const filters: Array<{ key: FilterKey; label: string; count: number; tone?: string }> = [
-        { key: "all", label: "All", count: enriched.length },
-        { key: "transit", label: "On the way", count: counts.transit },
-        { key: "arrived", label: "Arrived", count: counts.arrived },
-        { key: "released", label: "Released", count: counts.released },
-        { key: "untracked", label: "Not tracked", count: counts.untracked },
+        { key: "all", label: t("potr.filter.all"), count: enriched.length },
+        { key: "transit", label: t("potr.filter.transit"), count: counts.transit },
+        { key: "arrived", label: t("potr.filter.arrived"), count: counts.arrived },
+        { key: "released", label: t("potr.filter.released"), count: counts.released },
+        { key: "untracked", label: t("potr.filter.untracked"), count: counts.untracked },
     ];
 
     const renderCard = ({ group, tracking, stage, eta, received, atPort }: (typeof enriched)[number], pinned = false) => {
                     const isOpen = pinned || expanded.has(group.blNumber);
                     const isUpdating = updating.has(group.blNumber);
                     const error = trackingErrors[group.blNumber];
-                    const chip = received && !tracking ? { text: "Received", className: "bg-emerald-100 text-emerald-800" } : etaChip(eta.days, stage);
+                    const chip = received && !tracking ? { text: t("potr.eta.receivedChip"), className: "bg-emerald-100 text-emerald-800" } : etaChip(eta.days, stage, t, tn);
                     const stageIndex = STAGES.findIndex((item) => item.key === stage);
                     const latest = latestActualEvent(tracking);
                     const stale = tracking && Date.now() - new Date(tracking.fetchedAt).getTime() > DAY;
@@ -786,8 +798,8 @@ export default function PoTrackingPage() {
                                                     <button
                                                         type="button"
                                                         onClick={() => openPo(order.id, order.name)}
-                                                        className="group/po flex items-center gap-2 rounded-xl border border-(--line) bg-white py-1 pl-1 pr-2 text-left transition-colors duration-200 hover:border-(--brand) hover:bg-[rgba(229,26,39,0.04)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--brand)"
-                                                        title="Show this purchase order's details"
+                                                        className="group/po flex items-center gap-2 rounded-xl border border-(--line) bg-white py-1 ps-1 pe-2 text-start transition-colors duration-200 hover:border-(--brand) hover:bg-[rgba(229,26,39,0.04)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--brand)"
+                                                        title={t("potr.showThisPurchaseOrder")}
                                                     >
                                                         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-(--brand) text-white">
                                                             <FileText className="h-4 w-4" aria-hidden="true" />
@@ -811,7 +823,7 @@ export default function PoTrackingPage() {
                                             const brands = Array.from(new Set(group.orders.flatMap((order) => brandsByOrder[order.id] ?? []))).sort((a, b) => a.localeCompare(b));
                                             return brands.length > 0 ? (
                                                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                                                    <span className="text-xs text-(--ink-soft)">Brands</span>
+                                                    <span className="text-xs text-(--ink-soft)">{t("potr.brands")}</span>
                                                     {brands.map((brand) => (
                                                         <span key={brand} className="rounded-full border border-(--line) bg-white px-2.5 py-0.5 text-xs font-medium">
                                                             {brand}
@@ -822,12 +834,12 @@ export default function PoTrackingPage() {
                                         })()}
                                         {stage === "arrived" || stage === "delivered" ? (
                                             <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                                                <span className="text-xs text-(--ink-soft)">Vendor bill</span>
+                                                <span className="text-xs text-(--ink-soft)">{t("potr.vendorBill")}</span>
                                                 {group.orders.map((order) => {
                                                     const bill = billsByOrder[order.id];
                                                     const label = !bill
                                                         ? "…"
-                                                        : ({ paid: "Paid", in_payment: "In payment", partial: "Partially paid", not_paid: "Not paid", no_bill: "No bill" } as Record<string, string>)[bill.state] ?? bill.state;
+                                                        : ({ paid: t("potr.bill.paid"), in_payment: t("potr.bill.in_payment"), partial: t("potr.bill.partial"), not_paid: t("potr.bill.not_paid"), no_bill: t("potr.bill.no_bill") } as Record<string, string>)[bill.state] ?? bill.state;
                                                     const tone =
                                                         bill?.state === "paid" || bill?.state === "in_payment"
                                                             ? "bg-emerald-100 text-emerald-800"
@@ -846,39 +858,39 @@ export default function PoTrackingPage() {
                                             </div>
                                         ) : null}
                                         <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-2">
-                                            <Fact icon={<Container className="h-4 w-4" />} label="Containers" value={String(containersFor(group, tracking).length)} />
+                                            <Fact icon={<Container className="h-4 w-4" />} label={t("potr.containers")} value={String(containersFor(group, tracking).length)} />
                                             {group.totalQty > 0 ? (
-                                                <Fact icon={<Package className="h-4 w-4" />} label="Units" value={group.totalQty.toLocaleString("en-US")} />
+                                                <Fact icon={<Package className="h-4 w-4" />} label={t("potr.units")} value={fmtNumber(group.totalQty)} />
                                             ) : null}
                                             {tracking?.vessels.length ? (
-                                                <Fact icon={<Ship className="h-4 w-4" />} label="Vessel" value={tracking.vessels.join(" → ")} />
+                                                <Fact icon={<Ship className="h-4 w-4" />} label={t("potr.vessel")} value={tracking.vessels.join(" → ")} />
                                             ) : null}
                                             {tracking?.carrierName ? (
-                                                <Fact icon={<Building2 className="h-4 w-4" />} label="Shipping line" value={shortCarrier(tracking.carrierName)} />
+                                                <Fact icon={<Building2 className="h-4 w-4" />} label={t("potr.shippingLine")} value={shortCarrier(tracking.carrierName)} />
                                             ) : null}
                                             {(() => {
                                                 const deliverTo = Array.from(new Set(group.orders.map((order) => order.deliverTo).filter(Boolean))).join(", ");
-                                                return deliverTo ? <Fact icon={<MapPin className="h-4 w-4" />} label="Deliver to" value={deliverTo} /> : null;
+                                                return deliverTo ? <Fact icon={<MapPin className="h-4 w-4" />} label={t("potr.deliverTo")} value={deliverTo} /> : null;
                                             })()}
                                         </dl>
                                     </div>
 
                                     {/* The one thing to look at */}
-                                    <div className="text-right">
+                                    <div className="text-end">
                                         <span className={`inline-block rounded-full px-3 py-1 text-sm font-semibold ${chip.className}`}>{chip.text}</span>
                                         <p className="mt-1.5 text-2xl font-semibold leading-none">{eta.date ? formatDate(eta.date.toISOString()) : "—"}</p>
                                         <p className="mt-1 text-xs text-(--ink-soft)">
                                             {stage === "delivered"
-                                                ? "arrived"
+                                                ? t("potr.etaNote.arrived")
                                                 : eta.fromOdoo
-                                                  ? "expected (from PO)"
+                                                  ? t("potr.etaNote.fromPo")
                                                   : eta.stopName
-                                                    ? `estimated, at ${eta.stopName.split(",")[0]} (transshipment)`
-                                                    : "estimated arrival"}
+                                                    ? t("potr.etaNote.stop", { stop: eta.stopName.split(",")[0] })
+                                                    : t("potr.etaNote.estimated")}
                                         </p>
                                         {telexByBl[group.blNumber] ? (
                                             <p className="mt-2 text-xs text-(--ink-soft)">
-                                                Telex released <span className="font-semibold text-(--ink)">{formatDate(telexByBl[group.blNumber])}</span>
+                                                {t("potr.telexReleased")} <span className="font-semibold text-(--ink)">{formatDate(telexByBl[group.blNumber])}</span>
                                             </p>
                                         ) : null}
                                     </div>
@@ -888,14 +900,14 @@ export default function PoTrackingPage() {
                                 {tracking ? (
                                     <div className="px-5 pb-4">
                                         <div className="flex items-center justify-between gap-3 text-sm font-medium">
-                                            <span>{tracking.origin?.name || "Origin"}</span>
+                                            <span>{tracking.origin?.name || t("potr.origin")}</span>
                                             <span className="h-px flex-1 bg-(--line)" />
-                                            <span>{tracking.destination?.name || "Destination"}</span>
+                                            <span>{tracking.destination?.name || t("potr.destination")}</span>
                                         </div>
                                         {finalDestinationOf(tracking) ? (
                                             <p className="mt-1.5 flex items-center justify-end gap-1.5 text-sm">
                                                 <MapPin className="h-4 w-4 text-(--brand)" aria-hidden="true" />
-                                                <span className="text-(--ink-soft)">Final destination</span>
+                                                <span className="text-(--ink-soft)">{t("potr.finalDestination")}</span>
                                                 <span className="font-semibold">{finalDestinationOf(tracking)}</span>
                                             </p>
                                         ) : null}
@@ -907,7 +919,7 @@ export default function PoTrackingPage() {
                                                             index <= stageIndex ? (stage === "waiting" ? "bg-slate-400" : "bg-(--brand)") : "bg-(--chip)"
                                                         }`}
                                                     />
-                                                    <p className={`mt-1 text-[11px] ${index === stageIndex ? "font-semibold" : "text-(--ink-soft)"}`}>{item.label}</p>
+                                                    <p className={`mt-1 text-[11px] ${index === stageIndex ? "font-semibold" : "text-(--ink-soft)"}`}>{t(item.label)}</p>
                                                 </div>
                                             ))}
                                         </div>
@@ -918,7 +930,7 @@ export default function PoTrackingPage() {
                                                 <span>
                                                     <span className="font-medium">{plainEvent(latest.description)}</span>
                                                     <span className="text-(--ink-soft)">
-                                                        {latest.location ? ` · ${latest.location}` : ""} · {timeAgo(latest.datetime) || formatDate(latest.datetime, true)}
+                                                        {latest.location ? ` · ${latest.location}` : ""} · {timeAgo(latest.datetime, t) || formatDate(latest.datetime, true)}
                                                     </span>
                                                 </span>
                                             </p>
@@ -926,7 +938,7 @@ export default function PoTrackingPage() {
                                     </div>
                                 ) : (
                                     <p className="px-5 pb-4 text-sm text-(--ink-soft)">
-                                        {received ? "Received in Odoo." : "Not tracked yet — press Track to get the latest position."}
+                                        {received ? t("potr.receivedInOdoo") : t("potr.notTrackedYetPress")}
                                     </p>
                                 )}
 
@@ -948,16 +960,16 @@ export default function PoTrackingPage() {
                                 {/* Footer */}
                                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-(--line) px-5 py-3">
                                     {pinned ? (
-                                        <span className="text-sm text-(--ink-soft)">Containers & history</span>
+                                        <span className="text-sm text-(--ink-soft)">{t("potr.containersHistory")}</span>
                                     ) : (
                                         <button type="button" onClick={() => toggle(group.blNumber)} className="inline-flex items-center gap-1.5 text-sm text-(--ink-soft)">
                                             <ChevronDown className={`h-4 w-4 transition ${isOpen ? "rotate-180" : ""}`} />
-                                            {isOpen ? "Hide details" : "Containers & history"}
+                                            {isOpen ? t("potr.hideDetails") : t("potr.containersHistory")}
                                         </button>
                                     )}
                                     <div className="flex items-center gap-3">
                                         <span className={`text-xs ${stale ? "text-amber-600" : "text-(--ink-soft)"}`}>
-                                            {tracking ? `Checked ${timeAgo(tracking.fetchedAt)}` : ""}
+                                            {tracking ? t("potr.checkedAgo", { ago: timeAgo(tracking.fetchedAt, t) }) : ""}
                                         </span>
                                         <button
                                             type="button"
@@ -965,7 +977,7 @@ export default function PoTrackingPage() {
                                             className="inline-flex items-center gap-2 rounded-xl border border-(--line) bg-white px-3 py-1.5 text-sm font-medium"
                                         >
                                             <Mail className="h-4 w-4" />
-                                            {telexByBl[group.blNumber] ? "Telex date" : "Telex release"}
+                                            {telexByBl[group.blNumber] ? t("potr.telexDate") : t("potr.telexRelease")}
                                         </button>
                                         {tracking?.origin?.name && tracking.destination?.name && (atPort || (stage !== "arrived" && stage !== "delivered")) ? (
                                             <button
@@ -974,7 +986,7 @@ export default function PoTrackingPage() {
                                                 className="inline-flex items-center gap-2 rounded-xl border border-(--line) bg-white px-3 py-1.5 text-sm font-medium"
                                             >
                                                 <MapIcon className="h-4 w-4" aria-hidden="true" />
-                                                Show on the Map
+                                                {t("potr.showOnTheMap")}
                                             </button>
                                         ) : null}
                                         {/* Delivered shipments stay updateable: a carrier can postpone or reopen one, and the new status then replaces the saved one. */}
@@ -986,7 +998,7 @@ export default function PoTrackingPage() {
                                                 className="inline-flex items-center gap-2 rounded-xl border border-(--line) bg-white px-3 py-1.5 text-sm font-medium disabled:opacity-60"
                                             >
                                                 <RefreshCw className={`h-4 w-4 ${isUpdating ? "animate-spin" : ""}`} />
-                                                {tracking ? "Update" : "Track"}
+                                                {tracking ? t("potr.update") : t("potr.track")}
                                             </button>
                                         )}
                                     </div>
@@ -1072,7 +1084,7 @@ export default function PoTrackingPage() {
             })
             .catch((error) => {
                 if (cancelled) return;
-                setSeaRouteError(error instanceof Error ? error.message : "Sea routing failed.");
+                setSeaRouteError(error instanceof Error ? error.message : t("potr.seaRoutingFailed"));
                 setSeaPaths((current) => {
                     const next = { ...current };
                     for (const id of missing.keys()) next[id] = null;
@@ -1082,7 +1094,7 @@ export default function PoTrackingPage() {
         return () => {
             cancelled = true;
         };
-    }, [view, resolvedCandidates, seaPaths]);
+    }, [view, resolvedCandidates, seaPaths, t]);
 
     const routesLoading = resolvedCandidates.some(({ routeKey }) => seaPaths[routeKey] === undefined);
     const portsLoading = mapCandidates.some(({ tracking }) => stopsOf(tracking).some((stop) => stop.name && !stop.at && portPoints[stop.name] === undefined));
@@ -1108,12 +1120,12 @@ export default function PoTrackingPage() {
 
             const legName = `${stops[where.legIndex]?.name ?? ""} → ${stops[where.legIndex + 1]?.name ?? ""}`;
             const positionNote = finished
-                ? "Arrived at the destination port."
+                ? t("potr.arrivedAtTheDestination")
                 : !where.exact
-                  ? "Rough estimate: some dates are missing, so progress is spread over the whole voyage."
+                  ? t("potr.roughEstimateSomeDates")
                   : where.atPort === "port"
-                    ? `Waiting at ${stops[where.legIndex]?.name ?? "port"} — leaves ${formatDate(stops[where.legIndex]?.depart)}.`
-                    : `Estimated from the saved schedule, sailing ${legName}.`;
+                    ? t("potr.waitingAt", { port: stops[where.legIndex]?.name ?? t("potr.portFallback"), date: formatDate(stops[where.legIndex]?.depart) })
+                    : t("potr.estimatedSailing", { leg: legName });
 
             shipments.push({
                 blNumber: group.blNumber,
@@ -1124,7 +1136,7 @@ export default function PoTrackingPage() {
                 origin: tracking.origin?.name ?? "",
                 destination: tracking.destination?.name ?? "",
                 stage,
-                etaText: etaChip(eta.days, stage).text,
+                etaText: etaChip(eta.days, stage, t, tn).text,
                 stops: stops.map((stop) => ({ name: stop.name, at: stop.at })),
                 legs,
                 at: where.at,
@@ -1133,7 +1145,7 @@ export default function PoTrackingPage() {
             });
         }
         return shipments;
-    }, [resolvedCandidates, seaPaths]);
+    }, [resolvedCandidates, seaPaths, t, tn]);
 
     const shownOnMap = useMemo(() => mapShipments.filter((item) => !hiddenBls.has(item.blNumber)), [mapShipments, hiddenBls]);
     const mapListRows = useMemo(() => {
@@ -1158,7 +1170,7 @@ export default function PoTrackingPage() {
         try {
             const mapBls = new Set(shownOnMap.map((item) => item.blNumber));
             const items = view === "map" ? visible.filter((item) => mapBls.has(item.group.blNumber)) : visible;
-            if (items.length === 0) throw new Error("There are no shipments to export.");
+            if (items.length === 0) throw new Error(t("potr.thereAreNoShipments"));
 
             // Brands for every exported PO (the page only loaded the ones on screen).
             const brands: Record<number, string[]> = { ...brandsByOrder };
@@ -1213,7 +1225,7 @@ export default function PoTrackingPage() {
             link.remove();
             URL.revokeObjectURL(url);
         } catch (error) {
-            setExportError(error instanceof Error ? error.message : "Export failed.");
+            setExportError(error instanceof Error ? error.message : t("potr.exportFailed"));
         } finally {
             setExporting(false);
         }
@@ -1262,17 +1274,17 @@ export default function PoTrackingPage() {
         <section>
             <div className="flex items-start justify-between gap-4">
                 <div>
-                    <h1 className="font-display text-3xl">PO Tracking</h1>
-                    <p className="mt-1 text-sm text-(--ink-soft)">Where your imported shipments are, and when they land.</p>
+                    <h1 className="font-display text-3xl">{t("potr.poTracking")}</h1>
+                    <p className="mt-1 text-sm text-(--ink-soft)">{t("potr.whereYourImportedShipments")}</p>
                 </div>
                 <Ship className="h-8 w-8 shrink-0 text-(--brand)" aria-hidden="true" />
             </div>
 
             {/* Headline numbers */}
             <div className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-3">
-                <Headline icon={<Ship className="h-5 w-5" />} label="On the way" value={counts.transit} tone="sky" />
-                <Headline icon={<CheckCircle2 className="h-5 w-5" />} label="Arrived" value={counts.arrived} tone="emerald" />
-                <Headline icon={<Package className="h-5 w-5" />} label="Not tracked yet" value={counts.untracked} tone="slate" />
+                <Headline icon={<Ship className="h-5 w-5" />} label={t("potr.onTheWay")} value={counts.transit} tone="sky" />
+                <Headline icon={<CheckCircle2 className="h-5 w-5" />} label={t("potr.arrived")} value={counts.arrived} tone="emerald" />
+                <Headline icon={<Package className="h-5 w-5" />} label={t("potr.notTrackedYet")} value={counts.untracked} tone="slate" />
             </div>
 
             {/* Controls */}
@@ -1294,7 +1306,7 @@ export default function PoTrackingPage() {
             </div>
 
             <label className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-                    <span className="text-(--ink-soft)">Order by</span>
+                    <span className="text-(--ink-soft)">{t("potr.orderBy")}</span>
                     <select
                         value={shipmentSort}
                         onChange={(event) => setShipmentSort(event.target.value as ShipmentSort)}
@@ -1302,7 +1314,7 @@ export default function PoTrackingPage() {
                     >
                         {SHIPMENT_SORTS.filter((option) => canSeeVendor || option.key !== "vendor").map((option) => (
                             <option key={option.key} value={option.key}>
-                                {option.label}
+                                {t(option.label)}
                             </option>
                         ))}
                     </select>
@@ -1310,16 +1322,16 @@ export default function PoTrackingPage() {
 
             <div className="mt-3 flex flex-wrap items-center gap-3 rounded-2xl border border-(--line) bg-(--card) p-3">
                 <div className="relative min-w-[14rem] flex-1">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)" />
+                    <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)" />
                     <input
                         value={search}
                         onChange={(event) => setSearch(event.target.value)}
-                        placeholder={canSeeVendor ? "Search PO, vendor, brand, B/L, container, seal, destination, final destination or deliver to" : "Search PO, brand, B/L, container, seal, destination, final destination or deliver to"}
-                        className="w-full rounded-xl border border-(--line) bg-white py-2 pl-9 pr-3 text-sm"
+                        placeholder={canSeeVendor ? t("potr.searchPoVendorBrand") : t("potr.searchPoBrandB")}
+                        className="w-full rounded-xl border border-(--line) bg-white py-2 ps-9 pe-3 text-sm"
                     />
                 </div>
 
-                <div className="inline-flex overflow-hidden rounded-xl border border-(--line) bg-white" role="group" aria-label="View">
+                <div className="inline-flex overflow-hidden rounded-xl border border-(--line) bg-white" role="group" aria-label={t("potr.view")}>
                     <button
                         type="button"
                         onClick={() => setView("list")}
@@ -1327,27 +1339,27 @@ export default function PoTrackingPage() {
                         className={`inline-flex items-center gap-1.5 px-3 py-2 text-sm ${view === "list" ? "bg-(--chip) font-medium text-(--brand)" : "text-(--ink-soft)"}`}
                     >
                         <List className="h-4 w-4" aria-hidden="true" />
-                        List view
+                        {t("potr.listView")}
                     </button>
                     <button
                         type="button"
                         onClick={() => setView("map")}
                         aria-pressed={view === "map"}
-                        className={`inline-flex items-center gap-1.5 border-l border-(--line) px-3 py-2 text-sm ${view === "map" ? "bg-(--chip) font-medium text-(--brand)" : "text-(--ink-soft)"}`}
+                        className={`inline-flex items-center gap-1.5 border-s border-(--line) px-3 py-2 text-sm ${view === "map" ? "bg-(--chip) font-medium text-(--brand)" : "text-(--ink-soft)"}`}
                     >
                         <MapIcon className="h-4 w-4" aria-hidden="true" />
-                        Map view
+                        {t("potr.mapView")}
                     </button>
                 </div>
 
                 {confirmBulk ? (
                     <div className="flex items-center gap-2 rounded-xl bg-amber-50 px-3 py-1.5 text-sm text-amber-800">
-                        This uses {bulkTargets.length} request{bulkTargets.length === 1 ? "" : "s"}.
+                        {tn("potr.bulkRequests", bulkTargets.length)}
                         <button type="button" onClick={() => void updateAll()} className="rounded-lg bg-(--brand) px-3 py-1 font-medium text-white">
-                            Go
+                            {t("potr.go")}
                         </button>
                         <button type="button" onClick={() => setConfirmBulk(false)} className="px-2 py-1">
-                            Cancel
+                            {t("potr.cancel")}
                         </button>
                     </div>
                 ) : (
@@ -1358,7 +1370,7 @@ export default function PoTrackingPage() {
                         className="inline-flex items-center gap-2 rounded-xl bg-(--brand) px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
                     >
                         <RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} />
-                        {busy ? `Updating ${bulkProgress.done} of ${bulkProgress.total}` : `${selectionActive ? "Update selected" : "Update all"} (${bulkTargets.length})`}
+                        {busy ? t("potr.updatingProgress", { done: bulkProgress.done, total: bulkProgress.total }) : `${selectionActive ? t("potr.updateSelected") : t("potr.updateAll")} (${bulkTargets.length})`}
                     </button>
                 )}
 
@@ -1367,10 +1379,10 @@ export default function PoTrackingPage() {
                     onClick={() => void exportToExcel()}
                     disabled={exporting || (view === "map" ? shownOnMap.length === 0 : visible.length === 0)}
                     className="inline-flex items-center gap-2 rounded-xl border border-(--line) bg-white px-4 py-2 text-sm font-medium text-(--ink) disabled:opacity-60"
-                    title={view === "map" ? "Export the shipments ticked on the map" : "Export every shipment in the current filter"}
+                    title={view === "map" ? t("potr.exportTheShipmentsTicked") : t("potr.exportEveryShipmentIn")}
                 >
                     <Download className={`h-4 w-4 ${exporting ? "animate-pulse" : ""}`} />
-                    {exporting ? "Preparing..." : "Export to Excel"}
+                    {exporting ? t("potr.preparing") : t("potr.exportToExcel")}
                 </button>
             </div>
             {exportError ? <p className="mt-2 text-sm text-red-600">{exportError}</p> : null}
@@ -1381,12 +1393,12 @@ export default function PoTrackingPage() {
             {ordersLoading ? (
                 <p className="mt-6 flex items-center gap-2 text-sm text-(--ink-soft)" role="status">
                     <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    {orders.length === 0 ? "Loading purchase orders from Odoo..." : "Refreshing the list from Odoo..."}
+                    {orders.length === 0 ? t("potr.loadingPurchaseOrdersFrom") : t("potr.refreshingTheListFrom")}
                 </p>
             ) : null}
             {!ordersLoading && !ordersError && visible.length === 0 ? (
                 <p className="mt-6 rounded-2xl border border-dashed border-(--line) px-4 py-10 text-center text-sm text-(--ink-soft)">
-                    Nothing to show for this view.
+                    {t("potr.nothingToShowFor")}
                 </p>
             ) : null}
 
@@ -1397,9 +1409,9 @@ export default function PoTrackingPage() {
                     <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-1">
                         <p className="flex items-center gap-2 text-sm font-semibold">
                             <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-                            Tracking result · {resultItem.group.orders.map((order) => order.name).join(" · ")}
+                            {t("potr.trackingResult", { orders: resultItem.group.orders.map((order) => order.name).join(" · ") })}
                             <span className="font-normal text-(--ink-soft)">
-                                — now listed under {!resultItem.atPort && (resultItem.stage === "arrived" || resultItem.stage === "delivered") ? "Arrived" : "On the way"}
+                                {t("potr.nowListedUnder", { group: !resultItem.atPort && (resultItem.stage === "arrived" || resultItem.stage === "delivered") ? t("potr.arrived") : t("potr.onTheWay") })}
                             </span>
                         </p>
                         <div className="flex items-center gap-2">
@@ -1408,10 +1420,10 @@ export default function PoTrackingPage() {
                                 onClick={() => showInList(resultItem)}
                                 className="rounded-lg border border-(--line) bg-white px-3 py-1 text-sm"
                             >
-                                Show in list
+                                {t("potr.showInList")}
                             </button>
                             <button type="button" onClick={() => setResultBl(null)} className="rounded-lg px-2 py-1 text-sm text-(--ink-soft)">
-                                Dismiss
+                                {t("potr.dismiss")}
                             </button>
                         </div>
                     </div>
@@ -1424,11 +1436,10 @@ export default function PoTrackingPage() {
                 <div className="mt-5">
                     {seaRouteError ? (
                         <p className="mb-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                            Sea routing is unavailable ({seaRouteError}), so routes are drawn as rough straight lines and may cross land.
-                            If you just updated the app, restart the server.
+                            {t("potr.seaRoutingDown", { error: seaRouteError })}
                         </p>
                     ) : null}
-                    {routesLoading || portsLoading ? <p className="mb-2 text-xs text-(--ink-soft)">Plotting routes...</p> : null}
+                    {routesLoading || portsLoading ? <p className="mb-2 text-xs text-(--ink-soft)">{t("potr.plottingRoutes")}</p> : null}
                     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_21rem]">
                         <ShipmentMap
                             shipments={routesLoading || portsLoading ? [] : shownOnMap}
@@ -1440,35 +1451,35 @@ export default function PoTrackingPage() {
                             }}
                         />
 
-                        <aside className="flex h-[34rem] flex-col overflow-hidden rounded-2xl border border-(--line) bg-(--card)" aria-label="Shipments on the map">
+                        <aside className="flex h-[34rem] flex-col overflow-hidden rounded-2xl border border-(--line) bg-(--card)" aria-label={t("potr.shipmentsOnTheMap")}>
                             <div className="border-b border-(--line) p-3">
                                 <div className="flex items-center justify-between gap-2">
                                     <p className="text-sm font-semibold">
-                                        Shipments <span className="font-normal text-(--ink-soft)">· {shownOnMap.length} of {mapShipments.length} on map</span>
+                                        {t("potr.shipments")} <span className="font-normal text-(--ink-soft)">{t("potr.shipmentsCount", { shown: shownOnMap.length, total: mapShipments.length })}</span>
                                     </p>
                                 </div>
                                 <div className="relative mt-2">
-                                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-(--ink-soft)" />
+                                    <Search className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-(--ink-soft)" />
                                     <input
                                         value={mapListSearch}
                                         onChange={(event) => setMapListSearch(event.target.value)}
-                                        placeholder={canSeeVendor ? "Filter by PO, B/L, vendor, port" : "Filter by PO, B/L, port"}
-                                        className="w-full rounded-lg border border-(--line) bg-white py-1.5 pl-8 pr-2 text-xs"
+                                        placeholder={canSeeVendor ? t("potr.filterByPoB") : t("potr.filterByPoB2")}
+                                        className="w-full rounded-lg border border-(--line) bg-white py-1.5 ps-8 pe-2 text-xs"
                                     />
                                 </div>
                                 <div className="mt-2 flex gap-2 text-xs">
                                     <button type="button" onClick={() => setMapListVisibility(mapListRows, true)} className="rounded-lg border border-(--line) bg-white px-2.5 py-1 font-medium">
-                                        Show all
+                                        {t("potr.showAll")}
                                     </button>
                                     <button type="button" onClick={() => setMapListVisibility(mapListRows, false)} className="rounded-lg border border-(--line) bg-white px-2.5 py-1 font-medium">
-                                        Hide all
+                                        {t("potr.hideAll")}
                                     </button>
                                 </div>
                             </div>
 
                             <ul className="flex-1 divide-y divide-(--line) overflow-y-auto">
                                 {mapListRows.length === 0 ? (
-                                    <li className="p-4 text-center text-xs text-(--ink-soft)">No shipments match.</li>
+                                    <li className="p-4 text-center text-xs text-(--ink-soft)">{t("potr.noShipmentsMatch")}</li>
                                 ) : (
                                     mapListRows.map((item) => {
                                         const onMap = !hiddenBls.has(item.blNumber);
@@ -1479,15 +1490,15 @@ export default function PoTrackingPage() {
                                                     checked={onMap}
                                                     onChange={() => toggleOnMap(item.blNumber)}
                                                     className="mt-1 h-4 w-4 shrink-0"
-                                                    aria-label={`Show ${item.title} on the map`}
+                                                    aria-label={t("potr.showOnMapAria", { title: item.title })}
                                                 />
                                                 <div className="min-w-0 flex-1">
                                                     <button
                                                         type="button"
                                                         disabled={!onMap}
                                                         onClick={() => setMapFocus((current) => ({ blNumber: item.blNumber, n: (current?.n ?? 0) + 1 }))}
-                                                        className="block w-full text-left disabled:cursor-default"
-                                                        title={onMap ? "Zoom to this shipment" : "Tick it to show it on the map"}
+                                                        className="block w-full text-start disabled:cursor-default"
+                                                        title={onMap ? t("potr.zoomToThisShipment") : t("potr.tickItToShow")}
                                                     >
                                                         <span className="block truncate text-sm font-semibold">{item.title}</span>
                                                         {canSeeVendor ? <span className="block truncate text-xs text-(--ink-soft)">{item.vendor}</span> : null}
@@ -1507,9 +1518,9 @@ export default function PoTrackingPage() {
                                                         setMapFocus((current) => ({ blNumber: item.blNumber, n: (current?.n ?? 0) + 1 }));
                                                     }}
                                                     className="shrink-0 rounded-md border border-(--line) px-1.5 py-0.5 text-[11px] text-(--ink-soft) hover:text-(--brand)"
-                                                    title="Show only this shipment"
+                                                    title={t("potr.showOnlyThisShipment")}
                                                 >
-                                                    Only
+                                                    {t("potr.only")}
                                                 </button>
                                             </li>
                                         );
@@ -1519,30 +1530,25 @@ export default function PoTrackingPage() {
                         </aside>
                     </div>
                     <p className="mt-2 text-xs text-(--ink-soft)">
-                        Estimated from the schedule already saved for each shipment (departure, transshipment and arrival dates) along real sea
-                        lanes — nothing is requested from the tracking service, and these aren&rsquo;t live vessel positions. Click a ship for its
-                        details and a VesselFinder link.
+                        {t("potr.mapFootnote")}
                     </p>
                     {!routesLoading && !portsLoading && visible.length - mapShipments.length > 0 ? (
                         <p className="mt-1 text-xs text-(--ink-soft)">
-                            Not on the map: {visible.length - mapCandidates.length} not tracked yet (no saved ports — press Update on them) and{" "}
-                            {mapCandidates.length - mapShipments.length} tracked but with a port that couldn&rsquo;t be located.
+                            {t("potr.notOnMap", { untracked: visible.length - mapCandidates.length, unlocated: mapCandidates.length - mapShipments.length })}
                         </p>
                     ) : null}
                     {unknownPorts.length > 0 ? (
                         <p className="mt-1 text-xs text-amber-700">
-                            Couldn&rsquo;t locate: {unknownPorts.slice(0, 12).join(" · ")}
-                            {unknownPorts.length > 12 ? ` · +${unknownPorts.length - 12} more` : ""}
+                            {t("potr.couldntLocate", { ports: unknownPorts.slice(0, 12).join(" · ") })}
+                            {unknownPorts.length > 12 ? t("potr.nMore", { count: unknownPorts.length - 12 }) : ""}
                         </p>
                     ) : null}
                 </div>
             ) : (
                 <div className="mt-5">
                     {pageCount > 1 ? (
-                        <nav className="mt-5 flex flex-wrap items-center justify-between gap-3" aria-label="Pages">
-                            <p className="text-sm text-(--ink-soft)">
-                                Showing {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, visible.length)} of {visible.length} shipments
-                            </p>
+                        <nav className="mt-5 flex flex-wrap items-center justify-between gap-3" aria-label={t("potr.pages")}>
+                            <p className="text-sm text-(--ink-soft)">{t("rx.potrackingpagetsx1551", { p1: (currentPage - 1) * PAGE_SIZE + 1, p2: Math.min(currentPage * PAGE_SIZE, visible.length), p3: visible.length })}</p>
                             <div className="flex items-center gap-1">
                                 <button
                                     type="button"
@@ -1551,7 +1557,7 @@ export default function PoTrackingPage() {
                                     className="inline-flex items-center gap-1 rounded-lg border border-(--line) bg-white px-2.5 py-1.5 text-sm disabled:opacity-50"
                                 >
                                     <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-                                    Prev
+                                    {t("potr.prev")}
                                 </button>
                                 {Array.from({ length: pageCount }, (_, index) => index + 1)
                                     .filter((number) => number === 1 || number === pageCount || Math.abs(number - currentPage) <= 1)
@@ -1576,7 +1582,7 @@ export default function PoTrackingPage() {
                                     disabled={currentPage >= pageCount}
                                     className="inline-flex items-center gap-1 rounded-lg border border-(--line) bg-white px-2.5 py-1.5 text-sm disabled:opacity-50"
                                 >
-                                    Next
+                                    {t("potr.next")}
                                     <ChevronRight className="h-4 w-4" aria-hidden="true" />
                                 </button>
                             </div>
@@ -1598,27 +1604,27 @@ export default function PoTrackingPage() {
                         }}
                         className="w-full max-w-sm rounded-2xl border border-(--line) bg-white p-5 shadow-xl"
                     >
-                        <h2 className="font-display text-lg">Update password</h2>
-                        <p className="mt-1 text-sm text-(--ink-soft)">Updating tracking uses API requests, so it is protected. Ask an administrator for the password.</p>
+                        <h2 className="font-display text-lg">{t("potr.updatePassword")}</h2>
+                        <p className="mt-1 text-sm text-(--ink-soft)">{t("potr.updatingTrackingUsesApi")}</p>
                         <input
                             type="password"
                             autoFocus
                             value={passwordInput}
                             onChange={(event) => setPasswordInput(event.target.value)}
-                            placeholder="Password"
+                            placeholder={t("potr.password")}
                             className="mt-4 w-full rounded-xl border border-(--line) bg-white px-4 py-2.5 text-sm"
                         />
                         {passwordPrompt.error ? <p className="mt-2 text-sm text-red-600">{passwordPrompt.error}</p> : null}
                         <div className="mt-4 flex justify-end gap-2">
                             <button type="button" onClick={cancelPassword} className="rounded-xl px-3 py-2 text-sm">
-                                Cancel
+                                {t("potr.cancel")}
                             </button>
                             <button
                                 type="submit"
                                 disabled={!passwordInput || passwordPrompt.checking}
                                 className="rounded-xl bg-(--brand) px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
                             >
-                                {passwordPrompt.checking ? "Checking..." : "Continue"}
+                                {passwordPrompt.checking ? t("potr.checking") : t("potr.continue")}
                             </button>
                         </div>
                     </form>
@@ -1635,7 +1641,7 @@ export default function PoTrackingPage() {
                         }}
                         className="w-full max-w-sm rounded-2xl border border-(--line) bg-white p-5 shadow-xl"
                     >
-                        <h2 className="font-display text-lg">Telex Release date</h2>
+                        <h2 className="font-display text-lg">{t("potr.telexReleaseDate")}</h2>
                         <p className="mt-1 text-sm text-(--ink-soft)">B/L {telexModal.blNumber}</p>
                         <input
                             type="date"
@@ -1648,17 +1654,17 @@ export default function PoTrackingPage() {
                         <div className="mt-4 flex items-center justify-between gap-2">
                             {telexByBl[telexModal.blNumber] ? (
                                 <button type="button" onClick={() => void submitTelex(true)} disabled={telexModal.saving} className="rounded-xl px-3 py-2 text-sm text-red-600 disabled:opacity-60">
-                                    Remove
+                                    {t("potr.remove")}
                                 </button>
                             ) : (
                                 <span />
                             )}
                             <div className="flex gap-2">
                                 <button type="button" onClick={() => setTelexModal(null)} className="rounded-xl px-3 py-2 text-sm">
-                                    Cancel
+                                    {t("potr.cancel")}
                                 </button>
                                 <button type="submit" disabled={telexModal.saving} className="rounded-xl bg-(--brand) px-4 py-2 text-sm font-medium text-white disabled:opacity-60">
-                                    {telexModal.saving ? "Saving..." : "Save"}
+                                    {telexModal.saving ? t("potr.saving") : t("potr.save")}
                                 </button>
                             </div>
                         </div>
@@ -1668,34 +1674,34 @@ export default function PoTrackingPage() {
 
             {poModal ? (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm" onMouseDown={(event) => event.target === event.currentTarget && setPoModal(null)}>
-                    <div role="dialog" aria-modal="true" aria-label={`Purchase order ${poModal.name}`} className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-(--line) bg-(--card) shadow-2xl">
+                    <div role="dialog" aria-modal="true" aria-label={t("potr.poDialog", { name: poModal.name })} className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-(--line) bg-(--card) shadow-2xl">
                         <div className="flex items-start justify-between gap-3 border-b border-(--line) px-5 py-4">
                             <div>
                                 <h2 className="font-display text-xl">{poModal.name}</h2>
                                 {poModal.data && canSeeVendor ? <p className="text-sm text-(--ink-soft)">{poModal.data.vendorName}</p> : null}
                             </div>
-                            <button type="button" onClick={() => setPoModal(null)} className="rounded-full border border-(--line) bg-white px-3 py-1 text-sm" aria-label="Close">
-                                Close
+                            <button type="button" onClick={() => setPoModal(null)} className="rounded-full border border-(--line) bg-white px-3 py-1 text-sm" aria-label={t("potr.close")}>
+                                {t("potr.close")}
                             </button>
                         </div>
                         <div className="overflow-y-auto p-5">
                             {poModal.loading ? (
-                                <p className="py-10 text-center text-sm text-(--ink-soft)">Loading purchase order...</p>
+                                <p className="py-10 text-center text-sm text-(--ink-soft)">{t("potr.loadingPurchaseOrder")}</p>
                             ) : poModal.error ? (
                                 <p className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{poModal.error}</p>
                             ) : poModal.data ? (
                                 (() => {
                                     const po = poModal.data;
-                                    const money = (value: number) => `${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${po.currencyCode ? ` ${po.currencyCode}` : ""}`;
-                                    const qty = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+                                    const money = (value: number) => `${fmtNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${po.currencyCode ? ` ${po.currencyCode}` : ""}`;
+                                    const qty = (value: number) => fmtNumber(value, { maximumFractionDigits: 2 });
                                     const facts: Array<[string, string]> = [
-                                        ["Status", po.state.replace(/^./, (char) => char.toUpperCase())],
-                                        ["Vendor ref", po.vendorRef || "—"],
-                                        ["Company", po.companyName || "—"],
-                                        ["Currency", po.currencyCode || "—"],
-                                        ["Order date", formatDate(po.orderDate)],
-                                        ["Expected arrival", formatDate(po.expectedArrival)],
-                                        ["Source document", po.sourceDocument || "—"],
+                                        [t("potr.fact.status"), po.state.replace(/^./, (char) => char.toUpperCase())],
+                                        [t("potr.fact.vendorRef"), po.vendorRef || "—"],
+                                        [t("potr.fact.company"), po.companyName || "—"],
+                                        [t("potr.fact.currency"), po.currencyCode || "—"],
+                                        [t("potr.fact.orderDate"), formatDate(po.orderDate)],
+                                        [t("potr.fact.expectedArrival"), formatDate(po.expectedArrival)],
+                                        [t("potr.fact.sourceDocument"), po.sourceDocument || "—"],
                                     ];
                                     return (
                                         <div className="space-y-5">
@@ -1710,38 +1716,38 @@ export default function PoTrackingPage() {
                                             {po.notes ? <p className="rounded-xl border border-(--line) bg-white px-3 py-2 text-sm text-(--ink-soft)">{po.notes}</p> : null}
                                             <div className="overflow-x-auto rounded-xl border border-(--line)">
                                                 <table className="w-full min-w-[640px] border-collapse text-sm">
-                                                    <thead className="bg-(--chip) text-left text-xs uppercase tracking-wide text-(--ink-soft)">
+                                                    <thead className="bg-(--chip) text-start text-xs uppercase tracking-wide text-(--ink-soft)">
                                                         <tr>
-                                                            <th className="px-3 py-2">Product</th>
-                                                            <th className="px-3 py-2 text-right">Ordered</th>
-                                                            <th className="px-3 py-2 text-right">Received</th>
-                                                            {canSeePrices ? <th className="px-3 py-2 text-right">Unit price{po.currencyCode ? ` (${po.currencyCode})` : ""}</th> : null}
-                                                            {canSeePrices ? <th className="px-3 py-2 text-right">Subtotal{po.currencyCode ? ` (${po.currencyCode})` : ""}</th> : null}
+                                                            <th className="px-3 py-2">{t("potr.product")}</th>
+                                                            <th className="px-3 py-2 text-end">{t("potr.ordered")}</th>
+                                                            <th className="px-3 py-2 text-end">{t("potr.received")}</th>
+                                                            {canSeePrices ? <th className="px-3 py-2 text-end">{po.currencyCode ? t("potr.withCurrency", { label: t("potr.unitPrice"), currency: po.currencyCode }) : t("potr.unitPrice")}</th> : null}
+                                                            {canSeePrices ? <th className="px-3 py-2 text-end">{po.currencyCode ? t("potr.withCurrency", { label: t("potr.subtotal"), currency: po.currencyCode }) : t("potr.subtotal")}</th> : null}
                                                         </tr>
                                                     </thead>
                                                     <tbody>
                                                         {po.lines.length === 0 ? (
                                                             <tr>
-                                                                <td colSpan={canSeePrices ? 5 : 3} className="px-3 py-6 text-center text-(--ink-soft)">This order has no product lines.</td>
+                                                                <td colSpan={canSeePrices ? 5 : 3} className="px-3 py-6 text-center text-(--ink-soft)">{t("potr.thisOrderHasNo")}</td>
                                                             </tr>
                                                         ) : (
                                                             po.lines.map((line) => (
                                                                 <tr key={line.id} className="border-t border-(--line)">
                                                                     <td className="px-3 py-2 font-medium">{line.productName || line.description}</td>
-                                                                    <td className="whitespace-nowrap px-3 py-2 text-right">{qty(line.quantity)} {line.uom}</td>
-                                                                    <td className={`whitespace-nowrap px-3 py-2 text-right ${line.received >= line.quantity ? "text-emerald-700" : line.received > 0 ? "text-amber-700" : "text-(--ink-soft)"}`}>{qty(line.received)}</td>
-                                                                    {canSeePrices ? <td className="whitespace-nowrap px-3 py-2 text-right">{line.unitPrice.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td> : null}
-                                                                    {canSeePrices ? <td className="whitespace-nowrap px-3 py-2 text-right font-medium">{line.subtotal.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td> : null}
+                                                                    <td className="whitespace-nowrap px-3 py-2 text-end">{qty(line.quantity)} {line.uom}</td>
+                                                                    <td className={`whitespace-nowrap px-3 py-2 text-end ${line.received >= line.quantity ? "text-emerald-700" : line.received > 0 ? "text-amber-700" : "text-(--ink-soft)"}`}>{qty(line.received)}</td>
+                                                                    {canSeePrices ? <td className="whitespace-nowrap px-3 py-2 text-end">{fmtNumber(line.unitPrice, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td> : null}
+                                                                    {canSeePrices ? <td className="whitespace-nowrap px-3 py-2 text-end font-medium">{fmtNumber(line.subtotal, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td> : null}
                                                                 </tr>
                                                             ))
                                                         )}
                                                     </tbody>
                                                 </table>
                                             </div>
-                                            {canSeePrices ? <dl className="ml-auto w-full max-w-xs space-y-1 text-sm">
-                                                <div className="flex justify-between"><dt className="text-(--ink-soft)">Untaxed</dt><dd>{money(po.amountUntaxed)}</dd></div>
-                                                <div className="flex justify-between"><dt className="text-(--ink-soft)">Tax</dt><dd>{money(po.amountTax)}</dd></div>
-                                                <div className="flex justify-between border-t border-(--line) pt-1 text-base font-semibold"><dt>Total</dt><dd>{money(po.amountTotal)}</dd></div>
+                                            {canSeePrices ? <dl className="ms-auto w-full max-w-xs space-y-1 text-sm">
+                                                <div className="flex justify-between"><dt className="text-(--ink-soft)">{t("potr.untaxed")}</dt><dd>{money(po.amountUntaxed)}</dd></div>
+                                                <div className="flex justify-between"><dt className="text-(--ink-soft)">{t("potr.tax")}</dt><dd>{money(po.amountTax)}</dd></div>
+                                                <div className="flex justify-between border-t border-(--line) pt-1 text-base font-semibold"><dt>{t("potr.total")}</dt><dd>{money(po.amountTotal)}</dd></div>
                                             </dl> : null}
                                         </div>
                                     );
@@ -1756,6 +1762,7 @@ export default function PoTrackingPage() {
 }
 
 function Details({ group, tracking }: { group: BlGroup; tracking: ShipmentTracking | undefined }) {
+    const { t } = useI18n();
     const [eventsFor, setEventsFor] = useState<string | null>(null);
     const activeNumber = eventsFor ?? tracking?.containers[0]?.number ?? null;
     const activeContainer = tracking?.containers.find((container) => container.number === activeNumber);
@@ -1765,10 +1772,10 @@ function Details({ group, tracking }: { group: BlGroup; tracking: ShipmentTracki
             <div className="overflow-x-auto">
                 <table className="w-full min-w-[34rem] text-sm">
                     <thead>
-                        <tr className="text-left text-xs text-(--ink-soft)">
-                            <th className="pb-2 pr-3 font-medium">Container</th>
-                            <th className="pb-2 pr-3 font-medium">Seal</th>
-                            <th className="pb-2 font-medium">Last update</th>
+                        <tr className="text-start text-xs text-(--ink-soft)">
+                            <th className="pb-2 pe-3 font-medium">{t("potr.container")}</th>
+                            <th className="pb-2 pe-3 font-medium">{t("potr.seal")}</th>
+                            <th className="pb-2 font-medium">{t("potr.lastUpdate")}</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -1776,8 +1783,8 @@ function Details({ group, tracking }: { group: BlGroup; tracking: ShipmentTracki
                             const live = tracking?.containers.find((entry) => entry.number.toUpperCase() === container.containerNo);
                             return (
                                 <tr key={`${container.orderName}-${container.containerNo}`} className="border-t border-(--line) align-top">
-                                    <td className="py-2 pr-3 font-medium">{container.containerNo || "(not listed)"}</td>
-                                    <td className="py-2 pr-3 text-(--ink-soft)">{container.sealNo || "—"}</td>
+                                    <td className="py-2 pe-3 font-medium">{container.containerNo || t("potr.notListed")}</td>
+                                    <td className="py-2 pe-3 text-(--ink-soft)">{container.sealNo || "—"}</td>
                                                                         <td className="py-2">
                                         {live?.lastEvent ? (
                                             <>
@@ -1785,7 +1792,7 @@ function Details({ group, tracking }: { group: BlGroup; tracking: ShipmentTracki
                                                 <span className="block text-xs text-(--ink-soft)">
                                                     {live.lastEvent.location ? `${live.lastEvent.location} · ` : ""}
                                                     {formatDate(live.lastEvent.datetime, true)}
-                                                    {live.lastEvent.isActual ? "" : " (expected)"}
+                                                    {live.lastEvent.isActual ? "" : t("potr.expectedParen")}
                                                 </span>
                                             </>
                                         ) : (
@@ -1801,13 +1808,13 @@ function Details({ group, tracking }: { group: BlGroup; tracking: ShipmentTracki
 
             <p className="text-xs text-(--ink-soft)">
                 B/L {group.blNumber}
-                {tracking?.transshipments.length ? ` · via ${tracking.transshipments.map((stop) => stop.name).join(", ")}` : ""}
+                {tracking?.transshipments.length ? t("potr.via", { stops: tracking.transshipments.map((stop) => stop.name).join(", ") }) : ""}
             </p>
 
             {activeContainer ? (
                 <div>
                     <div className="flex flex-wrap items-center gap-2">
-                        <p className="text-sm font-medium">History for</p>
+                        <p className="text-sm font-medium">{t("potr.historyFor")}</p>
                         {tracking!.containers.map((container) => (
                             <button
                                 key={container.number}
@@ -1821,7 +1828,7 @@ function Details({ group, tracking }: { group: BlGroup; tracking: ShipmentTracki
                             </button>
                         ))}
                     </div>
-                    <ol className="mt-3 space-y-3 border-l-2 border-(--line) pl-4">
+                    <ol className="mt-3 space-y-3 border-s-2 border-(--line) ps-4">
                         {activeContainer.events.map((event, index) => (
                             <li key={`${event.datetime}-${index}`} className="relative text-sm">
                                 <span
@@ -1831,7 +1838,7 @@ function Details({ group, tracking }: { group: BlGroup; tracking: ShipmentTracki
                                 <p className="text-xs text-(--ink-soft)">
                                     {event.location ? `${event.location} · ` : ""}
                                     {formatDate(event.datetime, true)}
-                                    {event.isActual ? "" : " · expected"}
+                                    {event.isActual ? "" : t("potr.expectedDot")}
                                 </p>
                             </li>
                         ))}
@@ -1851,6 +1858,7 @@ function CarrierPicker({
     disabled: boolean;
     onTrack: (code: string) => void;
 }) {
+    const { t } = useI18n();
     const [text, setText] = useState("");
     const match = carriers.find((carrier) => carrier.name.toLowerCase() === text.trim().toLowerCase());
     const listId = useId();
@@ -1861,7 +1869,7 @@ function CarrierPicker({
                 list={listId}
                 value={text}
                 onChange={(event) => setText(event.target.value)}
-                placeholder={carriers.length ? "Type the shipping line (e.g. Evergreen)" : "Loading shipping lines..."}
+                placeholder={carriers.length ? t("potr.typeTheShippingLine") : t("potr.loadingShippingLines")}
                 className="min-w-[14rem] flex-1 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-sm"
             />
             <datalist id={listId}>
@@ -1875,7 +1883,7 @@ function CarrierPicker({
                 onClick={() => match && onTrack(match.code)}
                 className="rounded-lg bg-(--brand) px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
             >
-                Track with this line
+                {t("potr.trackWithThisLine")}
             </button>
         </div>
     );

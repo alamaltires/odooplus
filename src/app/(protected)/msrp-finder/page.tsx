@@ -6,6 +6,7 @@ import { addMsrpRetailer, getMsrpRetailers, removeMsrpRetailer, searchProductCat
 import { checkMarketPrices, type MarketProductResult } from "@/lib/market-price";
 import { ExtensionState, fetchViaExtension, getExtensionState } from "@/lib/msrp-extension";
 import { MsrpBulk, useBulkRunning } from "@/components/msrp-bulk";
+import { useI18n } from "@/lib/i18n/provider";
 
 type CatalogProduct = Awaited<ReturnType<typeof searchProductCatalog>>["products"][number];
 
@@ -35,6 +36,7 @@ function odooPrice(product: CatalogProduct, pricelistName: string): number | nul
 
 /** Two tabs: the original single/small price check (unchanged) and the new bulk search. Both stay mounted so nothing is lost when switching. */
 export default function MsrpFinderTabs() {
+    const { t } = useI18n();
     const [tab, setTab] = useState<"check" | "bulk">("check");
     // The bulk tab loads its own data (jobs, retailers, extension check), so it is only created the first time it is opened.
     const [bulkOpened, setBulkOpened] = useState(false);
@@ -42,13 +44,13 @@ export default function MsrpFinderTabs() {
         <div>
             <div role="tablist" className="mb-5 inline-flex rounded-xl border border-(--line) bg-white p-1 text-sm">
                 <button type="button" role="tab" aria-selected={tab === "check"} onClick={() => setTab("check")} className={`rounded-lg px-4 py-1.5 font-medium ${tab === "check" ? "bg-(--brand) text-white" : "text-(--ink-soft)"}`}>
-                    Price check
+                    {t("msrpf.priceCheck")}
                 </button>
                 <button type="button" role="tab" aria-selected={tab === "bulk"} onClick={() => {
                         setBulkOpened(true);
                         setTab("bulk");
                     }} className={`inline-flex items-center gap-2 rounded-lg px-4 py-1.5 font-medium ${tab === "bulk" ? "bg-(--brand) text-white" : "text-(--ink-soft)"}`}>
-                    Bulk search
+                    {t("msrpf.bulkSearch")}
                     <BulkProgressBadge />
                 </button>
             </div>
@@ -58,8 +60,8 @@ export default function MsrpFinderTabs() {
             <div hidden={tab !== "bulk"}>
                 <section>
                     <div className="mb-5">
-                        <h1 className="font-display text-3xl">Bulk search</h1>
-                        <p className="mt-1 text-sm text-(--ink-soft)">Compare a whole list of products, from an Excel file or from our own product filters, against UAE retailers.</p>
+                        <h1 className="font-display text-3xl">{t("msrpf.bulkSearch")}</h1>
+                        <p className="mt-1 text-sm text-(--ink-soft)">{t("msrpf.compareAWholeList")}</p>
                     </div>
                     {bulkOpened ? <MsrpBulk /> : null}
                 </section>
@@ -81,6 +83,7 @@ function BulkProgressBadge() {
 }
 
 const MsrpFinderPage = memo(function MsrpFinderPage() {
+    const { t } = useI18n();
     const [query, setQuery] = useState("");
     const [searchResults, setSearchResults] = useState<CatalogProduct[]>([]);
     const [searching, setSearching] = useState(false);
@@ -157,9 +160,9 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
     useEffect(() => {
         getMsrpRetailers()
             .then((response) => setRetailers(response.urls))
-            .catch((loadError) => setRetailerError(loadError instanceof Error ? loadError.message : "Failed to load retailers."))
+            .catch((loadError) => setRetailerError(loadError instanceof Error ? loadError.message : t("msrpf.failedToLoadRetailers")))
             .finally(() => setRetailersLoaded(true));
-    }, []);
+    }, [t]);
 
     // Debounced catalogue search; stale responses are dropped via searchSeq.
     useEffect(() => {
@@ -176,14 +179,14 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
                 if (seq === searchSeq.current) setSearchResults(response.products);
             } catch (searchError) {
                 if (seq === searchSeq.current) {
-                    setError(searchError instanceof Error ? searchError.message : "Product search failed.");
+                    setError(searchError instanceof Error ? searchError.message : t("msrpf.productSearchFailed"));
                 }
             } finally {
                 if (seq === searchSeq.current) setSearching(false);
             }
         }, 350);
         return () => clearTimeout(timer);
-    }, [query]);
+    }, [query, t]);
 
     const selectedProducts = useMemo(() => [...selected.values()], [selected]);
 
@@ -212,7 +215,7 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
             const saved = await change();
             setRetailers(saved.urls);
         } catch (saveError) {
-            setRetailerError(saveError instanceof Error ? saveError.message : "Failed to save retailers.");
+            setRetailerError(saveError instanceof Error ? saveError.message : t("msrpf.failedToSaveRetailers"));
         }
     }
 
@@ -230,8 +233,8 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
         if (state !== "ready") {
             setError(
                 state === "missing"
-                    ? "The MSRP Finder Helper extension was not found. Install it first (see the notice above)."
-                    : "The extension is installed but this site is not allowed yet. Click the extension icon and press 'Allow this site'."
+                    ? t("msrpf.theMsrpFinderHelper")
+                    : t("msrpf.theExtensionIsInstalled")
             );
             return;
         }
@@ -260,7 +263,7 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
             setResults(response);
             setCheckedAt(new Date().toISOString());
         } catch (checkError) {
-            setError(checkError instanceof Error ? checkError.message : "Failed to check market prices.");
+            setError(checkError instanceof Error ? checkError.message : t("msrpf.failedToCheckMarket"));
         } finally {
             setChecking(false);
             setProgress(null);
@@ -275,9 +278,9 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
         <section>
             <div className="flex items-start justify-between gap-4">
                 <div>
-                    <h1 className="font-display text-3xl">MSRP Finder</h1>
+                    <h1 className="font-display text-3xl">{t("msrpf.msrpFinder")}</h1>
                     <p className="mt-1 text-sm text-(--ink-soft)">
-                        Compare your Odoo prices against current prices at UAE retailers.
+                        {t("msrpf.compareYourOdooPrices")}
                     </p>
                 </div>
                 <Tag className="h-8 w-8 text-(--brand)" aria-hidden="true" />
@@ -285,9 +288,9 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
 
             {extensionState === "ready" ? (
                 <p className="mt-3 text-xs text-(--ink-soft)">
-                    Helper extension is active.{" "}
+                    {t("msrpf.helperActive")}{" "}
                     <a href={EXTENSION_ZIP_URL} download className="underline">
-                        Download it for another computer
+                        {t("msrpf.downloadItForAnother")}
                     </a>
                 </p>
             ) : null}
@@ -296,9 +299,9 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
                 <div className="mt-4 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
                     {extensionState === "missing" ? (
                         <>
-                            <p className="font-medium">Install the MSRP Finder Helper extension (one time, about 1 minute)</p>
+                            <p className="font-medium">{t("msrpf.installTheMsrpFinder")}</p>
                             <p className="mt-1">
-                                It reads retailer prices through your own Chrome, so protected shops work. Works in Chrome and Edge on a computer.
+                                {t("msrpf.itReadsRetailerPrices")}
                             </p>
                             <a
                                 href={EXTENSION_ZIP_URL}
@@ -306,26 +309,23 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
                                 className="mt-3 inline-flex items-center gap-2 rounded-xl bg-(--brand) px-4 py-2 font-medium text-white"
                             >
                                 <Download className="h-4 w-4" aria-hidden="true" />
-                                Download extension (.zip)
+                                {t("msrpf.downloadExtensionZip")}
                             </a>
-                            <ol className="mt-3 list-decimal space-y-1 pl-5">
-                                <li>Unzip the downloaded file into a folder you will keep (Chrome loads it from there).</li>
+                            <ol className="mt-3 list-decimal space-y-1 ps-5">
+                                <li>{t("msrpf.unzipTheDownloadedFile")}</li>
                                 <li>
-                                    Open <code>chrome://extensions</code> and switch on <strong>Developer mode</strong> (top right).
+                                    {t("msrpf.open")} <code>chrome://extensions</code> {t("msrpf.andSwitchOn")} <strong>{t("msrpf.developerMode")}</strong> {t("msrpf.topRight")}
                                 </li>
                                 <li>
-                                    Click <strong>Load unpacked</strong> and select the unzipped folder.
+                                    {t("msrpf.click")} <strong>{t("msrpf.loadUnpacked")}</strong> {t("msrpf.andSelectTheUnzipped")}
                                 </li>
                                 <li>
-                                    Come back to this page, click the extension icon (puzzle piece) and press <strong>Allow this site</strong>, then reload.
+                                    {t("msrpf.comeBackToThis")} <strong>{t("msrpf.allowThisSite")}</strong>{t("msrpf.thenReload")}
                                 </li>
                             </ol>
                         </>
                     ) : (
-                        <p>
-                            The extension is installed but this site isn&apos;t allowed yet: click the extension icon and press
-                            &quot;Allow this site&quot;, then reload.
-                        </p>
+                        <p>{t("rx.msrpfinderpagetsx328")}</p>
                     )}
                 </div>
             ) : null}
@@ -333,10 +333,10 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
             <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
                 <div className="min-w-0 space-y-6">
                     <div className="rounded-2xl border border-(--line) bg-(--card) p-5">
-                        <h2 className="font-display text-xl">1. Select products</h2>
+                        <h2 className="font-display text-xl">{t("msrpf.1SelectProducts")}</h2>
                         <div ref={searchBoxRef} className="mt-3">
                             <div className="relative">
-                                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)" aria-hidden="true" />
+                                <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)" aria-hidden="true" />
                                 <input
                                     value={query}
                                     onChange={(event) => {
@@ -344,14 +344,14 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
                                         setListOpen(true);
                                     }}
                                     onFocus={() => setListOpen(true)}
-                                    placeholder="Search by name, size or SKU (min. 2 characters)"
-                                    className="w-full rounded-xl border border-(--line) bg-white py-2 pl-9 pr-3"
+                                    placeholder={t("msrpf.searchByNameSize")}
+                                    className="w-full rounded-xl border border-(--line) bg-white py-2 ps-9 pe-3"
                                 />
                             </div>
 
-                            {listOpen && searching ? <p className="mt-3 text-sm text-(--ink-soft)">Searching...</p> : null}
+                            {listOpen && searching ? <p className="mt-3 text-sm text-(--ink-soft)">{t("msrpf.searching")}</p> : null}
                             {listOpen && !searching && query.trim().length >= 2 && searchResults.length === 0 ? (
-                                <p className="mt-3 text-sm text-(--ink-soft)">No products found.</p>
+                                <p className="mt-3 text-sm text-(--ink-soft)">{t("msrpf.noProductsFound")}</p>
                             ) : null}
 
                             {listOpen && searchResults.length > 0 ? (
@@ -376,13 +376,13 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
                                         ))}
                                     </ul>
                                     <div className="flex items-center justify-between border-t border-(--line) bg-(--chip) px-3 py-2 text-xs text-(--ink-soft)">
-                                        <span>{selectedProducts.length} selected</span>
+                                        <span>{t("msrpf.nSelected", { count: selectedProducts.length })}</span>
                                         <button
                                             type="button"
                                             onClick={() => setListOpen(false)}
                                             className="rounded-lg bg-(--brand) px-3 py-1 font-medium text-white"
                                         >
-                                            Done
+                                            {t("msrpf.done")}
                                         </button>
                                     </div>
                                 </div>
@@ -391,7 +391,7 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
 
                         {selectedProducts.length > 0 ? (
                             <div className="mt-4">
-                                <p className="mb-2 text-sm font-medium">Selected ({selectedProducts.length})</p>
+                                <p className="mb-2 text-sm font-medium">{t("msrpf.selectedN", { count: selectedProducts.length })}</p>
                                 <div className="flex flex-wrap gap-2">
                                     {selectedProducts.map((product) => (
                                         <span
@@ -402,7 +402,7 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
                                             <button
                                                 type="button"
                                                 onClick={() => toggleProduct(product)}
-                                                aria-label={`Remove ${product.name}`}
+                                                aria-label={t("common.removeItem", { name: product.name })}
                                             >
                                                 <X className="h-3 w-3" aria-hidden="true" />
                                             </button>
@@ -419,11 +419,11 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
                                 disabled={!canCheck}
                                 className="rounded-xl bg-(--brand) px-5 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-60"
                             >
-                                {checking ? "Checking prices..." : "Check Market Price"}
+                                {checking ? t("msrpf.checkingPrices") : t("msrpf.checkMarketPrice")}
                             </button>
                             {pricelistOptions.length > 0 ? (
                                 <label className="block text-sm">
-                                    <span className="mb-1 block text-xs text-(--ink-soft)">Compare against Odoo pricelist</span>
+                                    <span className="mb-1 block text-xs text-(--ink-soft)">{t("msrpf.compareAgainstOdooPricelist")}</span>
                                     <select
                                         value={activePricelist}
                                         onChange={(event) => setPricelistName(event.target.value)}
@@ -439,7 +439,7 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
                             ) : null}
                             {retailersLoaded && enabledRetailers.length === 0 ? (
                                 <p className="text-sm text-(--ink-soft)">
-                                    {retailers.length === 0 ? "Add at least one retailer on the right." : "Switch on at least one retailer on the right."}
+                                    {retailers.length === 0 ? t("msrpf.addAtLeastOne") : t("msrpf.switchOnAtLeast")}
                                 </p>
                             ) : null}
                         </div>
@@ -450,7 +450,7 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
                         <div className="rounded-2xl border border-(--line) bg-(--card) p-4 text-sm">
                             <div className="flex items-center justify-between gap-3">
                                 <p className="font-medium">
-                                    Fetching prices{progress ? ` — ${progress.done}/${progress.total} done` : ""}
+                                    {t("msrpf.fetchingPrices")}{progress ? t("msrpf.fetchingProgress", { done: progress.done, total: progress.total }) : ""}
                                 </p>
                             </div>
                             {progress && progress.total > 0 ? (
@@ -462,7 +462,7 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
                                 </div>
                             ) : null}
                             <div className="mt-3 flex flex-wrap items-center gap-2">
-                                <span className="text-xs text-(--ink-soft)">Now fetching from:</span>
+                                <span className="text-xs text-(--ink-soft)">{t("msrpf.nowFetchingFrom")}</span>
                                 {activeHosts.length === 0 ? (
                                     <span className="text-xs text-(--ink-soft)">...</span>
                                 ) : (
@@ -483,9 +483,9 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
                     {results ? (
                         <div className="space-y-4">
                             <div className="flex items-baseline justify-between gap-3">
-                                <h2 className="font-display text-xl">Price comparison</h2>
+                                <h2 className="font-display text-xl">{t("msrpf.priceComparison")}</h2>
                                 {checkedAt ? (
-                                    <p className="text-xs text-(--ink-soft)">Checked {checkedAt.replace("T", " ").slice(0, 16)} UTC</p>
+                                    <p className="text-xs text-(--ink-soft)">{t("msrpf.checkedAt", { time: checkedAt.replace("T", " ").slice(0, 16) })}</p>
                                 ) : null}
                             </div>
                             {results.map((result) => {
@@ -508,22 +508,22 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
                                                     }`}
                                                 >
                                                     {ours > lowest
-                                                        ? `Odoo is AED ${aed.format(ours - lowest)} above the lowest market price`
-                                                        : "Odoo is at or below the lowest market price"}
+                                                        ? t("msrpf.odooAbove", { amount: aed.format(ours - lowest) })
+                                                        : t("msrpf.odooIsAtOr")}
                                                 </span>
                                             ) : null}
                                         </div>
                                         <dl className="mt-3 grid grid-cols-3 gap-3 text-sm">
                                             <div>
-                                                <dt className="text-xs text-(--ink-soft)">Odoo ({activePricelist || "n/a"})</dt>
+                                                <dt className="text-xs text-(--ink-soft)">{t("msrpf.odooPricelist", { name: activePricelist || t("msrpf.na") })}</dt>
                                                 <dd className="font-medium">{ours !== null ? `AED ${aed.format(ours)}` : "-"}</dd>
                                             </div>
                                             <div>
-                                                <dt className="text-xs text-(--ink-soft)">Lowest market</dt>
+                                                <dt className="text-xs text-(--ink-soft)">{t("msrpf.lowestMarket")}</dt>
                                                 <dd className="font-medium">{lowest !== null ? `AED ${aed.format(lowest)}` : "-"}</dd>
                                             </div>
                                             <div>
-                                                <dt className="text-xs text-(--ink-soft)">Average market</dt>
+                                                <dt className="text-xs text-(--ink-soft)">{t("msrpf.averageMarket")}</dt>
                                                 <dd className="font-medium">{average !== null ? `AED ${aed.format(average)}` : "-"}</dd>
                                             </div>
                                         </dl>
@@ -544,20 +544,20 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
                                             </div>
                                         ) : (
                                             <p className="mt-3 text-xs text-red-600">
-                                                No Odoo pricelist price was found for this product.
+                                                {t("msrpf.noOdooPricelistPrice")}
                                             </p>
                                         )}
 
                                         {result.quotes.length > 0 ? (
                                             <div className="mt-4 overflow-x-auto">
-                                                <table className="w-full text-left text-sm">
+                                                <table className="w-full text-start text-sm">
                                                     <thead className="text-xs text-(--ink-soft)">
                                                         <tr>
-                                                            <th className="py-2 pr-3 font-medium">Retailer</th>
-                                                            <th className="py-2 pr-3 font-medium">Listing</th>
-                                                            <th className="py-2 pr-3 text-right font-medium">Price</th>
-                                                            <th className="py-2 pr-3 text-right font-medium">Odoo vs market</th>
-                                                            <th className="py-2 font-medium">Stock</th>
+                                                            <th className="py-2 pe-3 font-medium">{t("msrpf.retailer")}</th>
+                                                            <th className="py-2 pe-3 font-medium">{t("msrpf.listing")}</th>
+                                                            <th className="py-2 pe-3 text-end font-medium">{t("msrpf.price")}</th>
+                                                            <th className="py-2 pe-3 text-end font-medium">{t("msrpf.odooVsMarket")}</th>
+                                                            <th className="py-2 font-medium">{t("msrpf.stock")}</th>
                                                         </tr>
                                                     </thead>
                                                     <tbody>
@@ -568,8 +568,8 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
                                                                     ours !== null && quote.currency === "AED" ? ours - quote.price : null;
                                                                 return (
                                                                     <tr key={quote.retailerUrl} className="border-t border-(--line)">
-                                                                        <td className="py-2 pr-3 font-medium">{quote.retailer}</td>
-                                                                        <td className="max-w-xs py-2 pr-3">
+                                                                        <td className="py-2 pe-3 font-medium">{quote.retailer}</td>
+                                                                        <td className="max-w-xs py-2 pe-3">
                                                                             <a
                                                                                 href={quote.productUrl}
                                                                                 target="_blank"
@@ -581,14 +581,14 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
                                                                             </a>
                                                                             {quote.matchScore < 0.9 ? (
                                                                                 <span className="mt-0.5 block text-xs text-amber-700">
-                                                                                    Partial match — pattern/details differ, verify
+                                                                                    {t("msrpf.partialMatchPatternDetails")}
                                                                                 </span>
                                                                             ) : null}
                                                                         </td>
-                                                                        <td className="whitespace-nowrap py-2 pr-3 text-right">
+                                                                        <td className="whitespace-nowrap py-2 pe-3 text-end">
                                                                             {quote.currency} {aed.format(quote.price)}
                                                                         </td>
-                                                                        <td className="whitespace-nowrap py-2 pr-3 text-right">
+                                                                        <td className="whitespace-nowrap py-2 pe-3 text-end">
                                                                             {diff === null ? (
                                                                                 "-"
                                                                             ) : (
@@ -606,7 +606,7 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
                                                                             )}
                                                                         </td>
                                                                         <td className="py-2">
-                                                                            {quote.inStock === null ? "-" : quote.inStock ? "In stock" : "Out of stock"}
+                                                                            {quote.inStock === null ? "-" : quote.inStock ? t("msrpf.inStock") : t("msrpf.outOfStock")}
                                                                         </td>
                                                                     </tr>
                                                                 );
@@ -615,32 +615,30 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
                                                 </table>
                                             </div>
                                         ) : (
-                                            <p className="mt-4 text-sm text-(--ink-soft)">No matching listing found at any retailer.</p>
+                                            <p className="mt-4 text-sm text-(--ink-soft)">{t("msrpf.noMatchingListingFound")}</p>
                                         )}
 
                                         {result.errors.length > 0 ? (
                                             <p className="mt-3 text-xs text-(--ink-soft)">
-                                                Could not read: {result.errors.map((entry) => `${entry.retailer} (${entry.message})`).join(", ")}
+                                                {t("msrpf.couldNotRead", { list: result.errors.map((entry) => `${entry.retailer} (${entry.message})`).join(", ") })}
                                             </p>
                                         ) : null}
                                     </article>
                                 );
                             })}
                             <p className="text-xs text-(--ink-soft)">
-                                &quot;Odoo vs market&quot; is Odoo price minus retailer price: <span className="text-red-600">red</span> = Odoo is more expensive than the retailer, <span className="text-green-700">green</span> = Odoo is cheaper or equal.
+                                {t("msrpf.legendA")}<span className="text-red-600">{t("msrpf.legendRed")}</span>{t("msrpf.legendB")}<span className="text-green-700">{t("msrpf.legendGreen")}</span>{t("msrpf.legendC")}
                             </p>
                         </div>
                     ) : null}
                 </div>
 
                 <aside className="h-fit rounded-2xl border border-(--line) bg-(--card) p-5">
-                    <h2 className="font-display text-xl">Retailers</h2>
-                    <p className="mt-1 text-xs font-medium text-(--ink-soft)">
-                        Shared list — everyone sees the same retailers. Switch a retailer off to skip it ({enabledRetailers.length} of {retailers.length} on, saved in this browser).
-                    </p>
+                    <h2 className="font-display text-xl">{t("msrpf.retailers")}</h2>
+                    <p className="mt-1 text-xs font-medium text-(--ink-soft)">{t("rx.msrpfinderpagetsx641", { p1: enabledRetailers.length, p2: retailers.length })}</p>
                     <p className="mt-1 text-xs text-(--ink-soft)">
-                        Paste a retailer&apos;s website. If its search isn&apos;t auto-detected, use a search URL with{" "}
-                        <code>{"{query}"}</code>, e.g. <code>{"https://shop.ae/search?q={query}"}</code>.
+                        {t("msrpf.pasteA")}{" "}
+                        <code>{"{query}"}</code>{t("msrpf.pasteB")} <code>{"https://shop.ae/search?q={query}"}</code>.
                     </p>
 
                     <form onSubmit={handleAddRetailer} className="mt-3 flex gap-2">
@@ -653,7 +651,7 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
                         <button
                             type="submit"
                             className="inline-flex items-center rounded-xl bg-(--brand) px-3 text-white"
-                            aria-label="Add retailer"
+                            aria-label={t("msrpf.addRetailer")}
                         >
                             <Plus className="h-4 w-4" aria-hidden="true" />
                         </button>
@@ -668,7 +666,7 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
                                 disabled={enabledRetailers.length === retailers.length}
                                 className="rounded-lg border border-(--line) bg-white px-3 py-1 font-medium disabled:cursor-not-allowed disabled:opacity-50"
                             >
-                                Enable all
+                                {t("msrpf.enableAll")}
                             </button>
                             <button
                                 type="button"
@@ -676,7 +674,7 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
                                 disabled={enabledRetailers.length === 0}
                                 className="rounded-lg border border-(--line) bg-white px-3 py-1 font-medium disabled:cursor-not-allowed disabled:opacity-50"
                             >
-                                Disable all
+                                {t("msrpf.disableAll")}
                             </button>
                         </div>
                     ) : null}
@@ -691,7 +689,7 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
                                     type="button"
                                     role="switch"
                                     aria-checked={!disabledRetailers.includes(url)}
-                                    aria-label={`Fetch from ${hostLabel(url)}`}
+                                    aria-label={t("msrpf.fetchFrom", { host: hostLabel(url) })}
                                     onClick={() => toggleRetailer(url)}
                                     className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
                                         disabledRetailers.includes(url) ? "bg-gray-300" : "bg-green-500"
@@ -699,7 +697,7 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
                                 >
                                     <span
                                         className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${
-                                            disabledRetailers.includes(url) ? "left-0.5" : "left-[1.125rem]"
+                                            disabledRetailers.includes(url) ? "start-0.5" : "start-[1.125rem]"
                                         }`}
                                     />
                                 </button>
@@ -710,7 +708,7 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
                                 <button
                                     type="button"
                                     onClick={() => void updateRetailers(() => removeMsrpRetailer(url))}
-                                    aria-label={`Remove ${hostLabel(url)}`}
+                                    aria-label={t("common.removeItem", { name: hostLabel(url) })}
                                     className="text-(--ink-soft) hover:text-red-600"
                                 >
                                     <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -718,7 +716,7 @@ const MsrpFinderPage = memo(function MsrpFinderPage() {
                             </li>
                         ))}
                         {retailersLoaded && retailers.length === 0 ? (
-                            <li className="text-sm text-(--ink-soft)">No retailers yet.</li>
+                            <li className="text-sm text-(--ink-soft)">{t("msrpf.noRetailersYet")}</li>
                         ) : null}
                     </ul>
                 </aside>

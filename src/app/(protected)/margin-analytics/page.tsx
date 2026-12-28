@@ -21,6 +21,8 @@ import {
     type MarginBreakdown,
     type MarginBreakdownRow,
 } from "@/lib/client-odoo";
+import { useI18n } from "@/lib/i18n/provider";
+import type { MessageKey } from "@/lib/i18n/messages/en";
 
 type Option = { id: number; name: string };
 type Category = Option & { model: "product.public.category" | "product.category" };
@@ -54,12 +56,12 @@ type ReportRow = {
     originalCurrencies: string[];
 };
 
-const FLAG_LABELS: Record<RowFlag, string> = {
-    "never-sold": "Never sold in period",
-    "sold-without-purchase": "Sold without a purchase in period",
-    "no-landed-cost": "No landed cost yet",
-    "negative-margin": "Negative margin",
-    "has-cost-correction": "Has cost correction",
+const FLAG_LABEL_KEYS: Record<RowFlag, MessageKey> = {
+    "never-sold": "ma.neverSoldInPeriod",
+    "sold-without-purchase": "ma.soldWithoutAPurchase",
+    "no-landed-cost": "ma.noLandedCostYet",
+    "negative-margin": "ma.negativeMargin",
+    "has-cost-correction": "ma.hasCostCorrection",
 };
 
 const FLAG_STYLES: Record<RowFlag, string> = {
@@ -161,12 +163,13 @@ function SearchableSelect({
     onFocus: () => void;
     onBlur: () => void;
 }) {
+    const { t } = useI18n();
     return (
         <label className="relative block">
             <span className="mb-2 block text-sm font-medium">{label}</span>
             <div className="relative">
                 <Search
-                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
+                    className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
                     aria-hidden="true"
                 />
                 <input
@@ -174,8 +177,8 @@ function SearchableSelect({
                     onChange={(event) => onQueryChange(event.target.value)}
                     onFocus={onFocus}
                     onBlur={() => window.setTimeout(onBlur, 120)}
-                    placeholder={loading ? "Loading..." : placeholder}
-                    className="w-full rounded-xl border border-(--line) bg-white py-2 pl-10 pr-3"
+                    placeholder={loading ? t("ma.loading") : placeholder}
+                    className="w-full rounded-xl border border-(--line) bg-white py-2 ps-10 pe-3"
                     disabled={loading || Boolean(error)}
                 />
             </div>
@@ -187,7 +190,7 @@ function SearchableSelect({
                             <button
                                 type="button"
                                 onMouseDown={() => onSelect(option)}
-                                className="w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-(--chip)"
+                                className="w-full rounded-lg px-3 py-2 text-start text-sm hover:bg-(--chip)"
                             >
                                 {option.name}
                             </button>
@@ -249,6 +252,7 @@ function MultiSearchableSelect<TId extends string | number = number>({
      */
     disableWhileLoading?: boolean;
 }) {
+    const { t } = useI18n();
     const selectedIds = useMemo(() => new Set(selected.map((option) => option.id)), [selected]);
     const belowMinLength = minQueryLength != null && query.trim().length < minQueryLength;
 
@@ -257,7 +261,7 @@ function MultiSearchableSelect<TId extends string | number = number>({
             <span className="mb-2 block text-sm font-medium">{label}</span>
             <div className="relative">
                 <Search
-                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
+                    className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
                     aria-hidden="true"
                 />
                 <input
@@ -265,8 +269,8 @@ function MultiSearchableSelect<TId extends string | number = number>({
                     onChange={(event) => onQueryChange(event.target.value)}
                     onFocus={onFocus}
                     onBlur={() => window.setTimeout(onBlur, 120)}
-                    placeholder={loading && options.length === 0 ? "Loading..." : placeholder}
-                    className="w-full rounded-xl border border-(--line) bg-white py-2 pl-10 pr-3"
+                    placeholder={loading && options.length === 0 ? t("ma.loading") : placeholder}
+                    className="w-full rounded-xl border border-(--line) bg-white py-2 ps-10 pe-3"
                     disabled={disableWhileLoading && loading && options.length === 0}
                 />
             </div>
@@ -285,7 +289,7 @@ function MultiSearchableSelect<TId extends string | number = number>({
                                     event.preventDefault();
                                     onRemove(option.id);
                                 }}
-                                aria-label={`Remove ${option.name}`}
+                                aria-label={t("common.removeItem", { name: option.name })}
                                 className="cursor-pointer rounded-full hover:bg-black/10"
                             >
                                 <X className="h-3 w-3" aria-hidden="true" />
@@ -302,12 +306,12 @@ function MultiSearchableSelect<TId extends string | number = number>({
                 >
                     {belowMinLength ? (
                         <li className="px-3 py-2 text-sm text-(--ink-soft)">
-                            {minQueryText ?? `Type at least ${minQueryLength} characters to search.`}
+                            {minQueryText ?? t("ma.minChars", { count: minQueryLength })}
                         </li>
                     ) : loading ? (
-                        <li className="px-3 py-2 text-sm text-(--ink-soft)">Searching...</li>
+                        <li className="px-3 py-2 text-sm text-(--ink-soft)">{t("ma.searching")}</li>
                     ) : options.length === 0 ? (
-                        <li className="px-3 py-2 text-sm text-(--ink-soft)">{emptyText ?? "No results found."}</li>
+                        <li className="px-3 py-2 text-sm text-(--ink-soft)">{emptyText ?? t("ma.noResults")}</li>
                     ) : (
                         <>
                             {options.map((option) => {
@@ -317,7 +321,7 @@ function MultiSearchableSelect<TId extends string | number = number>({
                                         <button
                                             type="button"
                                             onMouseDown={() => onToggle(option)}
-                                            className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm hover:bg-(--chip) ${isSelected ? "bg-(--chip)" : ""
+                                            className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-start text-sm hover:bg-(--chip) ${isSelected ? "bg-(--chip)" : ""
                                                 }`}
                                         >
                                             <span>{option.name}</span>
@@ -327,7 +331,7 @@ function MultiSearchableSelect<TId extends string | number = number>({
                                 );
                             })}
                             {loadingMore ? (
-                                <li className="px-3 py-2 text-center text-xs text-(--ink-soft)">Loading more...</li>
+                                <li className="px-3 py-2 text-center text-xs text-(--ink-soft)">{t("ma.loadingMore")}</li>
                             ) : null}
                         </>
                     )}
@@ -339,6 +343,7 @@ function MultiSearchableSelect<TId extends string | number = number>({
 }
 
 export default function MarginAnalyticsPage() {
+    const { t } = useI18n();
     const { user } = useAuth();
     const hasLoadedCategoriesRef = useRef(false);
     const hasLoadedBrandsRef = useRef(false);
@@ -468,13 +473,13 @@ export default function MarginAnalyticsPage() {
                 const data = await getProductCategories();
                 setCategories(data.categories.filter((category) => category.model === "product.category"));
             } catch (loadError) {
-                setCategoriesError(loadError instanceof Error ? loadError.message : "Failed to load product categories.");
+                setCategoriesError(loadError instanceof Error ? loadError.message : t("ma.failedToLoadProduct"));
             } finally {
                 setCategoriesLoading(false);
             }
         }
         void loadCategories();
-    }, [user]);
+    }, [user, t]);
 
     useEffect(() => {
         async function loadBrands() {
@@ -492,13 +497,13 @@ export default function MarginAnalyticsPage() {
                 const data = await getProductBrands();
                 setBrands(data.brands);
             } catch (loadError) {
-                setBrandsError(loadError instanceof Error ? loadError.message : "Failed to load product brands.");
+                setBrandsError(loadError instanceof Error ? loadError.message : t("ma.failedToLoadProduct2"));
             } finally {
                 setBrandsLoading(false);
             }
         }
         void loadBrands();
-    }, [user]);
+    }, [user, t]);
 
     useEffect(() => {
         async function loadOrigins() {
@@ -516,13 +521,13 @@ export default function MarginAnalyticsPage() {
                 const data = await getProductOrigins();
                 setOrigins(data.origins);
             } catch (loadError) {
-                setOriginsError(loadError instanceof Error ? loadError.message : "Failed to load product origins.");
+                setOriginsError(loadError instanceof Error ? loadError.message : t("ma.failedToLoadProduct3"));
             } finally {
                 setOriginsLoading(false);
             }
         }
         void loadOrigins();
-    }, [user]);
+    }, [user, t]);
 
     useEffect(() => {
         async function loadRimDiameters() {
@@ -540,13 +545,13 @@ export default function MarginAnalyticsPage() {
                 const data = await getRimDiameters();
                 setRimDiameters(data.rimDiameters);
             } catch (loadError) {
-                setRimDiametersError(loadError instanceof Error ? loadError.message : "Failed to load rim diameters.");
+                setRimDiametersError(loadError instanceof Error ? loadError.message : t("ma.failedToLoadRim"));
             } finally {
                 setRimDiametersLoading(false);
             }
         }
         void loadRimDiameters();
-    }, [user]);
+    }, [user, t]);
 
     useEffect(() => {
         async function loadPurchaseTypes() {
@@ -564,13 +569,13 @@ export default function MarginAnalyticsPage() {
                 const data = await getPurchaseOrderTypes();
                 setPurchaseTypeOptions(data.options.map((option) => ({ id: option.value, name: option.label })));
             } catch (loadError) {
-                setPurchaseTypeOptionsError(loadError instanceof Error ? loadError.message : "Failed to load purchase types.");
+                setPurchaseTypeOptionsError(loadError instanceof Error ? loadError.message : t("ma.failedToLoadPurchase"));
             } finally {
                 setPurchaseTypeOptionsLoading(false);
             }
         }
         void loadPurchaseTypes();
-    }, [user]);
+    }, [user, t]);
 
     useEffect(() => {
         async function loadSaleTypes() {
@@ -588,13 +593,13 @@ export default function MarginAnalyticsPage() {
                 const data = await getSaleOrderTypes();
                 setSaleTypeOptions(data.options.map((option) => ({ id: option.value, name: option.label })));
             } catch (loadError) {
-                setSaleTypeOptionsError(loadError instanceof Error ? loadError.message : "Failed to load sale types.");
+                setSaleTypeOptionsError(loadError instanceof Error ? loadError.message : t("ma.failedToLoadSale"));
             } finally {
                 setSaleTypeOptionsLoading(false);
             }
         }
         void loadSaleTypes();
-    }, [user]);
+    }, [user, t]);
 
     useEffect(() => {
         async function loadCustomers() {
@@ -612,13 +617,13 @@ export default function MarginAnalyticsPage() {
                 const data = await getCustomers();
                 setCustomers(data.customers);
             } catch (loadError) {
-                setCustomersError(loadError instanceof Error ? loadError.message : "Failed to load customers.");
+                setCustomersError(loadError instanceof Error ? loadError.message : t("ma.failedToLoadCustomers"));
             } finally {
                 setCustomersLoading(false);
             }
         }
         void loadCustomers();
-    }, [user]);
+    }, [user, t]);
 
     useEffect(() => {
         if (!productActivated) {
@@ -974,7 +979,7 @@ export default function MarginAnalyticsPage() {
                 dateBasis,
             });
         } catch (generateError) {
-            setReportError(generateError instanceof Error ? generateError.message : "Failed to generate margin analytics report.");
+            setReportError(generateError instanceof Error ? generateError.message : t("ma.failedToGenerateMargin"));
         } finally {
             setReportLoading(false);
         }
@@ -1004,7 +1009,7 @@ export default function MarginAnalyticsPage() {
             });
             setBreakdown(data);
         } catch (error) {
-            setBreakdownError(error instanceof Error ? error.message : "Failed to load the breakdown.");
+            setBreakdownError(error instanceof Error ? error.message : t("ma.failedToLoadThe"));
         } finally {
             setBreakdownLoading(false);
         }
@@ -1068,7 +1073,7 @@ export default function MarginAnalyticsPage() {
                 "Margin %": row.hasSalesData ? row.marginPercent : "",
                 [`Est. Profit/Loss (${report.currencyCode})`]: row.hasSalesData ? row.estimatedProfitLoss : "",
                 "Originally Priced In": row.originalCurrencies.join(", ") || "-",
-                Flags: row.flags.map((flag) => FLAG_LABELS[flag]).join("; "),
+                Flags: row.flags.map((flag) => t(FLAG_LABEL_KEYS[flag])).join("; "),
             }));
 
             const worksheet = XLSX.utils.json_to_sheet(exportData);
@@ -1108,7 +1113,7 @@ export default function MarginAnalyticsPage() {
             XLSX.utils.book_append_sheet(workbook, worksheet, "Margin Analytics");
             writeWorkbook(XLSX, workbook, `${exportFileName}.xlsx`);
         } catch (exportError) {
-            setReportError(exportError instanceof Error ? exportError.message : "Failed to export margin analytics report.");
+            setReportError(exportError instanceof Error ? exportError.message : t("ma.failedToExportMargin"));
         } finally {
             setExportLoading(null);
         }
@@ -1118,7 +1123,7 @@ export default function MarginAnalyticsPage() {
         <section>
             <div className="flex items-start justify-between gap-4">
                 <div>
-                    <h1 className="font-display text-3xl">Margin Analytics</h1>
+                    <h1 className="font-display text-3xl">{t("ma.marginAnalytics")}</h1>
                 </div>
                 <Percent className="h-8 w-8 text-(--brand)" aria-hidden="true" />
             </div>
@@ -1126,10 +1131,10 @@ export default function MarginAnalyticsPage() {
             <form onSubmit={handleGenerate} className="mt-6 rounded-2xl border border-(--line) bg-(--card) p-5">
                 <div className="grid gap-4 lg:grid-cols-2">
                     <label className="relative block">
-                        <span className="mb-2 block text-sm font-medium">Product</span>
+                        <span className="mb-2 block text-sm font-medium">{t("ma.product")}</span>
                         <div className="relative">
                             <Search
-                                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
+                                className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
                                 aria-hidden="true"
                             />
                             <input
@@ -1145,8 +1150,8 @@ export default function MarginAnalyticsPage() {
                                     setProductActivated(true);
                                 }}
                                 onBlur={() => window.setTimeout(() => setProductMenuOpen(false), 120)}
-                                placeholder="Search for a single product to scan"
-                                className="w-full rounded-xl border border-(--line) bg-white py-2 pl-10 pr-3"
+                                placeholder={t("ma.searchForASingle")}
+                                className="w-full rounded-xl border border-(--line) bg-white py-2 ps-10 pe-3"
                             />
                         </div>
 
@@ -1161,13 +1166,11 @@ export default function MarginAnalyticsPage() {
                                 className="absolute z-20 mt-2 max-h-64 w-full overflow-auto rounded-xl border border-(--line) bg-white p-1 shadow-lg"
                             >
                                 {productQuery.trim().length < MIN_SEARCH_QUERY_LENGTH ? (
-                                    <li className="px-3 py-2 text-sm text-(--ink-soft)">
-                                        Type at least {MIN_SEARCH_QUERY_LENGTH} characters to search.
-                                    </li>
+                                    <li className="px-3 py-2 text-sm text-(--ink-soft)">{t("rx.marginanalyticspagetsx1169", { p1: MIN_SEARCH_QUERY_LENGTH })}</li>
                                 ) : productLoading ? (
-                                    <li className="px-3 py-2 text-sm text-(--ink-soft)">Searching...</li>
+                                    <li className="px-3 py-2 text-sm text-(--ink-soft)">{t("ma.searching")}</li>
                                 ) : productResults.length === 0 ? (
-                                    <li className="px-3 py-2 text-sm text-(--ink-soft)">No products found.</li>
+                                    <li className="px-3 py-2 text-sm text-(--ink-soft)">{t("ma.noProductsFound")}</li>
                                 ) : (
                                     <>
                                         {productResults.map((product) => (
@@ -1179,14 +1182,14 @@ export default function MarginAnalyticsPage() {
                                                         setProductQuery(product.name);
                                                         setProductMenuOpen(false);
                                                     }}
-                                                    className="w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-(--chip)"
+                                                    className="w-full rounded-lg px-3 py-2 text-start text-sm hover:bg-(--chip)"
                                                 >
                                                     {product.name}
                                                 </button>
                                             </li>
                                         ))}
                                         {productLoadingMore ? (
-                                            <li className="px-3 py-2 text-center text-xs text-(--ink-soft)">Loading more...</li>
+                                            <li className="px-3 py-2 text-center text-xs text-(--ink-soft)">{t("ma.loadingMore")}</li>
                                         ) : null}
                                     </>
                                 )}
@@ -1195,8 +1198,8 @@ export default function MarginAnalyticsPage() {
                     </label>
 
                     <SearchableSelect
-                        label="Product Category"
-                        placeholder="Search categories"
+                        label={t("ma.productCategory")}
+                        placeholder={t("ma.searchCategories")}
                         query={categoryQuery}
                         onQueryChange={(value) => {
                             setCategoryQuery(value);
@@ -1217,8 +1220,8 @@ export default function MarginAnalyticsPage() {
                     />
 
                     <SearchableSelect
-                        label="Brand"
-                        placeholder="Search brands"
+                        label={t("ma.brand")}
+                        placeholder={t("ma.searchBrands")}
                         query={brandQuery}
                         onQueryChange={(value) => {
                             setBrandQuery(value);
@@ -1239,8 +1242,8 @@ export default function MarginAnalyticsPage() {
                     />
 
                     <SearchableSelect
-                        label="Product Origin"
-                        placeholder="Search countries of origin"
+                        label={t("ma.productOrigin")}
+                        placeholder={t("ma.searchCountriesOfOrigin")}
                         query={originQuery}
                         onQueryChange={(value) => {
                             setOriginQuery(value);
@@ -1261,8 +1264,8 @@ export default function MarginAnalyticsPage() {
                     />
 
                     <MultiSearchableSelect
-                        label="Rim Diameter"
-                        placeholder="Search rim diameters"
+                        label={t("ma.rimDiameter")}
+                        placeholder={t("ma.searchRimDiameters")}
                         query={rimDiameterQuery}
                         onQueryChange={(value) => {
                             setRimDiameterQuery(value);
@@ -1287,8 +1290,8 @@ export default function MarginAnalyticsPage() {
                     />
 
                     <MultiSearchableSelect
-                        label="Unified Lot"
-                        placeholder="Search unified lot code"
+                        label={t("ma.unifiedLot")}
+                        placeholder={t("ma.searchUnifiedLotCode")}
                         query={unifiedLotQuery}
                         onQueryChange={(value) => {
                             setUnifiedLotQuery(value);
@@ -1310,7 +1313,7 @@ export default function MarginAnalyticsPage() {
                         loadingMore={unifiedLotLoadingMore}
                         disableWhileLoading={false}
                         minQueryLength={MIN_SEARCH_QUERY_LENGTH}
-                        emptyText="No unified lots found."
+                        emptyText={t("ma.noUnifiedLotsFound")}
                         menuOpen={unifiedLotMenuOpen}
                         onFocus={() => {
                             setUnifiedLotMenuOpen(true);
@@ -1326,15 +1329,15 @@ export default function MarginAnalyticsPage() {
                     />
 
                     <div className="sm:col-span-2">
-                        <p className="text-md font-medium">Exclude from result</p>
+                        <p className="text-md font-medium">{t("ma.excludeFromResult")}</p>
 
                         <p className="text-xs text-(--ink-soft)">
                         </p>
                     </div>
 
                     <MultiSearchableSelect<string>
-                        label="Purchase Type"
-                        placeholder={purchaseTypeOptionsLoading ? "Loading..." : "Search purchase types"}
+                        label={t("ma.purchaseType")}
+                        placeholder={purchaseTypeOptionsLoading ? t("ma.loading") : t("ma.searchPurchaseTypes")}
                         query={purchaseTypeQuery}
                         onQueryChange={(value) => {
                             setPurchaseTypeQuery(value);
@@ -1353,30 +1356,30 @@ export default function MarginAnalyticsPage() {
                         onRemove={(id) => setExcludedPurchaseTypes((current) => current.filter((item) => item.id !== id))}
                         loading={purchaseTypeOptionsLoading}
                         error={purchaseTypeOptionsError}
-                        emptyText="No purchase types found."
+                        emptyText={t("ma.noPurchaseTypesFound")}
                         menuOpen={purchaseTypeMenuOpen}
                         onFocus={() => setPurchaseTypeMenuOpen(true)}
                         onBlur={() => setPurchaseTypeMenuOpen(false)}
                     />
 
                     <label className="block">
-                        <span className="mb-2 block text-sm font-medium">Sale Type</span>
+                        <span className="mb-2 block text-sm font-medium">{t("ma.saleType")}</span>
                         <Select2
                             value={excludedSaleTypeValue}
                             onChange={setExcludedSaleTypeValue}
                             loading={saleTypeOptionsLoading}
-                            loadingText="Loading sale types..."
-                            emptyText="No sale types found"
+                            loadingText={t("ma.loadingSaleTypes")}
+                            emptyText={t("ma.noSaleTypesFound")}
                             disabled={Boolean(saleTypeOptionsError)}
-                            placeholder="None excluded"
+                            placeholder={t("ma.noneExcluded")}
                             options={saleTypeOptions.map((option) => ({ value: option.id, label: option.name }))}
                         />
                         {saleTypeOptionsError ? <p className="mt-1 text-xs text-red-600">{saleTypeOptionsError}</p> : null}
                     </label>
 
                     <MultiSearchableSelect
-                        label="Customer"
-                        placeholder={customersLoading ? "Loading..." : "Search customers"}
+                        label={t("ma.customer")}
+                        placeholder={customersLoading ? t("ma.loading") : t("ma.searchCustomers")}
                         query={customerQuery}
                         onQueryChange={(value) => {
                             setCustomerQuery(value);
@@ -1395,7 +1398,7 @@ export default function MarginAnalyticsPage() {
                         onRemove={(id) => setExcludedCustomers((current) => current.filter((item) => item.id !== id))}
                         loading={customersLoading}
                         error={customersError}
-                        emptyText="No customers found."
+                        emptyText={t("ma.noCustomersFound")}
                         menuOpen={customerMenuOpen}
                         onFocus={() => setCustomerMenuOpen(true)}
                         onBlur={() => setCustomerMenuOpen(false)}
@@ -1409,13 +1412,13 @@ export default function MarginAnalyticsPage() {
                             className="h-4 w-4 rounded border-(--line)"
                         />
                         <span className="text-sm">
-                            Exclude Dropship purchase orders
+                            {t("ma.excludeDropshipPurchaseOrders")}
                         </span>
                     </label>
 
                     <div className="grid gap-4 sm:grid-cols-2">
                         <label className="block">
-                            <span className="mb-2 block text-sm font-medium">Start Date</span>
+                            <span className="mb-2 block text-sm font-medium">{t("ma.startDate")}</span>
                             <input
                                 type="date"
                                 value={startDate}
@@ -1425,7 +1428,7 @@ export default function MarginAnalyticsPage() {
                             />
                         </label>
                         <label className="block">
-                            <span className="mb-2 block text-sm font-medium">End Date</span>
+                            <span className="mb-2 block text-sm font-medium">{t("ma.endDate")}</span>
                             <input
                                 type="date"
                                 value={endDate}
@@ -1438,25 +1441,25 @@ export default function MarginAnalyticsPage() {
                     </div>
 
                     <label className="block">
-                        <span className="mb-2 block text-sm font-medium">Date Basis</span>
+                        <span className="mb-2 block text-sm font-medium">{t("ma.dateBasis")}</span>
                         <Select2
                             value={dateBasis}
                             onChange={(next) => setDateBasis(next as "order" | "transaction")}
                             options={[
-                                { value: "order", label: "Default (Purchase Order + Sales Order date)" },
-                                { value: "transaction", label: "Receiving (validation) + Invoice date" },
+                                { value: "order", label: t("ma.basis.order") },
+                                { value: "transaction", label: t("ma.basis.transaction") },
                             ]}
                         />
                     </label>
 
                     <label className="block">
-                        <span className="mb-2 block text-sm font-medium">Valuation Basis</span>
+                        <span className="mb-2 block text-sm font-medium">{t("ma.valuationBasis")}</span>
                         <Select2
                             value={valuationBasis}
                             onChange={(next) => setValuationBasis(next as "average" | "odoo")}
                             options={[
-                                { value: "average", label: "1 - Averaging (purchase + landed + corrections)" },
-                                { value: "odoo", label: "2 - Odoo Valuation (current cost: stock value / remaining qty)" },
+                                { value: "average", label: t("ma.val.average") },
+                                { value: "odoo", label: t("ma.val.odoo") },
                             ]}
                         />
                     </label>
@@ -1468,9 +1471,9 @@ export default function MarginAnalyticsPage() {
                         disabled={reportLoading || !hasAnyFilter}
                         className="rounded-xl bg-(--brand) px-5 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                     >
-                        {reportLoading ? "Generating..." : "Generate"}
+                        {reportLoading ? t("ma.generating") : t("ma.generate")}
                     </button>
-                    {report ? <p className="text-sm text-(--ink-soft)">{report.matchedProductCount} product(s) matched.</p> : null}
+                    {report ? <p className="text-sm text-(--ink-soft)">{t("ma.productsMatched", { count: report.matchedProductCount })}</p> : null}
                 </div>
 
                 {reportError ? <p className="mt-4 text-sm text-red-600">{reportError}</p> : null}
@@ -1481,26 +1484,26 @@ export default function MarginAnalyticsPage() {
                     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                         <article className="flex flex-col items-center rounded-2xl border border-(--line) bg-(--card) p-5 text-center shadow-[0_8px_20px_rgba(8,23,41,0.05)]">
                             <p className="text-sm text-(--ink-soft)">
-                                Avg Total Cost / Unit ({report.startDate} → {report.endDate})
+                                {t("ma.avgTotalCostUnit", { start: report.startDate, end: report.endDate })}
                             </p>
                             <p className="mt-2 font-display text-3xl">
                                 {formatCurrency(report.highlights.avgTotalCostPerUnit, report.currencyCode)}
                             </p>
                             <div className="mt-3 grid w-full grid-cols-2 gap-1.5">
                                 <div className="rounded-lg bg-(--chip) px-2.5 py-1.5">
-                                    <p className="text-[10px] text-(--ink-soft)">Purchase</p>
+                                    <p className="text-[10px] text-(--ink-soft)">{t("ma.purchase")}</p>
                                     <p className="text-xs font-semibold">
                                         {formatCurrency(report.highlights.avgPurchasePrice, report.currencyCode)}
                                     </p>
                                 </div>
                                 <div className="rounded-lg bg-(--chip) px-2.5 py-1.5">
-                                    <p className="text-[10px] text-(--ink-soft)">Landed</p>
+                                    <p className="text-[10px] text-(--ink-soft)">{t("ma.landed")}</p>
                                     <p className="text-xs font-semibold">
                                         {formatCurrency(report.highlights.avgLandedCostPerUnit, report.currencyCode)}
                                     </p>
                                 </div>
                                 <div className="rounded-lg bg-(--chip) px-2.5 py-1.5">
-                                    <p className="text-[10px] text-(--ink-soft)">Operation</p>
+                                    <p className="text-[10px] text-(--ink-soft)">{t("ma.operation")}</p>
                                     <p
                                         className={`text-xs font-semibold ${report.highlights.avgOperationCostPerUnit < 0 ? "text-red-600" : ""
                                             }`}
@@ -1509,7 +1512,7 @@ export default function MarginAnalyticsPage() {
                                     </p>
                                 </div>
                                 <div className="rounded-lg bg-(--chip) px-2.5 py-1.5">
-                                    <p className="text-[10px] text-(--ink-soft)">Unlinked Adj.</p>
+                                    <p className="text-[10px] text-(--ink-soft)">{t("ma.unlinkedAdj")}</p>
                                     <p
                                         className={`text-xs font-semibold ${report.highlights.avgUnlinkedAdjustmentPerUnit < 0 ? "text-red-600" : ""
                                             }`}
@@ -1518,7 +1521,7 @@ export default function MarginAnalyticsPage() {
                                     </p>
                                 </div>
                                 <div className="rounded-lg bg-[rgba(229,26,39,0.08)] px-2.5 py-1.5">
-                                    <p className="text-[10px] text-(--ink-soft)">Final Landed</p>
+                                    <p className="text-[10px] text-(--ink-soft)">{t("ma.finalLanded")}</p>
                                     <p className="text-xs font-semibold text-(--brand)">
                                         {formatCurrency(report.highlights.avgFinalLandedCostPerUnit, report.currencyCode)}
                                     </p>
@@ -1526,16 +1529,14 @@ export default function MarginAnalyticsPage() {
                             </div>
                         </article>
                         <article className="flex flex-col items-center justify-center rounded-2xl border border-(--line) bg-(--card) p-5 text-center shadow-[0_8px_20px_rgba(8,23,41,0.05)]">
-                            <p className="text-sm text-(--ink-soft)">Avg Sales Price</p>
+                            <p className="text-sm text-(--ink-soft)">{t("ma.avgSalesPrice")}</p>
                             <p className="mt-2 font-display text-3xl">
                                 {formatCurrency(report.highlights.avgSalesPrice, report.currencyCode)}
                             </p>
-                            <p className="mt-1 text-xs text-(--ink-soft)">
-                                {report.highlights.productsWithSales} of {report.matchedProductCount} products sold in period
-                            </p>
+                            <p className="mt-1 text-xs text-(--ink-soft)">{t("rx.marginanalyticspagetsx1538", { p1: report.highlights.productsWithSales, p2: report.matchedProductCount })}</p>
                         </article>
                         <article className="flex flex-col items-center justify-center rounded-2xl border border-(--line) bg-(--card) p-5 text-center shadow-[0_8px_20px_rgba(8,23,41,0.05)]">
-                            <p className="text-sm text-(--ink-soft)">Avg Margin %</p>
+                            <p className="text-sm text-(--ink-soft)">{t("ma.avgMargin")}</p>
                             <p
                                 className={`mt-2 font-display text-3xl ${report.highlights.avgMarginPercent < 0 ? "text-red-600" : ""
                                     }`}
@@ -1544,23 +1545,21 @@ export default function MarginAnalyticsPage() {
                             </p>
                         </article>
                         <article className="flex flex-col items-center justify-center rounded-2xl border border-(--line) bg-(--card) p-5 text-center shadow-[0_8px_20px_rgba(8,23,41,0.05)]">
-                            <p className="text-sm text-(--ink-soft)">Est. Profit / Loss</p>
+                            <p className="text-sm text-(--ink-soft)">{t("ma.estProfitLoss")}</p>
                             <p
                                 className={`mt-2 font-display text-3xl ${report.highlights.totalEstimatedProfitLoss < 0 ? "text-red-600" : ""
                                     }`}
                             >
                                 {formatCurrency(report.highlights.totalEstimatedProfitLoss, report.currencyCode)}
                             </p>
-                            <p className="mt-1 text-xs text-(--ink-soft)">
-                                {formatNumber(report.highlights.totalSoldQty)} units sold · avg cost applied
-                            </p>
+                            <p className="mt-1 text-xs text-(--ink-soft)">{t("rx.marginanalyticspagetsx1559", { p1: formatNumber(report.highlights.totalSoldQty) })}</p>
                         </article>
                     </div>
 
                     {flaggedRows.length > 0 ? (
                         <div className="rounded-2xl border border-(--line) bg-(--card) p-5">
-                            <h2 className="font-display text-xl">Flagged Products ({flaggedRows.length})</h2>
-                            <div className="mt-3 max-h-80 space-y-2 overflow-y-auto pr-1">
+                            <h2 className="font-display text-xl">{t("ma.flagged", { count: flaggedRows.length })}</h2>
+                            <div className="mt-3 max-h-80 space-y-2 overflow-y-auto pe-1">
                                 {flaggedRows.map((row) => (
                                     <div
                                         key={row.productId}
@@ -1573,7 +1572,7 @@ export default function MarginAnalyticsPage() {
                                                     key={flag}
                                                     className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${FLAG_STYLES[flag]}`}
                                                 >
-                                                    {FLAG_LABELS[flag]}
+                                                    {t(FLAG_LABEL_KEYS[flag])}
                                                 </span>
                                             ))}
                                         </div>
@@ -1584,16 +1583,13 @@ export default function MarginAnalyticsPage() {
                     ) : null}
 
                     {report.unconvertedCurrencyCodes.length > 0 ? (
-                        <p className="text-sm text-red-600">
-                            No exchange rate is configured for {report.unconvertedCurrencyCodes.join(", ")} at your home
-                            company — amounts in those currencies are excluded above.
-                        </p>
+                        <p className="text-sm text-red-600">{t("rx.marginanalyticspagetsx1592", { p1: report.unconvertedCurrencyCodes.join(", ") })}</p>
                     ) : null}
 
                     <div className="rounded-2xl border border-(--line) bg-(--card) p-5">
                         <div className="flex flex-wrap items-start justify-between gap-3">
                             <div>
-                                <h2 className="font-display text-2xl">Margin by Product</h2>
+                                <h2 className="font-display text-2xl">{t("ma.marginByProduct")}</h2>
                             </div>
 
                             {report.rows.length > 0 ? (
@@ -1605,7 +1601,7 @@ export default function MarginAnalyticsPage() {
                                         className="inline-flex items-center gap-2 rounded-xl border border-(--line) bg-white px-4 py-2 text-sm font-medium text-(--ink) disabled:cursor-not-allowed disabled:opacity-70"
                                     >
                                         <Download className="h-4 w-4" aria-hidden="true" />
-                                        {exportLoading === "csv" ? "Exporting CSV..." : "Export CSV"}
+                                        {exportLoading === "csv" ? t("ma.exportingCsv") : t("ma.exportCsv")}
                                     </button>
                                     <button
                                         type="button"
@@ -1614,81 +1610,81 @@ export default function MarginAnalyticsPage() {
                                         className="inline-flex items-center gap-2 rounded-xl bg-(--brand) px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                                     >
                                         <Download className="h-4 w-4" aria-hidden="true" />
-                                        {exportLoading === "xlsx" ? "Exporting Excel..." : "Export Excel"}
+                                        {exportLoading === "xlsx" ? t("ma.exportingExcel") : t("ma.exportExcel")}
                                     </button>
                                 </div>
                             ) : null}
                         </div>
 
-                        {reportLoading ? <p className="mt-3 text-sm">Loading report data...</p> : null}
+                        {reportLoading ? <p className="mt-3 text-sm">{t("ma.loadingReportData")}</p> : null}
 
                         {!reportLoading && report.rows.length === 0 ? (
-                            <p className="mt-3 text-sm text-(--ink-soft)">No products matched these filters for the selected period.</p>
+                            <p className="mt-3 text-sm text-(--ink-soft)">{t("ma.noProductsMatchedThese")}</p>
                         ) : null}
 
                         {report.rows.length > 0 ? (
                             <div className="mt-4 relative">
                                 <Search
-                                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
+                                    className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
                                     aria-hidden="true"
                                 />
                                 <input
                                     type="search"
                                     value={tableSearch}
                                     onChange={(event) => setTableSearch(event.target.value)}
-                                    placeholder="Search products, brands, categories, or origin…"
-                                    className="w-full rounded-xl border border-(--line) bg-white py-2 pl-10 pr-4 text-sm"
+                                    placeholder={t("ma.searchProductsBrandsCategories")}
+                                    className="w-full rounded-xl border border-(--line) bg-white py-2 ps-10 pe-4 text-sm"
                                 />
                             </div>
                         ) : null}
 
                         {report.rows.length > 0 ? (
                             <div className="mt-3 overflow-x-auto rounded-xl border border-(--line)">
-                                <table className="min-w-full border-collapse text-left text-sm">
+                                <table className="min-w-full border-collapse text-start text-sm">
                                     <thead className="bg-(--chip) text-(--ink-soft)">
                                         <tr>
                                             <th className="border border-(--line) px-4 py-3 font-medium" />
                                             <th className="border border-(--line) px-4 py-3 font-medium">
                                                 <button type="button" onClick={() => handleSort("productName")} className="cursor-pointer">
-                                                    Product{getSortIndicator("productName")}
+                                                    {t("ma.product")}{getSortIndicator("productName")}
                                                 </button>
                                             </th>
-                                            <th className="border border-(--line) px-4 py-3 font-medium">Brand</th>
-                                            <th className="border border-(--line) px-4 py-3 font-medium">Origin</th>
-                                            <th className="border border-(--line) px-4 py-3 font-medium">Rim</th>
+                                            <th className="border border-(--line) px-4 py-3 font-medium">{t("ma.brand")}</th>
+                                            <th className="border border-(--line) px-4 py-3 font-medium">{t("ma.origin")}</th>
+                                            <th className="border border-(--line) px-4 py-3 font-medium">{t("ma.rim")}</th>
                                             <th className="border border-(--line) px-4 py-3 font-medium">
                                                 <button type="button" onClick={() => handleSort("purchasedQty")} className="cursor-pointer">
-                                                    Purchased Qty{getSortIndicator("purchasedQty")}
+                                                    {t("ma.purchasedQty")}{getSortIndicator("purchasedQty")}
                                                 </button>
                                             </th>
                                             <th className="border border-(--line) px-4 py-3 font-medium">
                                                 <button type="button" onClick={() => handleSort("currentStock")} className="cursor-pointer">
-                                                    Remaining Stock{getSortIndicator("currentStock")}
+                                                    {t("ma.remainingStock")}{getSortIndicator("currentStock")}
                                                 </button>
                                             </th>
                                             <th className="border border-(--line) px-4 py-3 font-medium">
                                                 <button type="button" onClick={() => handleSort("avgTotalCostPerUnit")} className="cursor-pointer">
-                                                    Avg Total Cost{getSortIndicator("avgTotalCostPerUnit")}
+                                                    {t("ma.avgTotalCost")}{getSortIndicator("avgTotalCostPerUnit")}
                                                 </button>
                                             </th>
                                             <th className="border border-(--line) px-4 py-3 font-medium">
                                                 <button type="button" onClick={() => handleSort("soldQty")} className="cursor-pointer">
-                                                    Sold Qty{getSortIndicator("soldQty")}
+                                                    {t("ma.soldQty")}{getSortIndicator("soldQty")}
                                                 </button>
                                             </th>
                                             <th className="border border-(--line) px-4 py-3 font-medium">
                                                 <button type="button" onClick={() => handleSort("avgSalesPrice")} className="cursor-pointer">
-                                                    Avg Sales Price{getSortIndicator("avgSalesPrice")}
+                                                    {t("ma.avgSalesPrice")}{getSortIndicator("avgSalesPrice")}
                                                 </button>
                                             </th>
                                             <th className="border border-(--line) px-4 py-3 font-medium">
                                                 <button type="button" onClick={() => handleSort("marginPercent")} className="cursor-pointer">
-                                                    Margin %{getSortIndicator("marginPercent")}
+                                                    {t("ma.margin")}{getSortIndicator("marginPercent")}
                                                 </button>
                                             </th>
                                             <th className="border border-(--line) px-4 py-3 font-medium">
                                                 <button type="button" onClick={() => handleSort("estimatedProfitLoss")} className="cursor-pointer">
-                                                    Est. Profit/Loss{getSortIndicator("estimatedProfitLoss")}
+                                                    {t("ma.estProfitLoss2")}{getSortIndicator("estimatedProfitLoss")}
                                                 </button>
                                             </th>
                                         </tr>
@@ -1696,9 +1692,7 @@ export default function MarginAnalyticsPage() {
                                     <tbody>
                                         {filteredSortedRows.length === 0 ? (
                                             <tr>
-                                                <td colSpan={11} className="border border-(--line) px-4 py-6 text-center text-sm text-(--ink-soft)">
-                                                    No products match &ldquo;{tableSearch}&rdquo;.
-                                                </td>
+                                                <td colSpan={11} className="border border-(--line) px-4 py-6 text-center text-sm text-(--ink-soft)">{t("rx.marginanalyticspagetsx1704", { p1: tableSearch })}</td>
                                             </tr>
                                         ) : null}
                                         {filteredSortedRows.map((row) => {
@@ -1711,7 +1705,7 @@ export default function MarginAnalyticsPage() {
                                                                 type="button"
                                                                 onClick={() => toggleExpanded(row.productId)}
                                                                 className="inline-flex items-center justify-center rounded-lg p-1 hover:bg-(--chip)"
-                                                                aria-label={expanded ? "Hide cost breakdown" : "Show cost breakdown"}
+                                                                aria-label={expanded ? t("ma.hideCostBreakdown") : t("ma.showCostBreakdown")}
                                                             >
                                                                 {expanded ? (
                                                                     <ChevronDown className="h-4 w-4" aria-hidden="true" />
@@ -1725,9 +1719,7 @@ export default function MarginAnalyticsPage() {
                                                                 <span>{row.productName}</span>
                                                                 {row.originalCurrencies.length > 0 ? (
                                                                     <span
-                                                                        title={`Originally priced in ${row.originalCurrencies.join(
-                                                                            ", "
-                                                                        )}, converted to ${report.currencyCode} using the home company's exchange rate.`}
+                                                                        title={t("ma.originalPriced", { currencies: row.originalCurrencies.join(", "), currency: report.currencyCode })}
                                                                         className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[rgba(109,40,217,0.1)] px-1.5 py-0.5 text-[10px] font-medium text-purple-700"
                                                                     >
                                                                         <Coins className="h-3 w-3" aria-hidden="true" />
@@ -1743,7 +1735,7 @@ export default function MarginAnalyticsPage() {
                                                                             key={flag}
                                                                             className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${FLAG_STYLES[flag]}`}
                                                                         >
-                                                                            {FLAG_LABELS[flag]}
+                                                                            {t(FLAG_LABEL_KEYS[flag])}
                                                                         </span>
                                                                     ))}
                                                                 </div>
@@ -1754,7 +1746,7 @@ export default function MarginAnalyticsPage() {
                                                                 className="mt-1.5 inline-flex cursor-pointer items-center gap-1 rounded-lg border border-(--line) bg-white px-2 py-1 text-[11px] font-medium text-(--brand) hover:bg-(--chip)"
                                                             >
                                                                 <ListTree className="h-3 w-3" aria-hidden="true" />
-                                                                Breakdown
+                                                                {t("ma.breakdown")}
                                                             </button>
                                                         </td>
                                                         <td className="border border-(--line) px-4 py-3 text-(--ink-soft)">{row.brandName}</td>
@@ -1802,31 +1794,31 @@ export default function MarginAnalyticsPage() {
                                                         <tr>
                                                             <td className="border border-(--line) bg-(--chip) px-4 py-4" colSpan={11}>
                                                                 <p className="text-xs font-semibold uppercase tracking-wide text-(--ink-soft)">
-                                                                    Cost breakdown · per unit
+                                                                    {t("ma.costBreakdownPerUnit")}
                                                                 </p>
                                                                 <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
                                                                     <div className="rounded-xl border border-(--line) bg-(--card) px-3.5 py-2.5">
-                                                                        <p className="text-[11px] text-(--ink-soft)">Purchase price</p>
+                                                                        <p className="text-[11px] text-(--ink-soft)">{t("ma.purchasePrice")}</p>
                                                                         <p className="mt-1 text-sm font-semibold">
                                                                             {formatCurrency(row.avgPurchasePrice, report.currencyCode)}
                                                                         </p>
                                                                     </div>
                                                                     <div className="rounded-xl border border-(--line) bg-(--card) px-3.5 py-2.5">
-                                                                        <p className="text-[11px] text-(--ink-soft)">Landed cost</p>
+                                                                        <p className="text-[11px] text-(--ink-soft)">{t("ma.landedCost")}</p>
                                                                         <p className="mt-1 text-sm font-semibold">
                                                                             {formatCurrency(row.avgLandedCostPerUnit, report.currencyCode)}
                                                                         </p>
                                                                     </div>
                                                                     {row.avgOdooCostPerUnit > 0 ? (
                                                                         <div className="rounded-xl border border-(--line) bg-(--card) px-3.5 py-2.5">
-                                                                            <p className="text-[11px] text-(--ink-soft)">Odoo valuation cost</p>
+                                                                            <p className="text-[11px] text-(--ink-soft)">{t("ma.odooValuationCost")}</p>
                                                                             <p className="mt-1 text-sm font-semibold">
                                                                                 {formatCurrency(row.avgOdooCostPerUnit, report.currencyCode)}
                                                                             </p>
                                                                         </div>
                                                                     ) : null}
                                                                     <div className="rounded-xl border border-(--line) bg-(--card) px-3.5 py-2.5">
-                                                                        <p className="text-[11px] text-(--ink-soft)">Operation cost</p>
+                                                                        <p className="text-[11px] text-(--ink-soft)">{t("ma.operationCost")}</p>
                                                                         <p
                                                                             className={`mt-1 text-sm font-semibold ${row.avgOperationCostPerUnit < 0 ? "text-red-600" : ""
                                                                                 }`}
@@ -1835,7 +1827,7 @@ export default function MarginAnalyticsPage() {
                                                                         </p>
                                                                     </div>
                                                                     <div className="rounded-xl border border-(--line) bg-(--card) px-3.5 py-2.5">
-                                                                        <p className="text-[11px] text-(--ink-soft)">Unlinked adjustments</p>
+                                                                        <p className="text-[11px] text-(--ink-soft)">{t("ma.unlinkedAdjustments")}</p>
                                                                         <p
                                                                             className={`mt-1 text-sm font-semibold ${row.avgUnlinkedAdjustmentPerUnit < 0 ? "text-red-600" : ""
                                                                                 }`}
@@ -1844,13 +1836,13 @@ export default function MarginAnalyticsPage() {
                                                                         </p>
                                                                     </div>
                                                                     <div className="rounded-xl border border-(--brand)/30 bg-[rgba(229,26,39,0.06)] px-3.5 py-2.5">
-                                                                        <p className="text-[11px] text-(--ink-soft)">Final landed cost</p>
+                                                                        <p className="text-[11px] text-(--ink-soft)">{t("ma.finalLandedCost")}</p>
                                                                         <p className="mt-1 text-sm font-semibold text-(--brand)">
                                                                             {formatCurrency(row.avgFinalLandedCostPerUnit, report.currencyCode)}
                                                                         </p>
                                                                     </div>
                                                                     <div className="rounded-xl border border-(--line) bg-(--card) px-3.5 py-2.5">
-                                                                        <p className="text-[11px] text-(--ink-soft)">Total cost</p>
+                                                                        <p className="text-[11px] text-(--ink-soft)">{t("ma.totalCost")}</p>
                                                                         <p className="mt-1 text-sm font-semibold">
                                                                             {formatCurrency(row.avgTotalCostPerUnit, report.currencyCode)}
                                                                         </p>
@@ -1859,7 +1851,7 @@ export default function MarginAnalyticsPage() {
                                                                 {row.originalCurrencies.length > 0 ? (
                                                                     <p className="mt-3 flex items-center gap-1.5 text-xs text-(--ink-soft)">
                                                                         <Coins className="h-3.5 w-3.5 text-purple-700" aria-hidden="true" />
-                                                                        {`Originally priced in ${row.originalCurrencies.join(", ")}, converted to ${report.currencyCode} using the home company's exchange rate.`}
+                                                                        {t("ma.originalPriced", { currencies: row.originalCurrencies.join(", "), currency: report.currencyCode })}
                                                                     </p>
                                                                 ) : null}
                                                             </td>
@@ -1913,6 +1905,7 @@ function BreakdownSection({
     emptyText: string;
     showLandedCostColumns?: boolean;
 }) {
+    const { t } = useI18n();
     const totalQty = rows.reduce((sum, row) => sum + row.quantity, 0);
     const totalAmount = rows.reduce((sum, row) => sum + row.amount, 0);
 
@@ -1932,23 +1925,23 @@ function BreakdownSection({
                 <p className="px-4 py-3 text-sm text-(--ink-soft)">{emptyText}</p>
             ) : (
                 <div className="max-h-72 overflow-auto">
-                    <table className="min-w-full border-collapse text-left text-xs">
+                    <table className="min-w-full border-collapse text-start text-xs">
                         <thead className="sticky top-0 bg-(--card) text-(--ink-soft) shadow-[0_1px_0_var(--line)]">
                             <tr>
-                                <th className="px-3 py-2 font-medium">Reference</th>
-                                <th className="px-3 py-2 font-medium">Date</th>
-                                <th className="px-3 py-2 font-medium">Partner / Order</th>
-                                <th className="px-3 py-2 font-medium">Lot</th>
-                                <th className="px-3 py-2 text-right font-medium">{quantityLabel}</th>
-                                <th className="px-3 py-2 text-right font-medium">{unitLabel}</th>
+                                <th className="px-3 py-2 font-medium">{t("ma.reference")}</th>
+                                <th className="px-3 py-2 font-medium">{t("ma.date")}</th>
+                                <th className="px-3 py-2 font-medium">{t("ma.partnerOrder")}</th>
+                                <th className="px-3 py-2 font-medium">{t("ma.lot")}</th>
+                                <th className="px-3 py-2 text-end font-medium">{quantityLabel}</th>
+                                <th className="px-3 py-2 text-end font-medium">{unitLabel}</th>
                                 {showLandedCostColumns ? (
                                     <>
-                                        <th className="px-3 py-2 text-right font-medium">{`Landed Cost (${currencyCode})`}</th>
-                                        <th className="px-3 py-2 text-right font-medium">{`Final Unit Price (${currencyCode})`}</th>
+                                        <th className="px-3 py-2 text-end font-medium">{`Landed Cost (${currencyCode})`}</th>
+                                        <th className="px-3 py-2 text-end font-medium">{t("ma.finalUnitPriceCur", { currency: currencyCode })}</th>
                                     </>
                                 ) : null}
-                                <th className="px-3 py-2 text-right font-medium">Amount</th>
-                                <th className="px-3 py-2 font-medium">Note</th>
+                                <th className="px-3 py-2 text-end font-medium">{t("ma.amount")}</th>
+                                <th className="px-3 py-2 font-medium">{t("ma.note")}</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -1960,17 +1953,17 @@ function BreakdownSection({
                                     <td className="px-3 py-2 text-(--ink-soft)">
                                         {row.lots.length > 0 ? row.lots.join(", ") : "-"}
                                     </td>
-                                    <td className="px-3 py-2 text-right">{formatNumber(row.quantity)}</td>
-                                    <td className="px-3 py-2 text-right">{formatNumber(row.unitPrice)}</td>
+                                    <td className="px-3 py-2 text-end">{formatNumber(row.quantity)}</td>
+                                    <td className="px-3 py-2 text-end">{formatNumber(row.unitPrice)}</td>
                                     {showLandedCostColumns ? (
                                         <>
-                                            <td className="px-3 py-2 text-right">{formatNumber(row.landedCostAmount ?? 0)}</td>
-                                            <td className="px-3 py-2 text-right font-medium">
+                                            <td className="px-3 py-2 text-end">{formatNumber(row.landedCostAmount ?? 0)}</td>
+                                            <td className="px-3 py-2 text-end font-medium">
                                                 {formatNumber(row.finalUnitPrice ?? row.unitPrice)}
                                             </td>
                                         </>
                                     ) : null}
-                                    <td className={`px-3 py-2 text-right font-medium ${row.amount < 0 ? "text-red-600" : ""}`}>
+                                    <td className={`px-3 py-2 text-end font-medium ${row.amount < 0 ? "text-red-600" : ""}`}>
                                         {formatNumber(row.amount)}
                                     </td>
                                     <td className="px-3 py-2 text-(--ink-soft)">{row.note || "-"}</td>
@@ -1980,9 +1973,9 @@ function BreakdownSection({
                         <tfoot className="sticky bottom-0 bg-(--chip)">
                             <tr className="border-t border-(--line) font-semibold">
                                 <td className="px-3 py-2" colSpan={4}>
-                                    Total
+                                    {t("ma.total")}
                                 </td>
-                                <td className="px-3 py-2 text-right">{formatNumber(totalQty)}</td>
+                                <td className="px-3 py-2 text-end">{formatNumber(totalQty)}</td>
                                 <td className="px-3 py-2" />
                                 {showLandedCostColumns ? (
                                     <>
@@ -1990,7 +1983,7 @@ function BreakdownSection({
                                         <td className="px-3 py-2" />
                                     </>
                                 ) : null}
-                                <td className="px-3 py-2 text-right">{formatNumber(totalAmount)}</td>
+                                <td className="px-3 py-2 text-end">{formatNumber(totalAmount)}</td>
                                 <td className="px-3 py-2" />
                             </tr>
                         </tfoot>
@@ -2016,6 +2009,7 @@ function BreakdownModal({
     error: string | null;
     onClose: () => void;
 }) {
+    const { t } = useI18n();
     const [exportLoading, setExportLoading] = useState(false);
     const [exportError, setExportError] = useState<string | null>(null);
 
@@ -2087,13 +2081,13 @@ function BreakdownModal({
 
             appendSection(breakdown.purchases, "Purchase Orders", "Qty", `Unit (${currencyCode})`, true);
             appendSection(breakdown.landedCosts, "Landed Cost Records", "Qty", `Per unit (${currencyCode})`);
-            appendSection(breakdown.operationCosts, "Accounting Corrections", "Share %", `Entry (${currencyCode})`);
+            appendSection(breakdown.operationCosts, "Accounting Corrections", t("ma.share"), `Entry (${currencyCode})`);
             appendSection(breakdown.unlinkedAdjustments, "Unlinked Adjustments", "Qty", `Entry (${currencyCode})`);
             appendSection(breakdown.sales, "Sales Orders", "Qty", `Unit (${currencyCode})`);
 
             writeWorkbook(XLSX, workbook, `${sanitizeFileName(product.productName)}-breakdown.xlsx`);
         } catch (exportErr) {
-            setExportError(exportErr instanceof Error ? exportErr.message : "Failed to export breakdown.");
+            setExportError(exportErr instanceof Error ? exportErr.message : t("ma.failedToExportBreakdown"));
         } finally {
             setExportLoading(false);
         }
@@ -2114,9 +2108,9 @@ function BreakdownModal({
                         {breakdown ? (
                             <p className="mt-0.5 text-xs text-(--ink-soft)">
                                 {breakdown.startDate} → {breakdown.endDate} ·{" "}
-                                {breakdown.dateBasis === "order" ? "Order date basis" : "Receiving / invoice date basis"}
+                                {breakdown.dateBasis === "order" ? t("ma.orderDateBasis") : t("ma.receivingInvoiceDateBasis")}
                                 {breakdown.unifiedLotNames.length > 0
-                                    ? ` · Unified Lot ${breakdown.unifiedLotNames.join(", ")}`
+                                    ? t("ma.unifiedLotNames", { names: breakdown.unifiedLotNames.join(", ") })
                                     : ""}
                             </p>
                         ) : null}
@@ -2130,13 +2124,13 @@ function BreakdownModal({
                                 className="inline-flex items-center gap-2 rounded-xl bg-(--brand) px-3.5 py-1.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                             >
                                 <Download className="h-4 w-4" aria-hidden="true" />
-                                {exportLoading ? "Exporting..." : "Export Excel"}
+                                {exportLoading ? t("ma.exporting") : t("ma.exportExcel")}
                             </button>
                         ) : null}
                         <button
                             type="button"
                             onClick={onClose}
-                            aria-label="Close breakdown"
+                            aria-label={t("ma.closeBreakdown")}
                             className="cursor-pointer rounded-lg p-1 text-(--ink-soft) hover:bg-(--chip)"
                         >
                             <X className="h-5 w-5" aria-hidden="true" />
@@ -2145,27 +2139,27 @@ function BreakdownModal({
                 </header>
 
                 <div className="space-y-4 px-5 py-4">
-                    {loading ? <p className="text-sm">Loading every underlying record…</p> : null}
+                    {loading ? <p className="text-sm">{t("ma.loadingEveryUnderlyingRecord")}</p> : null}
                     {error ? <p className="text-sm text-red-600">{error}</p> : null}
                     {exportError ? <p className="text-sm text-red-600">{exportError}</p> : null}
 
                     {breakdown ? (
                         <>
                             <div className="overflow-x-auto rounded-xl border border-(--line)">
-                                <table className="min-w-full border-collapse text-left text-xs">
+                                <table className="min-w-full border-collapse text-start text-xs">
                                     <thead className="bg-(--chip) text-(--ink-soft)">
                                         <tr>
-                                            <th className="px-3 py-2 font-medium">Product</th>
-                                            <th className="px-3 py-2 font-medium">Brand</th>
-                                            <th className="px-3 py-2 font-medium">Origin</th>
-                                            <th className="px-3 py-2 font-medium">Rim</th>
-                                            <th className="px-3 py-2 text-right font-medium">Purchased Qty</th>
-                                            <th className="px-3 py-2 text-right font-medium">Remaining Stock</th>
-                                            <th className="px-3 py-2 text-right font-medium">Avg Total Cost</th>
-                                            <th className="px-3 py-2 text-right font-medium">Sold Qty</th>
-                                            <th className="px-3 py-2 text-right font-medium">Avg Sales Price</th>
-                                            <th className="px-3 py-2 text-right font-medium">Margin %</th>
-                                            <th className="px-3 py-2 text-right font-medium">Est. Profit/Loss</th>
+                                            <th className="px-3 py-2 font-medium">{t("ma.product")}</th>
+                                            <th className="px-3 py-2 font-medium">{t("ma.brand")}</th>
+                                            <th className="px-3 py-2 font-medium">{t("ma.origin")}</th>
+                                            <th className="px-3 py-2 font-medium">{t("ma.rim")}</th>
+                                            <th className="px-3 py-2 text-end font-medium">{t("ma.purchasedQty")}</th>
+                                            <th className="px-3 py-2 text-end font-medium">{t("ma.remainingStock")}</th>
+                                            <th className="px-3 py-2 text-end font-medium">{t("ma.avgTotalCost")}</th>
+                                            <th className="px-3 py-2 text-end font-medium">{t("ma.soldQty")}</th>
+                                            <th className="px-3 py-2 text-end font-medium">{t("ma.avgSalesPrice")}</th>
+                                            <th className="px-3 py-2 text-end font-medium">{t("ma.margin")}</th>
+                                            <th className="px-3 py-2 text-end font-medium">{t("ma.estProfitLoss2")}</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -2174,18 +2168,18 @@ function BreakdownModal({
                                             <td className="px-3 py-2 text-(--ink-soft)">{product.brandName}</td>
                                             <td className="px-3 py-2 text-(--ink-soft)">{product.originName}</td>
                                             <td className="px-3 py-2 text-(--ink-soft)">{product.rimDiameterName}</td>
-                                            <td className="px-3 py-2 text-right">{formatNumber(product.purchasedQty)}</td>
-                                            <td className="px-3 py-2 text-right">{formatNumber(product.currentStock)}</td>
-                                            <td className="px-3 py-2 text-right">
+                                            <td className="px-3 py-2 text-end">{formatNumber(product.purchasedQty)}</td>
+                                            <td className="px-3 py-2 text-end">{formatNumber(product.currentStock)}</td>
+                                            <td className="px-3 py-2 text-end">
                                                 {formatCurrency(product.avgTotalCostPerUnit, reportCurrencyCode)}
                                             </td>
-                                            <td className="px-3 py-2 text-right">{formatNumber(product.soldQty)}</td>
-                                            <td className="px-3 py-2 text-right">
+                                            <td className="px-3 py-2 text-end">{formatNumber(product.soldQty)}</td>
+                                            <td className="px-3 py-2 text-end">
                                                 {product.soldQty > 0
                                                     ? formatCurrency(product.avgSalesPrice, reportCurrencyCode)
                                                     : "-"}
                                             </td>
-                                            <td className="px-3 py-2 text-right">
+                                            <td className="px-3 py-2 text-end">
                                                 {product.hasSalesData ? (
                                                     <span className={product.marginPercent < 0 ? "text-red-600" : "text-(--accent)"}>
                                                         {formatNumber(product.marginPercent)}%
@@ -2194,7 +2188,7 @@ function BreakdownModal({
                                                     "-"
                                                 )}
                                             </td>
-                                            <td className="px-3 py-2 text-right font-medium">
+                                            <td className="px-3 py-2 text-end font-medium">
                                                 {product.hasSalesData ? (
                                                     <span className={product.estimatedProfitLoss < 0 ? "text-red-600" : ""}>
                                                         {formatCurrency(product.estimatedProfitLoss, reportCurrencyCode)}
@@ -2210,12 +2204,12 @@ function BreakdownModal({
 
                             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
                                 {[
-                                    { label: "Purchased Qty", value: formatNumber(breakdown.totals.purchasedQty) },
-                                    { label: "Purchase Value", value: formatNumber(breakdown.totals.purchaseValue) },
-                                    { label: "Landed Cost", value: formatNumber(breakdown.totals.landedCostValue) },
-                                    { label: "Operation Cost", value: formatNumber(breakdown.totals.operationCostValue) },
-                                    { label: "Sold Qty", value: formatNumber(breakdown.totals.soldQty) },
-                                    { label: "Sales Value", value: formatNumber(breakdown.totals.salesValue) },
+                                    { label: t("ma.tile.purchasedQty"), value: formatNumber(breakdown.totals.purchasedQty) },
+                                    { label: t("ma.tile.purchaseValue"), value: formatNumber(breakdown.totals.purchaseValue) },
+                                    { label: t("ma.tile.landedCost"), value: formatNumber(breakdown.totals.landedCostValue) },
+                                    { label: t("ma.tile.operationCost"), value: formatNumber(breakdown.totals.operationCostValue) },
+                                    { label: t("ma.tile.soldQty"), value: formatNumber(breakdown.totals.soldQty) },
+                                    { label: t("ma.tile.salesValue"), value: formatNumber(breakdown.totals.salesValue) },
                                 ].map((tile) => (
                                     <div key={tile.label} className="rounded-lg bg-(--chip) px-3 py-2">
                                         <p className="text-[10px] text-(--ink-soft)">{tile.label}</p>
@@ -2225,60 +2219,57 @@ function BreakdownModal({
                             </div>
 
                             <BreakdownSection
-                                title="Purchase Orders"
-                                subtitle="Every purchase line counted toward the purchase price"
+                                title={t("ma.purchaseOrders")}
+                                subtitle={t("ma.everyPurchaseLineCounted")}
                                 rows={breakdown.purchases}
                                 currencyCode={currencyCode}
-                                quantityLabel="Qty"
-                                unitLabel={`Unit (${currencyCode})`}
-                                emptyText="No purchases matched this product in the selected period."
+                                quantityLabel={t("ma.qty")}
+                                unitLabel={t("ma.unitCur", { currency: currencyCode })}
+                                emptyText={t("ma.noPurchasesMatchedThis")}
                                 showLandedCostColumns
                             />
 
                             <BreakdownSection
-                                title="Landed Cost Records"
-                                subtitle="Odoo landed-cost allocations posted against these receipts"
+                                title={t("ma.landedCostRecords")}
+                                subtitle={t("ma.odooLandedCostAllocations")}
                                 rows={breakdown.landedCosts}
                                 currencyCode={currencyCode}
-                                quantityLabel="Qty"
-                                unitLabel={`Per unit (${currencyCode})`}
-                                emptyText="No landed cost has been allocated to these receipts yet."
+                                quantityLabel={t("ma.qty")}
+                                unitLabel={t("ma.perUnitCur", { currency: currencyCode })}
+                                emptyText={t("ma.noLandedCostHas")}
                             />
 
                             <BreakdownSection
-                                title="Accounting Corrections"
-                                subtitle={`Miscellaneous Operations entries on account ${"400001.1"} — "Qty" is this product's % share of the order, "Unit" the full entry, "Amount" the allocated share`}
+                                title={t("ma.accountingCorrections")}
+                                subtitle={t("ma.opSubtitle", { account: "400001.1" })}
                                 rows={breakdown.operationCosts}
                                 currencyCode={currencyCode}
-                                quantityLabel="Share %"
-                                unitLabel={`Entry (${currencyCode})`}
-                                emptyText="No operation-cost corrections were found for these purchase orders."
+                                quantityLabel={t("ma.sharePct")}
+                                unitLabel={t("ma.entryCur", { currency: currencyCode })}
+                                emptyText={t("ma.noOperationCostCorrections")}
                             />
 
                             <BreakdownSection
-                                title="Unlinked Valuation Adjustments"
-                                subtitle="Inventory valuation entries with no source document or reference — counted in full toward this product's cost"
+                                title={t("ma.unlinkedValuationAdjustments")}
+                                subtitle={t("ma.inventoryValuationEntriesWith")}
                                 rows={breakdown.unlinkedAdjustments}
                                 currencyCode={currencyCode}
-                                quantityLabel="Qty"
-                                unitLabel={`Entry (${currencyCode})`}
-                                emptyText="No unlinked valuation adjustments were found."
+                                quantityLabel={t("ma.qty")}
+                                unitLabel={t("ma.entryCur", { currency: currencyCode })}
+                                emptyText={t("ma.noUnlinkedValuationAdjustments")}
                             />
 
                             <BreakdownSection
-                                title="Sales Orders"
-                                subtitle="Every sale counted toward the selling price, with the lot each shipped from"
+                                title={t("ma.salesOrders")}
+                                subtitle={t("ma.everySaleCountedToward")}
                                 rows={breakdown.sales}
                                 currencyCode={currencyCode}
-                                quantityLabel="Qty"
-                                unitLabel={`Unit (${currencyCode})`}
-                                emptyText="No sales matched this product in the selected period."
+                                quantityLabel={t("ma.qty")}
+                                unitLabel={t("ma.unitCur", { currency: currencyCode })}
+                                emptyText={t("ma.noSalesMatchedThis")}
                             />
 
-                            <p className="text-[11px] text-(--ink-soft)">
-                                All amounts converted to {currencyCode}. These are the exact records the report totals were
-                                built from — the section totals above add up to the figures on the product row.
-                            </p>
+                            <p className="text-[11px] text-(--ink-soft)">{t("rx.marginanalyticspagetsx2283", { p1: currencyCode })}</p>
                         </>
                     ) : null}
                 </div>

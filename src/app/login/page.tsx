@@ -4,8 +4,10 @@ import Image from "next/image";
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
+import { useI18n } from "@/lib/i18n/provider";
 
 export default function LoginPage() {
+    const { t } = useI18n();
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [loading, setLoading] = useState(false);
@@ -23,7 +25,7 @@ export default function LoginPage() {
             await login(email, password);
             router.replace("/dashboard");
         } catch (submitError) {
-            setError(submitError instanceof Error ? submitError.message : "Login failed");
+            setError(submitError instanceof Error ? submitError.message : t("login.loginFailed"));
         } finally {
             setLoading(false);
         }
@@ -42,19 +44,19 @@ export default function LoginPage() {
                 <div className="flex items-start justify-between gap-4">
                     <div>
                         <span className="inline-flex rounded-full bg-[rgba(74,184,72,0.12)] px-2.5 py-1 text-[11px] font-medium uppercase tracking-[0.12em] text-(--accent)">
-                            Odoo++ Sales Hub
+                            {t("login.odooSalesHub")}
                         </span>
-                        <p className="mt-4 font-display text-3xl text-(--brand)">Welcome back</p>
-                        <p className="mt-2 text-sm text-(--ink-soft)">Sign in to continue to your Odoo operations workspace.</p>
+                        <p className="mt-4 font-display text-3xl text-(--brand)">{t("login.welcomeBack")}</p>
+                        <p className="mt-2 text-sm text-(--ink-soft)">{t("login.signInToContinue")}</p>
                     </div>
                     <div className="overflow-hidden rounded-2xl shadow-[0_10px_24px_rgba(229,26,39,0.18)]">
-                        <Image src="/logo.png" alt="Al Amal Odoo++ logo" width={44} height={44} className="h-11 w-11" priority unoptimized />
+                        <Image src="/logo.png" alt={t("login.alAmalOdooLogo")} width={44} height={44} className="h-11 w-11" priority unoptimized />
                     </div>
                 </div>
 
                 <div className="mt-8 space-y-4">
                     <label className="block text-sm">
-                        <span className="mb-1 block text-(--ink-soft)">Email</span>
+                        <span className="mb-1 block text-(--ink-soft)">{t("login.email")}</span>
                         <input
                             type="email"
                             value={email}
@@ -65,7 +67,7 @@ export default function LoginPage() {
                     </label>
 
                     <label className="block text-sm">
-                        <span className="mb-1 block text-(--ink-soft)">Password</span>
+                        <span className="mb-1 block text-(--ink-soft)">{t("login.password")}</span>
                         <input
                             type="password"
                             value={password}
@@ -84,7 +86,7 @@ export default function LoginPage() {
                     disabled={loading}
                     className="mt-6 w-full rounded-xl bg-(--brand) px-4 py-2.5 font-medium text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-70"
                 >
-                    {loading ? "Please wait..." : "Sign In"}
+                    {loading ? t("login.pleaseWait") : t("login.signIn")}
                 </button>
             </form>
         </div>

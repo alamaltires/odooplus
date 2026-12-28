@@ -4,6 +4,7 @@ import { useState } from "react";
 import { getAuth } from "firebase/auth";
 import { AlertCircle, CheckCircle } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
+import { useI18n } from "@/lib/i18n/provider";
 
 type TestResult = {
     success: boolean;
@@ -14,6 +15,7 @@ type TestResult = {
 };
 
 export default function TestConnectionPage() {
+    const { t } = useI18n();
     const { user } = useAuth();
     const [testing, setTesting] = useState(false);
     const [result, setResult] = useState<TestResult | null>(null);
@@ -22,7 +24,7 @@ export default function TestConnectionPage() {
         if (!user) {
             setResult({
                 success: false,
-                error: "You must be logged in to test the connection",
+                error: t("tconn.notLoggedIn"),
             });
             return;
         }
@@ -37,7 +39,7 @@ export default function TestConnectionPage() {
             if (!token) {
                 setResult({
                     success: false,
-                    error: "Could not get authentication token",
+                    error: t("tconn.noToken"),
                 });
                 return;
             }
@@ -55,7 +57,7 @@ export default function TestConnectionPage() {
         } catch (error) {
             setResult({
                 success: false,
-                error: error instanceof Error ? error.message : "Network error",
+                error: error instanceof Error ? error.message : t("tconn.networkError"),
             });
         } finally {
             setTesting(false);
@@ -64,9 +66,9 @@ export default function TestConnectionPage() {
 
     return (
         <section className="max-w-2xl">
-            <h1 className="font-display text-3xl">Odoo Connection Test</h1>
+            <h1 className="font-display text-3xl">{t("tconn.odooConnectionTest")}</h1>
             <p className="mt-1 text-sm text-(--ink-soft)">
-                Run a quick diagnostic to verify your Odoo credentials are working correctly.
+                {t("tconn.runAQuickDiagnostic")}
             </p>
 
             <div className="mt-6 rounded-2xl border border-(--line) bg-(--card) p-5">
@@ -75,7 +77,7 @@ export default function TestConnectionPage() {
                     disabled={testing}
                     className="rounded-xl bg-(--brand) px-5 py-2 text-sm font-medium text-white disabled:opacity-70"
                 >
-                    {testing ? "Testing Connection..." : "Test Connection"}
+                    {testing ? t("tconn.testingConnection") : t("tconn.testConnection")}
                 </button>
             </div>
 
@@ -98,8 +100,8 @@ export default function TestConnectionPage() {
                                     }`}
                             >
                                 {result.success
-                                    ? "✓ Connection Successful"
-                                    : "✗ Connection Failed"}
+                                    ? t("tconn.success")
+                                    : t("tconn.failed")}
                             </p>
                             <p
                                 className={`mt-1 text-sm ${result.success
@@ -109,17 +111,17 @@ export default function TestConnectionPage() {
                             >
                                 {result.success ? (
                                     <>
-                                        User ID: <strong>{result.uid}</strong>
+                                        {t("tconn.userId")} <strong>{result.uid}</strong>
                                         <br />
-                                        Product Categories Found:{" "}
+                                        {t("tconn.categoriesFound")}{" "}
                                         <strong>{result.categoriesFound}</strong>
                                     </>
                                 ) : (
                                     <>
-                                        <strong>Error at step:</strong>{" "}
+                                        <strong>{t("tconn.errorAtStep")}</strong>{" "}
                                         {result.step || "initial"}
                                         <br />
-                                        <strong>Details:</strong>{" "}
+                                        <strong>{t("tconn.details")}</strong>{" "}
                                         {result.error}
                                     </>
                                 )}
@@ -130,26 +132,23 @@ export default function TestConnectionPage() {
             ) : null}
 
             <div className="mt-8 rounded-2xl border border-(--line) bg-(--card) p-5">
-                <h2 className="font-display text-lg">Troubleshooting</h2>
+                <h2 className="font-display text-lg">{t("tconn.troubleshooting")}</h2>
                 <ul className="mt-4 space-y-2 text-sm text-(--ink-soft)">
                     <li>
-                        ✓ Make sure your credentials are saved in
-                        <span className="font-medium text-(--ink)"> Settings</span>
+                        {t("tconn.makeSureYourCredentials")}
+                        <span className="font-medium text-(--ink)"> {t("tconn.settings")}</span>
                     </li>
                     <li>
-                        ✓ Verify your Odoo user account exists and is active
+                        {t("tconn.verifyYourOdooUser")}
                     </li>
                     <li>
-                        ✓ Confirm your account has admin or appropriate module
-                        access (Sales, Inventory, Stock)
+                        {t("tconn.confirmYourAccountHas")}
                     </li>
                     <li>
-                        ✓ Check your Odoo URL is correct (e.g.,
-                        https://your-instance.odoo.com)
+                        {t("tconn.checkYourOdooUrl")}
                     </li>
                     <li>
-                        ✓ Ensure there are no IP restrictions on your Odoo
-                        instance
+                        {t("tconn.ensureThereAreNo")}
                     </li>
                 </ul>
             </div>

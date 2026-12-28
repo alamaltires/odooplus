@@ -7,6 +7,21 @@ import { useAuth } from "@/lib/auth-context";
 import { getCompanies, getSavedDashboard, refreshDashboardCard } from "@/lib/client-odoo";
 import { getSelectedCompanyIds, subscribeSelectedCompanyIds } from "@/lib/company-filter";
 import { visibleDashboardCards, type DashboardCardData, type DashboardCardId } from "@/lib/dashboard-cards";
+import { useI18n } from "@/lib/i18n/provider";
+import { fmtDate, fmtNumber } from "@/lib/i18n/format";
+import type { MessageKey } from "@/lib/i18n/messages/en";
+
+type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
+
+const CARD_TITLE_KEYS: Record<string, MessageKey> = {
+    today: "dash.card.today",
+    receivables: "dash.card.receivables",
+    sales: "dash.card.sales",
+    pending: "dash.card.pending",
+    stock: "dash.card.stock",
+    topProducts: "dash.card.topProducts",
+    topBrands: "dash.card.topBrands",
+};
 
 type CardState = { status: "loading" | "ready" | "empty" | "error"; data?: unknown; fetchedAt?: string; companyKey?: string; error?: string; refreshing?: boolean };
 
@@ -16,17 +31,17 @@ function compact(value: number) {
     const abs = Math.abs(value);
     if (abs >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`;
     if (abs >= 10_000) return `${(value / 1_000).toFixed(1)}K`;
-    return Math.round(value).toLocaleString("en-US");
+    return fmtNumber(Math.round(value));
 }
 
-function timeAgo(iso: string | undefined, now: number) {
+function timeAgo(iso: string | undefined, now: number, t: Translate) {
     if (!iso) return "";
     const minutes = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60000));
-    if (minutes < 1) return "just now";
-    if (minutes < 60) return `${minutes} min ago`;
+    if (minutes < 1) return t("dash.ago.justNow");
+    if (minutes < 60) return t("dash.ago.min", { count: fmtNumber(minutes) });
     const hours = Math.round(minutes / 60);
-    if (hours < 24) return `${hours} h ago`;
-    return `${Math.round(hours / 24)} d ago`;
+    if (hours < 24) return t("dash.ago.hour", { count: fmtNumber(hours) });
+    return t("dash.ago.day", { count: fmtNumber(Math.round(hours / 24)) });
 }
 
 /** Counts up to `target` (and from the previous figure on a refresh). */
@@ -51,12 +66,13 @@ function useCountUp(target: number, duration = 900) {
     return value;
 }
 
-function Count({ value, format = (n: number) => Math.round(n).toLocaleString("en-US") }: { value: number; format?: (n: number) => string }) {
+function Count({ value, format = (n: number) => fmtNumber(Math.round(n)) }: { value: number; format?: (n: number) => string }) {
     return <>{format(useCountUp(value))}</>;
 }
 
 function Delta({ now, prev, label }: { now: number; prev: number; label: string }) {
-    if (!prev) return <span className="text-xs text-(--ink-soft)">no data{label ? ` for ${label}` : ""}</span>;
+    const { t } = useI18n();
+    if (!prev) return <span className="text-xs text-(--ink-soft)">{label ? t("dash.noDataFor", { label }) : t("dash.noData")}</span>;
     const pct = ((now - prev) / Math.abs(prev)) * 100;
     const up = pct >= 0;
     const Icon = up ? ArrowUpRight : ArrowDownRight;
@@ -67,16 +83,17 @@ function Delta({ now, prev, label }: { now: number; prev: number; label: string 
             }`}
         >
             <Icon className="h-3.5 w-3.5" />
-            {Math.abs(pct).toFixed(0)}%
-            {label ? <span className="ml-1 font-normal opacity-70">{label}</span> : null}
+            {fmtNumber(Math.abs(pct), { maximumFractionDigits: 0 })}%
+            {label ? <span className="ms-1 font-normal opacity-70">{label}</span> : null}
         </span>
     );
 }
 
 function Skeleton() {
+    const { t } = useI18n();
     const bar = "rounded-lg bg-[linear-gradient(90deg,var(--chip)_25%,#fff_50%,var(--chip)_75%)] bg-[length:200%_100%] animate-[dash-shimmer_1.4s_linear_infinite]";
     return (
-        <div className="space-y-3" aria-label="Loading">
+        <div className="space-y-3" aria-label={t("dash.loading")}>
             <div className={`h-9 w-28 ${bar}`} />
             <div className={`h-3 w-full ${bar}`} />
             <div className={`h-3 w-2/3 ${bar}`} />
@@ -94,6 +111,7 @@ function niceMax(value: number) {
 
 /** One bar per day of the month, with the axis, last month's daily average and the key figures spelled out. */
 function SalesChart({ data }: { data: DashboardCardData["sales"] }) {
+    const { t } = useI18n();
     const [hover, setHover] = useState<number | null>(null);
     const total = data.daysInMonth;
     const elapsed = data.thisMonth.length;
@@ -102,32 +120,32 @@ function SalesChart({ data }: { data: DashboardCardData["sales"] }) {
     const projected = avg * total;
     const best = data.thisMonth.reduce((top, value, index) => (value > top.value ? { value, index } : top), { value: 0, index: -1 });
     const top = niceMax(Math.max(...data.thisMonth, lastAvg, 1));
-    const monthLabel = new Date(`${data.month}-01T00:00:00`).toLocaleString("en-GB", { month: "short" });
-    const dayName = (day: number) => new Date(`${data.month}-${String(day + 1).padStart(2, "0")}T00:00:00`).toLocaleString("en-GB", { weekday: "short" });
+    const monthLabel = fmtDate(new Date(`${data.month}-01T00:00:00`), { month: "short" });
+    const dayName = (day: number) => fmtDate(new Date(`${data.month}-${String(day + 1).padStart(2, "0")}T00:00:00`), { weekday: "short" });
     const active = hover ?? elapsed - 1;
 
     return (
         <div>
             <div className="mb-3 grid grid-cols-3 gap-3 text-sm">
                 <div>
-                    <p className="text-xs text-(--ink-soft)">Daily average</p>
+                    <p className="text-xs text-(--ink-soft)">{t("dash.dailyAverage")}</p>
                     <p className="font-semibold tabular-nums">{compact(avg)}</p>
-                    <p className="text-[11px] text-(--ink-soft)">last month {compact(lastAvg)}</p>
+                    <p className="text-[11px] text-(--ink-soft)">{t("dash.lastMonthValue", { value: compact(lastAvg) })}</p>
                 </div>
                 <div>
-                    <p className="text-xs text-(--ink-soft)">Best day</p>
+                    <p className="text-xs text-(--ink-soft)">{t("dash.bestDay")}</p>
                     <p className="font-semibold tabular-nums">{best.index >= 0 ? compact(best.value) : "—"}</p>
-                    <p className="text-[11px] text-(--ink-soft)">{best.index >= 0 ? `${monthLabel} ${best.index + 1} (${dayName(best.index)})` : ""}</p>
+                    <p className="text-[11px] text-(--ink-soft)">{best.index >= 0 ? `${monthLabel} ${fmtNumber(best.index + 1)} (${dayName(best.index)})` : ""}</p>
                 </div>
                 <div>
-                    <p className="text-xs text-(--ink-soft)">On pace for</p>
+                    <p className="text-xs text-(--ink-soft)">{t("dash.onPaceFor")}</p>
                     <p className="font-semibold tabular-nums">{compact(projected)}</p>
-                    <p className="text-[11px] text-(--ink-soft)">last month {compact(data.prevMonthTotal)}</p>
+                    <p className="text-[11px] text-(--ink-soft)">{t("dash.lastMonthValue", { value: compact(data.prevMonthTotal) })}</p>
                 </div>
             </div>
 
             <div className="flex gap-2">
-                <div className="flex h-36 flex-col justify-between text-right text-[10px] text-(--ink-soft) tabular-nums">
+                <div className="flex h-36 flex-col justify-between text-end text-[10px] text-(--ink-soft) tabular-nums">
                     <span>{compact(top)}</span>
                     <span>{compact(top / 2)}</span>
                     <span>0</span>
@@ -139,7 +157,7 @@ function SalesChart({ data }: { data: DashboardCardData["sales"] }) {
                     <div
                         className="absolute inset-x-0 z-10 border-t-2 border-dashed border-slate-400"
                         style={{ top: `${100 - Math.min(100, (lastAvg / top) * 100)}%` }}
-                        title={`Last month's daily average: ${compact(lastAvg)}`}
+                        title={t("dash.lastMonthAvgTitle", { value: compact(lastAvg) })}
                     />
                     <div className="absolute inset-0 flex items-end gap-[3px]">
                         {Array.from({ length: total }, (_, day) => {
@@ -161,7 +179,7 @@ function SalesChart({ data }: { data: DashboardCardData["sales"] }) {
                 </div>
             </div>
 
-            <div className="ml-9 mt-1 flex justify-between text-[10px] text-(--ink-soft)">
+            <div className="ms-9 mt-1 flex justify-between text-[10px] text-(--ink-soft)">
                 {[1, Math.ceil(total / 4), Math.ceil(total / 2), Math.ceil((total * 3) / 4), total].map((label) => (
                     <span key={label}>{label}</span>
                 ))}
@@ -169,18 +187,18 @@ function SalesChart({ data }: { data: DashboardCardData["sales"] }) {
 
             <p className="mt-2 text-xs text-(--ink-soft)">
                 <span className="font-medium text-(--ink)">
-                    {dayName(active)} {monthLabel} {active + 1}: {compact(data.thisMonth[active] ?? 0)}
+                    {dayName(active)} {monthLabel} {fmtNumber(active + 1)}: {compact(data.thisMonth[active] ?? 0)}
                 </span>
-                {data.lastMonth[active] !== undefined ? ` · last month the same day ${compact(data.lastMonth[active])}` : ""}
+                {data.lastMonth[active] !== undefined ? t("dash.lastMonthSameDay", { value: compact(data.lastMonth[active]) }) : ""}
                 <span className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
                     <span className="inline-flex items-center gap-1.5">
-                        <span className="h-2 w-2 rounded-sm bg-emerald-500/80" /> at or above last month&apos;s daily average
+                        <span className="h-2 w-2 rounded-sm bg-emerald-500/80" /> {t("dash.atOrAbove")}
                     </span>
                     <span className="inline-flex items-center gap-1.5">
-                        <span className="h-2 w-2 rounded-sm bg-orange-300" /> below it
+                        <span className="h-2 w-2 rounded-sm bg-orange-300" /> {t("dash.belowIt")}
                     </span>
                     <span className="inline-flex items-center gap-1.5">
-                        <span className="h-0 w-4 border-t-2 border-dashed border-slate-400" /> last month&apos;s daily average
+                        <span className="h-0 w-4 border-t-2 border-dashed border-slate-400" /> {t("dash.lastMonthAvg")}
                     </span>
                 </span>
             </p>
@@ -190,19 +208,20 @@ function SalesChart({ data }: { data: DashboardCardData["sales"] }) {
 
 /** The same figure split by company; only shown when more than one company contributes. */
 function CompanyRows({ rows, value, unit = "" }: { rows?: Array<{ id: number; name: string }>; value: (row: never) => number; unit?: string }) {
+    const { t } = useI18n();
     if (!rows || rows.length < 2) return null;
     const read = value as unknown as (row: { id: number; name: string }) => number;
     const total = rows.reduce((sum, row) => sum + Math.max(0, read(row)), 0);
     return (
         <ul className="mt-3 space-y-1.5 border-t border-dashed border-(--line) pt-2">
-            <li className="text-[11px] font-medium uppercase tracking-wide text-(--ink-soft)">By company</li>
+            <li className="text-[11px] font-medium uppercase tracking-wide text-(--ink-soft)">{t("dash.byCompany")}</li>
             {rows.map((row) => (
                 <li key={row.id} className="flex items-baseline justify-between gap-3 text-xs">
                     <span className="min-w-0 truncate">{row.name}</span>
                     <span className="shrink-0 tabular-nums">
                         <span className="font-semibold">{compact(read(row))}</span>
                         {unit ? ` ${unit}` : ""}
-                        {total > 0 ? <span className="ml-1.5 text-(--ink-soft)">{Math.round((Math.max(0, read(row)) / total) * 100)}%</span> : null}
+                        {total > 0 ? <span className="ms-1.5 text-(--ink-soft)">{Math.round((Math.max(0, read(row)) / total) * 100)}%</span> : null}
                     </span>
                 </li>
             ))}
@@ -221,7 +240,8 @@ function Stat({ label, children, tone }: { label: string; children: ReactNode; t
 }
 
 function StockCard({ data }: { data: DashboardCardData["stock"] }) {
-    if (data.total <= 0) return <p className="text-sm text-(--ink-soft)">No stock on hand.</p>;
+    const { t } = useI18n();
+    if (data.total <= 0) return <p className="text-sm text-(--ink-soft)">{t("dash.noStockOnHand")}</p>;
     const free = Math.max(0, data.total - data.reserved);
     const freeShare = (free / data.total) * 100;
     const top = Math.max(...data.warehouses.map((item) => item.units), 1);
@@ -231,14 +251,14 @@ function StockCard({ data }: { data: DashboardCardData["stock"] }) {
                 <p className="font-display text-4xl leading-none tabular-nums">
                     <Count value={data.total} />
                 </p>
-                <p className="mt-1.5 text-xs text-(--ink-soft)">units on hand</p>
+                <p className="mt-1.5 text-xs text-(--ink-soft)">{t("dash.unitsOnHand")}</p>
                 <div className="mt-4 flex h-2 overflow-hidden rounded-full bg-(--chip)">
-                    <div className="h-full origin-left bg-emerald-500 animate-[dash-bar_1s_ease-out_both]" style={{ width: `${freeShare}%` }} />
+                    <div className="h-full origin-left rtl:origin-right bg-emerald-500 animate-[dash-bar_1s_ease-out_both]" style={{ width: `${freeShare}%` }} />
                 </div>
                 <p className="mt-1.5 text-xs text-(--ink-soft)">
-                    <span className="font-semibold text-emerald-700">{Math.round(free).toLocaleString("en-US")}</span> free to sell ({freeShare.toFixed(0)}%)
+                    <span className="font-semibold text-emerald-700">{fmtNumber(Math.round(free))}</span> {t("dash.freeToSell", { percent: fmtNumber(freeShare, { maximumFractionDigits: 0 }) })}
                     <br />
-                    {Math.round(data.reserved).toLocaleString("en-US")} reserved for orders
+                    {t("dash.reservedForOrders", { count: fmtNumber(Math.round(data.reserved)) })}
                 </p>
             </div>
             <ul className="space-y-3">
@@ -247,12 +267,12 @@ function StockCard({ data }: { data: DashboardCardData["stock"] }) {
                         <div className="flex items-baseline justify-between gap-3 text-sm">
                             <span className="min-w-0 truncate font-medium">{item.name}</span>
                             <span className="shrink-0 tabular-nums">
-                                {Math.round(item.units).toLocaleString("en-US")} <span className="text-xs text-(--ink-soft)">{((item.units / data.total) * 100).toFixed(0)}%</span>
+                                {fmtNumber(Math.round(item.units))} <span className="text-xs text-(--ink-soft)">{fmtNumber((item.units / data.total) * 100, { maximumFractionDigits: 0 })}%</span>
                             </span>
                         </div>
                         <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-(--chip)">
                             <div
-                                className="h-full origin-left rounded-full bg-gradient-to-r from-(--brand) to-orange-400 animate-[dash-bar_0.9s_ease-out_both]"
+                                className="h-full origin-left rtl:origin-right rounded-full bg-gradient-to-r from-(--brand) to-orange-400 animate-[dash-bar_0.9s_ease-out_both]"
                                 style={{ width: `${Math.max(3, (item.units / top) * 100)}%`, animationDelay: `${index * 80}ms` }}
                             />
                         </div>
@@ -260,9 +280,18 @@ function StockCard({ data }: { data: DashboardCardData["stock"] }) {
                 ))}
             </ul>
             <div className="sm:col-span-2">
-                <CompanyRows rows={data.companies} value={((row: { units: number }) => row.units) as never} unit="units" />
+                <CompanyRows rows={data.companies} value={((row: { units: number }) => row.units) as never} unit={t("dash.units")} />
             </div>
         </div>
+    );
+}
+
+function CardFailedHint() {
+    const { t } = useI18n();
+    return (
+        <p className="flex items-start gap-1.5 text-sm text-amber-700">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /> {t("dash.savedFiguresAreOut")}
+        </p>
     );
 }
 
@@ -274,9 +303,7 @@ class CardBoundary extends Component<{ children: ReactNode }, { failed: boolean 
     }
     render() {
         return this.state.failed ? (
-            <p className="flex items-start gap-1.5 text-sm text-amber-700">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /> Saved figures are out of date. Press Refresh data.
-            </p>
+            <CardFailedHint />
         ) : (
             this.props.children
         );
@@ -284,14 +311,15 @@ class CardBoundary extends Component<{ children: ReactNode }, { failed: boolean 
 }
 
 function CardBody({ id, data }: { id: DashboardCardId; data: unknown }) {
+    const { t } = useI18n();
     switch (id) {
         case "today": {
             const d = data as DashboardCardData["today"];
             const before = d.prev;
             const items = [
-                { label: "Pending orders", value: d.pending, prev: before?.pending ?? 0, bar: "bg-orange-400", dot: "bg-orange-400" },
-                { label: "Confirmed orders", value: d.confirmed, prev: before?.confirmed ?? 0, bar: "bg-emerald-500", dot: "bg-emerald-500" },
-                { label: "Issued invoices", value: d.invoices, prev: before?.invoices ?? 0, bar: "bg-blue-500", dot: "bg-blue-500" },
+                { label: t("dash.pendingOrders"), value: d.pending, prev: before?.pending ?? 0, bar: "bg-orange-400", dot: "bg-orange-400" },
+                { label: t("dash.confirmedOrders"), value: d.confirmed, prev: before?.confirmed ?? 0, bar: "bg-emerald-500", dot: "bg-emerald-500" },
+                { label: t("dash.issuedInvoices"), value: d.invoices, prev: before?.invoices ?? 0, bar: "bg-blue-500", dot: "bg-blue-500" },
             ];
             // At least 4 so the axis reads 4 / 2 / 0 for small counts instead of repeating 1.
             const top = Math.max(4, niceMax(Math.max(...items.flatMap((item) => [item.value, item.prev]), 1)));
@@ -303,15 +331,15 @@ function CardBody({ id, data }: { id: DashboardCardId; data: unknown }) {
                             <Count value={d.invoices} />
                         </p>
                         <div className="mt-3 flex flex-wrap items-center gap-2">
-                            <Delta now={d.invoices} prev={items[2].prev} label="vs yesterday" />
+                            <Delta now={d.invoices} prev={items[2].prev} label={t("dash.vsYesterday")} />
                         </div>
-                        <p className="mt-2 text-sm text-(--ink-soft)">invoices issued today</p>
+                        <p className="mt-2 text-sm text-(--ink-soft)">{t("dash.invoicesIssuedToday")}</p>
                         <ul className="mt-3 space-y-2 text-sm">
                             {items.slice(0, 2).map((item) => (
                                 <li key={item.label} className="flex flex-wrap items-center gap-x-2 gap-y-1">
                                     <span className={`h-2 w-2 rounded-full ${item.dot}`} />
-                                    <span className="font-semibold tabular-nums">{item.value.toLocaleString("en-US")}</span>
-                                    <span className="text-(--ink-soft)">{item.label.toLowerCase()}</span>
+                                    <span className="font-semibold tabular-nums">{fmtNumber(item.value)}</span>
+                                    <span className="text-(--ink-soft)">{item.label}</span>
                                     <Delta now={item.value} prev={item.prev} label="" />
                                 </li>
                             ))}
@@ -320,14 +348,14 @@ function CardBody({ id, data }: { id: DashboardCardId; data: unknown }) {
                     <div>
                         <div className="mb-2 flex items-center gap-4 text-xs text-(--ink-soft)">
                             <span className="inline-flex items-center gap-1.5">
-                                <span className="h-2 w-2 rounded-sm bg-slate-300" /> Yesterday
+                                <span className="h-2 w-2 rounded-sm bg-slate-300" /> {t("dash.yesterday")}
                             </span>
                             <span className="inline-flex items-center gap-1.5">
-                                <span className="h-2 w-2 rounded-sm bg-(--brand)" /> Today
+                                <span className="h-2 w-2 rounded-sm bg-(--brand)" /> {t("dash.today")}
                             </span>
                         </div>
                         <div className="flex gap-2">
-                            <div className="flex h-36 flex-col justify-between text-right text-[10px] text-(--ink-soft) tabular-nums">
+                            <div className="flex h-36 flex-col justify-between text-end text-[10px] text-(--ink-soft) tabular-nums">
                                 <span>{compact(top)}</span>
                                 <span>{compact(top / 2)}</span>
                                 <span>0</span>
@@ -344,7 +372,7 @@ function CardBody({ id, data }: { id: DashboardCardId; data: unknown }) {
                                                 { value: item.value, color: item.bar, delay: index * 120 + 80 },
                                             ].map((bar, barIndex) => (
                                                 <div key={barIndex} className="flex h-full w-1/2 flex-col items-center justify-end">
-                                                    <span className="mb-1 text-[11px] font-semibold tabular-nums">{bar.value.toLocaleString("en-US")}</span>
+                                                    <span className="mb-1 text-[11px] font-semibold tabular-nums">{fmtNumber(bar.value)}</span>
                                                     <div
                                                         className={`w-full origin-bottom rounded-t-md ${bar.color} animate-[dash-grow_0.8s_ease-out_both]`}
                                                         style={{ height: barHeight(bar.value), animationDelay: `${bar.delay}ms` }}
@@ -356,7 +384,7 @@ function CardBody({ id, data }: { id: DashboardCardId; data: unknown }) {
                                 </div>
                             </div>
                         </div>
-                        <div className="ml-9 mt-1 flex justify-around gap-4 px-2 text-center text-[11px] text-(--ink-soft)">
+                        <div className="ms-9 mt-1 flex justify-around gap-4 px-2 text-center text-[11px] text-(--ink-soft)">
                             {items.map((item) => (
                                 <span key={item.label} className="w-full max-w-28">
                                     {item.label}
@@ -376,11 +404,11 @@ function CardBody({ id, data }: { id: DashboardCardId; data: unknown }) {
                             <Count value={d.mtd} format={compact} />
                         </p>
                         <div className="mt-3 flex flex-wrap items-center gap-2">
-                            <Delta now={d.mtd} prev={d.prevSamePeriod} label="vs same days last month" />
+                            <Delta now={d.mtd} prev={d.prevSamePeriod} label={t("dash.vsSameDaysLast")} />
                         </div>
                         <p className="mt-2 text-xs text-(--ink-soft)">
                             {d.currency ? `${d.currency} · ` : ""}
-                            {(d.invoices ?? 0).toLocaleString("en-US")} invoices · last month total {compact(d.prevMonthTotal)}
+                            {t("dash.invoicesLastTotal", { count: fmtNumber(d.invoices ?? 0), value: compact(d.prevMonthTotal) })}
                         </p>
                         <CompanyRows rows={d.companies} value={((row: { mtd: number }) => row.mtd) as never} unit={d.currency} />
                     </div>
@@ -394,11 +422,11 @@ function CardBody({ id, data }: { id: DashboardCardId; data: unknown }) {
             const cur = d.currency ? ` ${d.currency}` : "";
             const aging = d.buckets
                 ? [
-                      { label: "1 month", value: d.buckets.d1_30 },
-                      { label: "2 months", value: d.buckets.d31_60 },
-                      { label: "3 months", value: d.buckets.d61_90 },
-                      { label: "4 months", value: d.buckets.d91_120 },
-                      { label: "Older", value: d.buckets.older },
+                      { label: t("dash.aging.1"), value: d.buckets.d1_30 },
+                      { label: t("dash.aging.2"), value: d.buckets.d31_60 },
+                      { label: t("dash.aging.3"), value: d.buckets.d61_90 },
+                      { label: t("dash.aging.4"), value: d.buckets.d91_120 },
+                      { label: t("dash.aging.older"), value: d.buckets.older },
                   ]
                 : [];
             const topAging = Math.max(...aging.map((item) => Math.abs(item.value)), 1);
@@ -406,19 +434,18 @@ function CardBody({ id, data }: { id: DashboardCardId; data: unknown }) {
                 <>
                     <p className={`font-display text-4xl leading-none tabular-nums ${d.overdue > 0 ? "text-red-600" : "text-emerald-600"}`}>
                         <Count value={d.overdue} format={compact} />
-                        <span className="ml-1.5 text-sm font-normal text-(--ink-soft)">{d.currency}</span>
+                        <span className="ms-1.5 text-sm font-normal text-(--ink-soft)">{d.currency}</span>
                     </p>
                     <p className="mt-1.5 text-xs text-(--ink-soft)">
-                        past due across {d.overdueInvoices.toLocaleString("en-US")} open item{d.overdueInvoices === 1 ? "" : "s"}
-                        {typeof d.overdueCustomers === "number" ? ` · ${d.overdueCustomers.toLocaleString("en-US")} customer${d.overdueCustomers === 1 ? "" : "s"}` : ""}
+                        {t("dash.pastDue", { count: fmtNumber(d.overdueInvoices) })}
+                        {typeof d.overdueCustomers === "number" ? t("dash.pastDue.customers", { count: fmtNumber(d.overdueCustomers) }) : ""}
                     </p>
                     <div className="mt-4 h-2 overflow-hidden rounded-full bg-(--chip)">
-                        <div className="h-full origin-left rounded-full bg-red-500 animate-[dash-bar_1s_ease-out_both]" style={{ width: `${share}%` }} />
+                        <div className="h-full origin-left rtl:origin-right rounded-full bg-red-500 animate-[dash-bar_1s_ease-out_both]" style={{ width: `${share}%` }} />
                     </div>
                     <p className="mt-1.5 text-xs text-(--ink-soft)">
-                        {share.toFixed(0)}% of the {compact(d.open)}
-                        {cur} owed in total is overdue
-                        {typeof d.notDue === "number" ? ` · ${compact(d.notDue)} not yet due` : ""}
+                        {t("dash.shareOverdue", { percent: fmtNumber(share, { maximumFractionDigits: 0 }), total: `${compact(d.open)}${cur}` })}
+                        {typeof d.notDue === "number" ? t("dash.notYetDue", { value: compact(d.notDue) }) : ""}
                     </p>
                     {aging.length > 0 ? (
                         <ul className="mt-3 space-y-1.5">
@@ -428,7 +455,7 @@ function CardBody({ id, data }: { id: DashboardCardId; data: unknown }) {
                                     <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-(--chip)">
                                         <span className="block h-full rounded-full bg-red-400" style={{ width: `${Math.max(item.value !== 0 ? 3 : 0, (Math.abs(item.value) / topAging) * 100)}%` }} />
                                     </span>
-                                    <span className="w-16 shrink-0 text-right tabular-nums">{compact(item.value)}</span>
+                                    <span className="w-16 shrink-0 text-end tabular-nums">{compact(item.value)}</span>
                                 </li>
                             ))}
                         </ul>
@@ -441,10 +468,10 @@ function CardBody({ id, data }: { id: DashboardCardId; data: unknown }) {
             const d = data as DashboardCardData["pending"];
             return (
                 <>
-                    <Stat label={`${compact(d.total)}${d.currency ? ` ${d.currency}` : ""} waiting to be confirmed`}>
+                    <Stat label={t("dash.waitingConfirm", { value: `${compact(d.total)}${d.currency ? ` ${d.currency}` : ""}` })}>
                         <Count value={d.count} />
                     </Stat>
-                    <CompanyRows rows={d.companies} value={((row: { count: number }) => row.count) as never} unit="orders" />
+                    <CompanyRows rows={d.companies} value={((row: { count: number }) => row.count) as never} unit={t("dash.orders")} />
                 </>
             );
         }
@@ -453,7 +480,7 @@ function CardBody({ id, data }: { id: DashboardCardId; data: unknown }) {
         case "topProducts":
         case "topBrands": {
             const rows = (data as DashboardCardData["topProducts"]).rows;
-            if (rows.length === 0) return <p className="text-sm text-(--ink-soft)">No sales yet this month.</p>;
+            if (rows.length === 0) return <p className="text-sm text-(--ink-soft)">{t("dash.noSalesYetThis")}</p>;
             const top = Math.max(...rows.map((row) => row.quantity), 1);
             return (
                 <ul className="space-y-3.5">
@@ -462,13 +489,13 @@ function CardBody({ id, data }: { id: DashboardCardId; data: unknown }) {
                             <div className="flex items-baseline justify-between gap-3 text-sm">
                                 <span className="min-w-0 truncate font-medium">{row.name}</span>
                                 <span className="shrink-0 tabular-nums">
-                                    {Math.round(row.quantity).toLocaleString("en-US")} <span className="text-xs text-(--ink-soft)">units</span>
+                                    {fmtNumber(Math.round(row.quantity))} <span className="text-xs text-(--ink-soft)">{t("dash.units")}</span>
                                 </span>
                             </div>
                             <div className="mt-1.5 flex items-center gap-3">
                                 <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-(--chip)">
                                     <div
-                                        className="h-full origin-left rounded-full bg-gradient-to-r from-(--brand) to-orange-400 animate-[dash-bar_0.9s_ease-out_both]"
+                                        className="h-full origin-left rtl:origin-right rounded-full bg-gradient-to-r from-(--brand) to-orange-400 animate-[dash-bar_0.9s_ease-out_both]"
                                         style={{ width: `${Math.max(3, (row.quantity / top) * 100)}%`, animationDelay: `${index * 80}ms` }}
                                     />
                                 </div>
@@ -483,6 +510,7 @@ function CardBody({ id, data }: { id: DashboardCardId; data: unknown }) {
 }
 
 export default function DashboardPage() {
+    const { t } = useI18n();
     const { user, role, enabledApps } = useAuth();
     const cards = useMemo(() => visibleDashboardCards(role, enabledApps), [role, enabledApps]);
     const [states, setStates] = useState<Record<string, CardState>>({});
@@ -567,14 +595,14 @@ export default function DashboardPage() {
                 })
                 .catch((error) => {
                     if (cancelled) return;
-                    setStates((current) => (Object.keys(current).length ? current : Object.fromEntries(cards.map((card) => [card.id, { status: "error" as const, error: error instanceof Error ? error.message : "Failed to load." }]))));
+                    setStates((current) => (Object.keys(current).length ? current : Object.fromEntries(cards.map((card) => [card.id, { status: "error" as const, error: error instanceof Error ? error.message : t("dash.failedToLoad") }]))));
                 });
         }, 0);
         return () => {
             cancelled = true;
             window.clearTimeout(timer);
         };
-    }, [storageKey, cards, companyKey]);
+    }, [storageKey, cards, companyKey, t]);
 
     /** Recalculates every card from Odoo (two at a time) and saves the results. */
     const refreshCards = useCallback(async () => {
@@ -593,7 +621,7 @@ export default function DashboardPage() {
                 try {
                     const result = await refreshDashboardCard(id);
                     if (run !== runId.current) return;
-                    if (result.companyKey !== companyKey) throw new Error("The company selection changed while loading. Press Refresh data again.");
+                    if (result.companyKey !== companyKey) throw new Error(t("dash.theCompanySelectionChanged"));
                     setStates((current) => {
                         const next = { ...current, [id]: { status: "ready" as const, data: result.data, fetchedAt: result.fetchedAt, companyKey: result.companyKey } };
                         persist(next);
@@ -601,7 +629,7 @@ export default function DashboardPage() {
                     });
                 } catch (error) {
                     if (run !== runId.current) return;
-                    const message = error instanceof Error ? error.message : "Failed to load.";
+                    const message = error instanceof Error ? error.message : t("dash.failedToLoad");
                     setStates((current) => ({
                         ...current,
                         [id]: current[id]?.data !== undefined ? { ...current[id], refreshing: false, error: message } : { status: "error", error: message },
@@ -610,7 +638,7 @@ export default function DashboardPage() {
             }
         };
         await Promise.all(Array.from({ length: CONCURRENCY }, worker));
-    }, [cards, persist, selectedCompanyIds, companyKey]);
+    }, [cards, persist, selectedCompanyIds, companyKey, t]);
 
     async function refreshAll() {
         setRefreshingAll(true);
@@ -628,24 +656,24 @@ export default function DashboardPage() {
             <style>{`@keyframes dash-bar{from{transform:scaleX(0)}to{transform:scaleX(1)}}@keyframes dash-grow{from{transform:scaleY(0)}to{transform:scaleY(1)}}@keyframes dash-ring{from{opacity:0;stroke-dashoffset:var(--ring-from,0)}to{opacity:1}}`}</style>
             <div className="flex flex-wrap items-end justify-between gap-4 animate-[dash-rise_0.5s_ease-out_both]">
                 <div>
-                    <h1 className="font-display text-3xl">Dashboard</h1>
+                    <h1 className="font-display text-3xl">{t("dash.dashboard")}</h1>
                     <p className="mt-1 flex items-center gap-2 text-sm text-(--ink-soft)">
                         <span className="relative flex h-2 w-2">
                             {busy ? <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" /> : null}
                             <span className={`relative inline-flex h-2 w-2 rounded-full ${busy ? "bg-amber-500" : "bg-emerald-500"}`} />
                         </span>
-                        {noCompany ? "Select at least one company from the sidebar to load the dashboard." : busy ? "Updating from Odoo..." : oldest ? `Data updated ${timeAgo(oldest, now)} · press Refresh data for the latest` : "Nothing loaded yet. Press Refresh data to pull the latest from Odoo."}
+                        {noCompany ? t("dash.selectAtLeastOne") : busy ? t("dash.updatingFromOdoo") : oldest ? t("dash.dataUpdated", { ago: timeAgo(oldest, now, t) }) : t("dash.nothingLoadedYetPress")}
                     </p>
                 </div>
                 <button
                     type="button"
                     onClick={() => void refreshAll()}
                     disabled={busy || noCompany}
-                    title={noCompany ? "Select at least one company first" : undefined}
+                    title={noCompany ? t("dash.selectAtLeastOne2") : undefined}
                     className="group inline-flex items-center gap-2 rounded-xl bg-(--brand) px-4 py-2.5 text-sm font-semibold text-white shadow-[0_8px_18px_rgba(229,26,39,0.28)] transition hover:-translate-y-0.5 hover:shadow-[0_12px_22px_rgba(229,26,39,0.35)] active:translate-y-0 disabled:translate-y-0 disabled:opacity-60 disabled:shadow-none"
                 >
                     <RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : "transition group-hover:rotate-180"}`} />
-                    {busy ? "Updating..." : "Refresh data"}
+                    {busy ? t("dash.updating") : t("dash.refreshData")}
                 </button>
             </div>
 
@@ -663,10 +691,10 @@ export default function DashboardPage() {
                         >
                             <div className="pointer-events-none absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-(--brand) via-orange-400 to-(--accent) opacity-70 transition group-hover/card:opacity-100" />
                             <div className="mb-4 flex items-center justify-between gap-2">
-                                <p className="text-sm font-medium text-(--ink-soft)">{card.title}</p>
+                                <p className="text-sm font-medium text-(--ink-soft)">{t(CARD_TITLE_KEYS[card.id] ?? "dash.card.today")}</p>
                                 {card.link ? (
                                     <Link href={card.link} className="inline-flex items-center gap-1 text-xs font-semibold text-(--brand) opacity-0 transition group-hover/card:opacity-100 focus-visible:opacity-100">
-                                        Open <ArrowRight className="h-3.5 w-3.5" />
+                                        {t("dash.open")} <ArrowRight className="h-3.5 w-3.5" />
                                     </Link>
                                 ) : null}
                             </div>
@@ -679,7 +707,7 @@ export default function DashboardPage() {
                                 const tabClass = (on: boolean) =>
                                     `shrink-0 rounded-full px-3 py-1 text-xs font-medium transition ${on ? "bg-(--brand) text-white shadow-sm" : "bg-(--chip) text-(--ink-soft) hover:text-(--ink)"}`;
                                 return (
-                                    <div className="-mt-1 mb-3 flex gap-1.5 overflow-x-auto pb-1" role="tablist" aria-label={`${card.title} by company`}>
+                                    <div className="-mt-1 mb-3 flex gap-1.5 overflow-x-auto pb-1" role="tablist" aria-label={t("dash.byCompanyAria", { title: t(CARD_TITLE_KEYS[card.id] ?? "dash.card.today") })}>
                                         {ids.map((id) => (
                                             <button key={id} type="button" role="tab" aria-selected={active === id} className={tabClass(active === id)} onClick={() => setTabs((current) => ({ ...current, [card.id]: id }))}>
                                                 {companies.find((company) => String(company.id) === id)?.name ?? `Company ${id}`}
@@ -693,7 +721,7 @@ export default function DashboardPage() {
                                 {!state || state.status === "loading" ? (
                                     <Skeleton />
                                 ) : state.status === "empty" ? (
-                                    <p className="text-sm text-(--ink-soft)">No data saved yet. Press Refresh data to load it.</p>
+                                    <p className="text-sm text-(--ink-soft)">{t("dash.noDataSavedYet")}</p>
                                 ) : state.status === "error" ? (
                                     <p className="flex items-start gap-1.5 text-sm text-red-600">
                                         <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /> {state.error}
@@ -717,13 +745,13 @@ export default function DashboardPage() {
                                                 </CardBoundary>
                                             );
                                         })()}
-                                        {state.error ? <p className="mt-2 text-xs text-red-600">Could not refresh: {state.error}</p> : null}
+                                        {state.error ? <p className="mt-2 text-xs text-red-600">{t("dash.couldNotRefresh", { error: state.error })}</p> : null}
                                     </div>
                                 )}
                             </div>
 
                             <p className="mt-4 text-[11px] text-(--ink-soft)">
-                                {state?.refreshing ? "Updating..." : state?.fetchedAt ? `Updated ${timeAgo(state.fetchedAt, now)}` : " "}
+                                {state?.refreshing ? t("dash.updating") : state?.fetchedAt ? t("dash.updatedAgo", { ago: timeAgo(state.fetchedAt, now, t) }) : " "}
                             </p>
                         </article>
                     );

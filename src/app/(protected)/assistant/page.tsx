@@ -14,6 +14,9 @@ import {
 } from "@/lib/client-odoo";
 import type { AssistantCard, ProductCardItem, ProductLot } from "@/lib/assistant-types";
 import { getSelectedCompanyIds, subscribeSelectedCompanyIds } from "@/lib/company-filter";
+import { useI18n } from "@/lib/i18n/provider";
+import type { MessageKey } from "@/lib/i18n/messages/en";
+import { fmtDate, fmtNumber } from "@/lib/i18n/format";
 
 type ChatItem = { role: "user" | "assistant"; content: string; spoken?: string; cards?: AssistantCard[]; error?: boolean };
 
@@ -68,7 +71,7 @@ function primeSpeech() {
 }
 
 // Reading answers aloud with the browser's own speech synthesis (free; the voices depend on the device). Used when the cloud voice is not available.
-function speakText(text: string, onProblem?: (message: string) => void) {
+function speakText(text: string, t: (key: MessageKey, params?: Record<string, string | number>) => string, onProblem?: (message: string) => void) {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
     const clean = text.replace(/[*#`_>|]/g, " ").replace(/\s+/g, " ").trim();
     if (!clean) return;
@@ -81,7 +84,7 @@ function speakText(text: string, onProblem?: (message: string) => void) {
     window.setTimeout(() => {
         synth.resume();
         const voice = pickVoice(synth, arabic);
-        if (arabic && !voice) onProblem?.("No Arabic voice is installed on this device, so the answer cannot be read in Arabic.");
+        if (arabic && !voice) onProblem?.(t("asst.err.noArabicVoice"));
         for (const part of parts) {
             const utterance = new SpeechSynthesisUtterance(part);
             utterance.lang = arabic ? "ar-AE" : "en-US";
@@ -95,8 +98,8 @@ function speakText(text: string, onProblem?: (message: string) => void) {
                     console.warn("Browser voice error:", event.error, voice?.name);
                     onProblem?.(
                         event.error === "not-allowed"
-                            ? "The browser blocked the voice. Click or tap anywhere on the page, then press Listen."
-                            : `The browser voice stopped (${event.error}${voice ? `, ${voice.name}` : ""}).`
+                            ? t("asst.theBrowserBlockedThe")
+                            : t("asst.voiceStopped", { error: `${event.error}${voice ? `, ${voice.name}` : ""}` })
                     );
                 }
             };
@@ -112,10 +115,11 @@ function stopSpeaking() {
 }
 
 function money(value: number) {
-    return value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return fmtNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 function LotRow({ lot, cheapest }: { lot: ProductLot; cheapest: boolean }) {
+    const { t, tn } = useI18n();
     const [open, setOpen] = useState(false);
     const prices = [...lot.prices].sort((a, b) => a.price - b.price);
     const best = prices[0];
@@ -127,19 +131,19 @@ function LotRow({ lot, cheapest }: { lot: ProductLot; cheapest: boolean }) {
                     <p className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
                         {lot.year ? <span>{lot.year}</span> : null}
                         <span className={lot.year ? "text-xs font-normal text-(--ink-soft)" : ""}>{lot.lot ? `Lot ${lot.lot}` : "No lot"}</span>
-                        {cheapest ? <span className="rounded-full bg-(--accent-soft) px-1.5 py-0.5 text-[10px] font-semibold text-green-900">Lowest</span> : null}
+                        {cheapest ? <span className="rounded-full bg-(--accent-soft) px-1.5 py-0.5 text-[10px] font-semibold text-green-900">{t("asst.lowest")}</span> : null}
                     </p>
                     <p className={`text-[11px] ${lot.stock > 0 ? "font-medium text-green-800" : "text-(--ink-soft)"}`}>
-                        {lot.stock > 0 ? `${lot.stock.toLocaleString()} in stock` : "Out of stock"}
+                        {lot.stock > 0 ? t("asst.inStock", { count: fmtNumber(lot.stock) }) : t("asst.outOfStock")}
                     </p>
                 </div>
                 {best ? (
-                    <div className="shrink-0 text-right">
+                    <div className="shrink-0 text-end">
                         <p className="text-base font-bold tabular-nums leading-tight">{money(best.price)} <span className="text-xs font-medium text-(--ink-soft)">{best.currency}</span></p>
                         <p className="max-w-40 truncate text-[11px] text-(--ink-soft)">{best.pricelist}</p>
                     </div>
                 ) : (
-                    <p className="shrink-0 text-xs text-(--ink-soft)">No price</p>
+                    <p className="shrink-0 text-xs text-(--ink-soft)">{t("asst.noPrice")}</p>
                 )}
             </div>
             {others.length > 0 ? (
@@ -155,7 +159,7 @@ function LotRow({ lot, cheapest }: { lot: ProductLot; cheapest: boolean }) {
                         </ul>
                     ) : null}
                     <button type="button" onClick={() => setOpen(!open)} className="mt-1 text-[11px] font-semibold text-(--brand)">
-                        {open ? "Hide other pricelists" : `+${others.length} more pricelist${others.length === 1 ? "" : "s"}`}
+                        {open ? t("asst.hideOtherPricelists") : tn("asst.morePricelists", others.length)}
                     </button>
                 </>
             ) : null}
@@ -164,6 +168,7 @@ function LotRow({ lot, cheapest }: { lot: ProductLot; cheapest: boolean }) {
 }
 
 function ProductCard({ item }: { item: ProductCardItem }) {
+    const { t, tn } = useI18n();
     const totalStock = item.lots.reduce((sum, lot) => sum + lot.stock, 0);
     const bestOf = (lot: ProductLot) => (lot.prices.length > 0 ? Math.min(...lot.prices.map((price) => price.price)) : null);
     const lotBest = item.lots.map(bestOf);
@@ -177,15 +182,15 @@ function ProductCard({ item }: { item: ProductCardItem }) {
                     <p dir="auto" className="text-sm font-semibold leading-snug">{item.name}</p>
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-(--ink-soft)">
                         {item.brand ? <span className="rounded-md bg-(--chip) px-1.5 py-0.5">{item.brand}</span> : null}
-                        {item.lots.length > 1 ? <span className="rounded-md bg-(--chip) px-1.5 py-0.5">{item.lots.length} lots</span> : null}
+                        {item.lots.length > 1 ? <span className="rounded-md bg-(--chip) px-1.5 py-0.5">{tn("asst.nLots", item.lots.length)}</span> : null}
                         <span>#{item.productId}</span>
                     </div>
                 </div>
                 <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ${totalStock > 0 ? "bg-(--accent-soft) text-green-900" : "bg-black/10 text-(--ink-soft)"}`}>
-                    {totalStock > 0 ? `${totalStock.toLocaleString()} in stock` : "Out of stock"}
+                    {totalStock > 0 ? t("asst.inStock", { count: fmtNumber(totalStock) }) : t("asst.outOfStock")}
                 </span>
             </div>
-            {item.lots.length > 1 ? <p className="mt-3 text-[11px] font-medium uppercase tracking-wide text-(--ink-soft)">Price by lot year</p> : null}
+            {item.lots.length > 1 ? <p className="mt-3 text-[11px] font-medium uppercase tracking-wide text-(--ink-soft)">{t("asst.priceByLotYear")}</p> : null}
             <ul className={`${item.lots.length > 1 ? "mt-1.5" : "mt-3"} divide-y divide-(--line) rounded-xl bg-(--chip) px-3 py-2.5`}>
                 {item.lots.map((lot, index) => (
                     <LotRow key={`${lot.lot}|${lot.year}|${index}`} lot={lot} cheapest={lowest !== null && lotBest[index] === lowest} />
@@ -196,6 +201,7 @@ function ProductCard({ item }: { item: ProductCardItem }) {
 }
 
 function ProductGroup({ group }: { group: { search: string; total: number; items: ProductCardItem[] } }) {
+    const { t, tn } = useI18n();
     const [showRest, setShowRest] = useState(false);
     const sellable = (item: ProductCardItem) => item.lots.some((lot) => lot.stock > 0 || lot.prices.length > 0);
     const inStockOf = (item: ProductCardItem) => item.lots.some((lot) => lot.stock > 0);
@@ -207,17 +213,17 @@ function ProductGroup({ group }: { group: { search: string; total: number; items
         <section>
             <div className="mb-2 flex flex-wrap items-center gap-2">
                 <h3 dir="auto" className="text-sm font-bold">{group.search}</h3>
-                <span className="rounded-full bg-black/5 px-2 py-0.5 text-[11px] font-medium text-(--ink-soft)">{group.items.length} product{group.items.length === 1 ? "" : "s"}</span>
-                {inStock > 0 ? <span className="rounded-full bg-(--accent-soft) px-2 py-0.5 text-[11px] font-medium text-green-900">{inStock} in stock</span> : null}
+                <span className="rounded-full bg-black/5 px-2 py-0.5 text-[11px] font-medium text-(--ink-soft)">{tn("asst.nProducts", group.items.length)}</span>
+                {inStock > 0 ? <span className="rounded-full bg-(--accent-soft) px-2 py-0.5 text-[11px] font-medium text-green-900">{t("asst.inStock", { count: inStock })}</span> : null}
             </div>
-            {group.items.length === 0 ? <p className="rounded-xl bg-black/5 px-3 py-2 text-xs">No product matched.</p> : null}
+            {group.items.length === 0 ? <p className="rounded-xl bg-black/5 px-3 py-2 text-xs">{t("asst.noProductMatched")}</p> : null}
             <div className="grid gap-2.5 sm:grid-cols-2">
                 {relevant.map((item) => <ProductCard key={item.productId} item={item} />)}
             </div>
             {rest.length > 0 ? (
                 <>
                     <button type="button" onClick={() => setShowRest(!showRest)} className="mt-2.5 text-xs font-semibold text-(--brand)">
-                        {showRest ? "Hide" : "Show"} {rest.length} out of stock, no price
+                        {showRest ? t("asst.hideRest", { count: rest.length }) : t("asst.showRest", { count: rest.length })}
                     </button>
                     {showRest ? (
                         <div className="mt-2 grid gap-2.5 sm:grid-cols-2">
@@ -231,7 +237,7 @@ function ProductGroup({ group }: { group: { search: string; total: number; items
 }
 
 /** Plain text of the product cards, handy to paste into WhatsApp. */
-function cardsToText(cards: AssistantCard[]): string {
+function cardsToText(cards: AssistantCard[], t: (key: MessageKey, params?: Record<string, string | number>) => string): string {
     const lines: string[] = [];
     for (const card of cards) {
         if (card.type !== "products") continue;
@@ -243,7 +249,7 @@ function cardsToText(cards: AssistantCard[]): string {
                 lines.push(item.name);
                 for (const lot of usable) {
                     const best = [...lot.prices].sort((a, b) => a.price - b.price)[0];
-                    const label = [lot.year, lot.lot ? `(${lot.lot})` : ""].filter(Boolean).join(" ") || "No lot";
+                    const label = [lot.year, lot.lot ? `(${lot.lot})` : ""].filter(Boolean).join(" ") || t("asst.noLot");
                     lines.push(`  ${label}: ${best ? `${money(best.price)} ${best.currency}` : "no price"}, ${lot.stock > 0 ? `${lot.stock} in stock` : "out of stock"}`);
                 }
             }
@@ -253,6 +259,7 @@ function cardsToText(cards: AssistantCard[]): string {
 }
 
 function CardView({ card }: { card: AssistantCard }) {
+    const { t } = useI18n();
     if (card.type === "products") {
         return <div className="mt-3 space-y-5">{card.groups.map((group, index) => <ProductGroup key={`${group.search}|${index}`} group={group} />)}</div>;
     }
@@ -277,15 +284,16 @@ function CardView({ card }: { card: AssistantCard }) {
     const { request } = card;
     return (
         <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm">
-            <p className="font-medium">Held for approval: {request.productName}</p>
+            <p className="font-medium">{t("asst.heldForApproval", { name: request.productName })}</p>
             <p className="text-xs text-(--ink-soft)">
-                {request.currentPrice ?? "?"} to {request.newPrice} {request.currency} {request.pricelistName ? `(${request.pricelistName})` : ""}. Odoo was not changed. Review it in the Approvals tab.
+                {t("asst.heldDetail", { from: request.currentPrice ?? "?", to: request.newPrice, currency: request.currency, pricelist: request.pricelistName ? `(${request.pricelistName})` : "" })}
             </p>
         </div>
     );
 }
 
 function Chat() {
+    const { t, tn } = useI18n();
     const [items, setItems] = useState<ChatItem[]>([]);
     const [input, setInput] = useState("");
     const [busy, setBusy] = useState(false);
@@ -369,7 +377,7 @@ function Chat() {
         if (!clean) return;
         stopAudio();
         if (Date.now() < cloudVoiceDownUntilRef.current && !audioCacheRef.current.has(clean)) {
-            speakText(clean, setVoiceNote);
+            speakText(clean, t, setVoiceNote);
             return;
         }
         try {
@@ -384,10 +392,10 @@ function Chat() {
             setVoiceNote("");
         } catch (error) {
             cloudVoiceDownUntilRef.current = Date.now() + 120_000;
-            setVoiceNote(`${error instanceof Error ? error.message : "The cloud voice failed."} Using the browser voice.`);
-            speakText(clean, (message) => setVoiceNote(message));
+            setVoiceNote(`${error instanceof Error ? error.message : t("asst.theCloudVoiceFailed")}${t("asst.usingBrowserVoice")}`);
+            speakText(clean, t, (message) => setVoiceNote(message));
         }
-    }, [stopAudio]);
+    }, [stopAudio, t]);
 
     const send = useCallback(async (text: string) => {
         const content = text.trim();
@@ -402,11 +410,11 @@ function Chat() {
             setItems([...next, { role: "assistant", content: result.reply, spoken: result.spoken, cards: result.cards }]);
             if (readAloud) void speak(result.spoken || result.reply);
         } catch (error) {
-            setItems([...next, { role: "assistant", content: error instanceof Error ? error.message : "Something went wrong.", error: true }]);
+            setItems([...next, { role: "assistant", content: error instanceof Error ? error.message : t("asst.somethingWentWrong"), error: true }]);
         } finally {
             setBusy(false);
         }
-    }, [busy, items, readAloud, speak]);
+    }, [busy, items, readAloud, speak, t]);
 
     async function copy(index: number, text: string) {
         try {
@@ -414,7 +422,7 @@ function Chat() {
             setCopiedIndex(index);
             window.setTimeout(() => setCopiedIndex((current) => (current === index ? null : current)), 1500);
         } catch {
-            setVoiceNote("Copy is not allowed by this browser.");
+            setVoiceNote(t("asst.err.copyBlocked"));
         }
     }
 
@@ -489,13 +497,13 @@ function Chat() {
             stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         } catch {
             pressedRef.current = false;
-            setVoiceNote("The microphone is blocked. Allow it in the browser address bar, or use the text box.");
+            setVoiceNote(t("asst.err.micBlocked"));
             return;
         }
         // Released before the microphone was ready (the first press waits for the permission prompt): nothing to record.
         if (!pressedRef.current && !lockedRef.current) {
             stream.getTracks().forEach((track) => track.stop());
-            setVoiceNote("The microphone is ready now. Hold the mic and speak, then let go to send.");
+            setVoiceNote(t("asst.micReady"));
             return;
         }
         const mime = pickRecordingMime();
@@ -513,16 +521,16 @@ function Chat() {
             if (mode === "cancel") return;
             const blob = new Blob(chunks, { type: recorder.mimeType || mime || "audio/webm" });
             if (heldFor < MIN_RECORDING_MS || blob.size < 2000) {
-                setVoiceNote("Hold the mic while you speak, then let go to send.");
+                setVoiceNote(t("asst.holdWhileSpeaking"));
                 return;
             }
             setTranscribing(true);
             try {
                 const text = (await transcribeVoice(blob)).trim();
-                if (!text) setVoiceNote("I did not catch that. Try again.");
+                if (!text) setVoiceNote(t("asst.notCaught"));
                 else await sendRef.current(text);
             } catch (error) {
-                setVoiceNote(error instanceof Error ? error.message : "Transcription failed.");
+                setVoiceNote(error instanceof Error ? error.message : t("asst.transcriptionFailed"));
             } finally {
                 setTranscribing(false);
             }
@@ -604,10 +612,10 @@ function Chat() {
     }
 
     const suggestions = [
-        "Prices for 205/55R16 and 215/60R16",
-        "Price of 2155517f lot M-2026",
+        t("asst.sug1"),
+        t("asst.sug2"),
         "سعر ميشلان 205/55R16",
-        "Which pricelists do we have?",
+        t("asst.sug3"),
     ];
 
     return (
@@ -616,13 +624,13 @@ function Chat() {
                 <div className="flex items-center gap-2.5">
                     <span className="flex h-9 w-9 items-center justify-center rounded-full bg-(--brand) text-white"><Sparkles className="h-4.5 w-4.5" /></span>
                     <div>
-                        <p className="text-sm font-semibold leading-tight">OdooPlus Assistant</p>
+                        <p className="text-sm font-semibold leading-tight">{t("asst.odooplusAssistant")}</p>
                         {selectedCompanyIds.length === 0 ? (
-                            <p className="flex items-center gap-1 text-[11px] font-medium text-amber-700"><Building2 className="h-3 w-3" />No company selected. Tick one in the sidebar.</p>
+                            <p className="flex items-center gap-1 text-[11px] font-medium text-amber-700"><Building2 className="h-3 w-3" />{t("asst.noCompanySelectedTick")}</p>
                         ) : (
                             <p className="flex items-center gap-1 text-[11px] text-(--ink-soft)" title={scopeNames.join(", ")}>
                                 <Building2 className="h-3 w-3 shrink-0" />
-                                <span className="truncate">{scopeNames.length > 0 ? scopeNames.join(", ") : `${selectedCompanyIds.length} compan${selectedCompanyIds.length === 1 ? "y" : "ies"}`}</span>
+                                <span className="truncate">{scopeNames.length > 0 ? scopeNames.join(", ") : tn("asst.nCompanies", selectedCompanyIds.length)}</span>
                             </p>
                         )}
                     </div>
@@ -631,8 +639,8 @@ function Chat() {
                     <button
                         type="button"
                         onClick={toggleReadAloud}
-                        aria-label={readAloud ? "Stop reading replies aloud" : "Read replies aloud"}
-                        title={readAloud ? "Replies are read aloud" : "Read replies aloud"}
+                        aria-label={readAloud ? t("asst.stopReadingRepliesAloud") : t("asst.readRepliesAloud")}
+                        title={readAloud ? t("asst.repliesAreReadAloud") : t("asst.readRepliesAloud")}
                         className={`rounded-full p-2 ${readAloud ? "bg-(--brand) text-white" : "text-(--ink-soft) hover:bg-black/5"}`}
                     >
                         {readAloud ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
@@ -641,8 +649,8 @@ function Chat() {
                         type="button"
                         onClick={newChat}
                         disabled={items.length === 0}
-                        aria-label="New chat"
-                        title="New chat"
+                        aria-label={t("asst.newChat")}
+                        title={t("asst.newChat")}
                         className="rounded-full p-2 text-(--ink-soft) hover:bg-black/5 disabled:opacity-30"
                     >
                         <RotateCcw className="h-4 w-4" />
@@ -654,8 +662,8 @@ function Chat() {
                 {items.length === 0 ? (
                     <div className="mx-auto flex h-full max-w-md flex-col items-center justify-center text-center">
                         <span className="flex h-14 w-14 items-center justify-center rounded-full bg-(--brand-soft) text-(--brand)"><Sparkles className="h-7 w-7" /></span>
-                        <h2 className="mt-3 font-display text-2xl">How can I help?</h2>
-                        <p className="mt-1 text-sm text-(--ink-soft)">Type or tap the mic, in Arabic or English.</p>
+                        <h2 className="mt-3 font-display text-2xl">{t("asst.howCanIHelp")}</h2>
+                        <p className="mt-1 text-sm text-(--ink-soft)">{t("asst.typeOrTapThe")}</p>
                         <div className="mt-5 flex flex-wrap justify-center gap-2">
                             {suggestions.map((text) => (
                                 <button key={text} type="button" onClick={() => { primeSpeech(); void send(text); }} dir="auto" className="rounded-full border border-(--line) bg-white px-3.5 py-2 text-xs font-medium shadow-sm transition hover:border-(--brand) hover:text-(--brand)">
@@ -667,7 +675,7 @@ function Chat() {
                 ) : null}
                 {items.map((item, index) => {
                     const isUser = item.role === "user";
-                    const copyText = [item.content, cardsToText(item.cards ?? [])].filter(Boolean).join("\n");
+                    const copyText = [item.content, cardsToText(item.cards ?? [], t)].filter(Boolean).join("\n");
                     return (
                         <div key={index} className={`flex gap-2.5 ${isUser ? "justify-end" : "justify-start"}`}>
                             {!isUser ? (
@@ -681,13 +689,13 @@ function Chat() {
                                 {!isUser && !item.error && item.content ? (
                                     <div className="mt-1.5 flex items-center gap-3 text-[11px] text-(--ink-soft)">
                                         {speakSupported ? (
-                                            <button type="button" onClick={() => void speak(item.spoken || item.content)} className="flex items-center gap-1 hover:text-(--brand)" aria-label="Read this answer aloud">
-                                                <Volume2 className="h-3.5 w-3.5" />Listen
+                                            <button type="button" onClick={() => void speak(item.spoken || item.content)} className="flex items-center gap-1 hover:text-(--brand)" aria-label={t("asst.readThisAnswerAloud")}>
+                                                <Volume2 className="h-3.5 w-3.5" />{t("asst.listen")}
                                             </button>
                                         ) : null}
-                                        <button type="button" onClick={() => void copy(index, copyText)} className="flex items-center gap-1 hover:text-(--brand)" aria-label="Copy this answer">
+                                        <button type="button" onClick={() => void copy(index, copyText)} className="flex items-center gap-1 hover:text-(--brand)" aria-label={t("asst.copyThisAnswer")}>
                                             {copiedIndex === index ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                                            {copiedIndex === index ? "Copied" : "Copy"}
+                                            {copiedIndex === index ? t("asst.copied") : t("asst.copy")}
                                         </button>
                                     </div>
                                 ) : null}
@@ -698,7 +706,7 @@ function Chat() {
                 {busy ? (
                     <div className="flex items-center gap-2.5">
                         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-(--brand) text-white"><Sparkles className="h-3.5 w-3.5" /></span>
-                        <div className="flex items-center gap-1 rounded-2xl rounded-bl-md border border-(--line) bg-white px-3.5 py-3" aria-label="Working on it">
+                        <div className="flex items-center gap-1 rounded-2xl rounded-bl-md border border-(--line) bg-white px-3.5 py-3" aria-label={t("asst.workingOnIt")}>
                             {[0, 150, 300].map((delay) => <span key={delay} className="h-1.5 w-1.5 animate-bounce rounded-full bg-(--ink-soft)" style={{ animationDelay: `${delay}ms` }} />)}
                         </div>
                     </div>
@@ -710,7 +718,7 @@ function Chat() {
             <form onSubmit={onSubmit} className="border-t border-(--line) bg-white p-3">
                 <div className={`flex items-center gap-1.5 rounded-2xl border px-2 py-1.5 transition ${listening ? "border-red-400 bg-red-50" : "border-(--line) bg-white focus-within:border-(--brand)"}`}>
                     {voiceSupported && !cloudRecording ? (
-                        <button type="button" onClick={toggleSpeechLang} aria-label="Switch the speaking language" title={speechLang === "ar-AE" ? "Listening for Arabic" : "Listening for English"} className="rounded-full bg-black/5 px-2.5 py-1.5 text-xs font-semibold">
+                        <button type="button" onClick={toggleSpeechLang} aria-label={t("asst.switchTheSpeakingLanguage")} title={speechLang === "ar-AE" ? t("asst.listenAr") : t("asst.listenEn")} className="rounded-full bg-black/5 px-2.5 py-1.5 text-xs font-semibold">
                             {speechLang === "ar-AE" ? "ع" : "EN"}
                         </button>
                     ) : null}
@@ -720,13 +728,13 @@ function Chat() {
                             <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-red-600" aria-hidden="true" />
                             <span className="w-10 shrink-0 font-semibold tabular-nums">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</span>
                             {locked ? (
-                                <span className="truncate text-xs text-(--ink-soft)">Recording. Press Send when you finish.</span>
+                                <span className="truncate text-xs text-(--ink-soft)">{t("asst.recordingPressSendWhen")}</span>
                             ) : cancelling ? (
-                                <span className="truncate text-xs font-semibold text-red-700">Release to cancel</span>
+                                <span className="truncate text-xs font-semibold text-red-700">{t("asst.releaseToCancel")}</span>
                             ) : (
                                 <span className="flex min-w-0 items-center gap-3 truncate text-xs text-(--ink-soft)">
-                                    <span className="truncate">{"< Slide left to cancel"}</span>
-                                    <span className="hidden items-center gap-0.5 sm:flex"><ChevronUp className="h-3.5 w-3.5" /><Lock className="h-3 w-3" />Slide up to lock</span>
+                                    <span className="truncate">{t("asst.slideCancel")}</span>
+                                    <span className="hidden items-center gap-0.5 sm:flex"><ChevronUp className="h-3.5 w-3.5" /><Lock className="h-3 w-3" />{t("asst.slideUpToLock")}</span>
                                 </span>
                             )}
                         </div>
@@ -735,7 +743,7 @@ function Chat() {
                             value={input}
                             onChange={(event) => setInput(event.target.value)}
                             dir="auto"
-                            placeholder={transcribing ? "Transcribing..." : listening ? "Listening... tap the mic when you finish" : "Ask, or hold the mic to speak"}
+                            placeholder={transcribing ? t("asst.transcribing") : listening ? t("asst.listeningTapTheMic") : t("asst.askOrHoldThe")}
                             maxLength={1500}
                             className="min-w-0 flex-1 bg-transparent px-2 py-2 text-sm outline-none"
                         />
@@ -743,10 +751,10 @@ function Chat() {
 
                     {cloudRecording && locked ? (
                         <>
-                            <button type="button" onClick={() => finishRecording("cancel")} aria-label="Cancel recording" className="rounded-full p-2.5 text-red-700 hover:bg-red-100">
+                            <button type="button" onClick={() => finishRecording("cancel")} aria-label={t("asst.cancelRecording")} className="rounded-full p-2.5 text-red-700 hover:bg-red-100">
                                 <Trash2 className="h-4 w-4" />
                             </button>
-                            <button type="button" onClick={() => finishRecording("send")} aria-label="Send recording" className="rounded-full bg-(--brand) p-2.5 text-white">
+                            <button type="button" onClick={() => finishRecording("send")} aria-label={t("asst.sendRecording")} className="rounded-full bg-(--brand) p-2.5 text-white">
                                 <Send className="h-4 w-4" />
                             </button>
                         </>
@@ -762,19 +770,19 @@ function Chat() {
                                     onKeyDown={onMicKeyDown}
                                     onContextMenu={(event) => event.preventDefault()}
                                     disabled={transcribing}
-                                    aria-label="Hold to speak, release to send"
-                                    title="Hold to speak, release to send"
+                                    aria-label={t("asst.holdToSpeakRelease")}
+                                    title={t("asst.holdToSpeakRelease")}
                                     className={`relative touch-none select-none rounded-full p-2.5 transition disabled:opacity-40 ${listening ? "scale-125 bg-red-600 text-white" : "bg-(--chip) text-(--brand) hover:bg-(--chip-hover)"}`}
                                 >
                                     {listening ? <span className="absolute inset-0 animate-ping rounded-full bg-red-400/50" aria-hidden="true" /> : null}
                                     <Mic className="relative h-4 w-4" />
                                 </button>
                             ) : voiceSupported ? (
-                                <button type="button" onClick={toggleMic} aria-label={listening ? "Stop recording" : "Speak"} className={`rounded-full p-2.5 ${listening ? "bg-red-600 text-white" : "bg-(--chip) text-(--brand)"}`}>
+                                <button type="button" onClick={toggleMic} aria-label={listening ? t("asst.stopRecording") : t("asst.speak")} className={`rounded-full p-2.5 ${listening ? "bg-red-600 text-white" : "bg-(--chip) text-(--brand)"}`}>
                                     {listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
                                 </button>
                             ) : null}
-                            <button type="submit" disabled={busy || !input.trim() || listening} className="rounded-full bg-(--brand) p-2.5 text-white transition disabled:opacity-30" aria-label="Send">
+                            <button type="submit" disabled={busy || !input.trim() || listening} className="rounded-full bg-(--brand) p-2.5 text-white transition disabled:opacity-30" aria-label={t("asst.send")}>
                                 <Send className="h-4 w-4" />
                             </button>
                         </>
@@ -787,23 +795,24 @@ function Chat() {
 
 type ApprovalFilter = "pending" | "approved" | "rejected" | "all";
 
-function timeAgo(iso: string): string {
+function timeAgo(iso: string, t: (key: MessageKey, params?: Record<string, string | number>) => string): string {
     const minutes = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60_000));
-    if (minutes < 1) return "just now";
-    if (minutes < 60) return `${minutes} min ago`;
+    if (minutes < 1) return t("asst.justNow");
+    if (minutes < 60) return t("asst.minAgo", { n: minutes });
     const hours = Math.round(minutes / 60);
-    if (hours < 24) return `${hours} h ago`;
+    if (hours < 24) return t("asst.hAgo", { n: hours });
     const days = Math.round(hours / 24);
-    return days < 30 ? `${days} d ago` : new Date(iso).toLocaleDateString();
+    return days < 30 ? t("asst.dAgo", { n: days }) : fmtDate(new Date(iso));
 }
 
-const STATUS_STYLE: Record<PriceChangeRequest["status"], { label: string; className: string }> = {
-    pending: { label: "Pending", className: "bg-amber-100 text-amber-900" },
-    approved: { label: "Approved", className: "bg-(--accent-soft) text-green-900" },
-    rejected: { label: "Rejected", className: "bg-red-100 text-red-800" },
+const STATUS_STYLE: Record<PriceChangeRequest["status"], { label: MessageKey; className: string }> = {
+    pending: { label: "asst.status.pending", className: "bg-amber-100 text-amber-900" },
+    approved: { label: "asst.status.approved", className: "bg-(--accent-soft) text-green-900" },
+    rejected: { label: "asst.status.rejected", className: "bg-red-100 text-red-800" },
 };
 
 function ApprovalCard({ item, working, onDecide }: { item: PriceChangeRequest; working: boolean; onDecide: (decision: "approved" | "rejected") => void }) {
+    const { t } = useI18n();
     const status = STATUS_STYLE[item.status];
     const delta = item.currentPrice && item.currentPrice > 0 ? ((item.newPrice - item.currentPrice) / item.currentPrice) * 100 : null;
     const up = delta !== null && delta > 0;
@@ -818,17 +827,17 @@ function ApprovalCard({ item, working, onDecide }: { item: PriceChangeRequest; w
                         <span>#{item.productId}</span>
                     </div>
                 </div>
-                <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ${status.className}`}>{status.label}</span>
+                <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ${status.className}`}>{t(status.label)}</span>
             </div>
 
             <div className="mt-3 flex items-center justify-between gap-3 rounded-xl bg-(--chip) px-3.5 py-3">
                 <div>
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-(--ink-soft)">Current</p>
+                    <p className="text-[11px] font-medium uppercase tracking-wide text-(--ink-soft)">{t("asst.current")}</p>
                     <p className="text-base font-semibold tabular-nums text-(--ink-soft)">{item.currentPrice !== null ? money(item.currentPrice) : "-"}</p>
                 </div>
                 <ArrowRight className="h-5 w-5 shrink-0 text-(--ink-soft)" aria-hidden="true" />
-                <div className="text-right">
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-(--ink-soft)">New price</p>
+                <div className="text-end">
+                    <p className="text-[11px] font-medium uppercase tracking-wide text-(--ink-soft)">{t("asst.newPrice")}</p>
                     <p className="text-xl font-bold tabular-nums leading-tight">{money(item.newPrice)} <span className="text-xs font-medium text-(--ink-soft)">{item.currency}</span></p>
                     {delta !== null ? (
                         <p className={`text-xs font-semibold ${up ? "text-green-700" : "text-red-700"}`}>{up ? "+" : ""}{delta.toFixed(1)}%</p>
@@ -840,16 +849,16 @@ function ApprovalCard({ item, working, onDecide }: { item: PriceChangeRequest; w
 
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                 <p className="text-[11px] text-(--ink-soft)">
-                    {item.requestedByEmail || "Unknown"} &middot; {timeAgo(item.createdAt)}
-                    {item.decidedByEmail ? <> &middot; {status.label.toLowerCase()} by {item.decidedByEmail}</> : null}
+                    {item.requestedByEmail || t("asst.unknown")} &middot; {timeAgo(item.createdAt, t)}
+                    {item.decidedByEmail ? <> &middot; {t("asst.decidedBy", { status: t(status.label), who: item.decidedByEmail })}</> : null}
                 </p>
                 {item.status === "pending" ? (
                     <div className="flex gap-2">
                         <button type="button" disabled={working} onClick={() => onDecide("rejected")} className="flex items-center gap-1.5 rounded-full border border-red-300 px-3.5 py-1.5 text-xs font-semibold text-red-700 transition hover:bg-red-50 disabled:opacity-40">
-                            <XCircle className="h-4 w-4" />Reject
+                            <XCircle className="h-4 w-4" />{t("asst.reject")}
                         </button>
                         <button type="button" disabled={working} onClick={() => onDecide("approved")} className="flex items-center gap-1.5 rounded-full bg-green-700 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-green-800 disabled:opacity-40">
-                            <CheckCircle2 className="h-4 w-4" />Approve
+                            <CheckCircle2 className="h-4 w-4" />{t("asst.approve")}
                         </button>
                     </div>
                 ) : null}
@@ -859,6 +868,7 @@ function ApprovalCard({ item, working, onDecide }: { item: PriceChangeRequest; w
 }
 
 function Approvals() {
+    const { t } = useI18n();
     const [requests, setRequests] = useState<PriceChangeRequest[] | null>(null);
     const [error, setError] = useState("");
     const [workingId, setWorkingId] = useState("");
@@ -869,9 +879,9 @@ function Approvals() {
             setRequests((await listPriceChangeRequests()).requests);
             setError("");
         } catch (loadError) {
-            setError(loadError instanceof Error ? loadError.message : "Failed to load requests");
+            setError(loadError instanceof Error ? loadError.message : t("asst.failedToLoadRequests"));
         }
-    }, []);
+    }, [t]);
     useEffect(() => { void load(); }, [load]);
 
     async function decide(id: string, decision: "approved" | "rejected") {
@@ -880,7 +890,7 @@ function Approvals() {
             await decidePriceChangeRequest(id, decision);
             await load();
         } catch (decideError) {
-            setError(decideError instanceof Error ? decideError.message : "Failed to save the decision");
+            setError(decideError instanceof Error ? decideError.message : t("asst.failedToSaveThe"));
         } finally {
             setWorkingId("");
         }
@@ -894,10 +904,10 @@ function Approvals() {
     };
     const visible = (requests ?? []).filter((item) => filter === "all" || item.status === filter);
     const filters: Array<{ key: ApprovalFilter; label: string }> = [
-        { key: "pending", label: "Pending" },
-        { key: "approved", label: "Approved" },
-        { key: "rejected", label: "Rejected" },
-        { key: "all", label: "All" },
+        { key: "pending", label: t("asst.status.pending") },
+        { key: "approved", label: t("asst.status.approved") },
+        { key: "rejected", label: t("asst.status.rejected") },
+        { key: "all", label: t("asst.filterAll") },
     ];
 
     return (
@@ -917,21 +927,21 @@ function Approvals() {
                     ))}
                 </div>
                 <button type="button" onClick={() => void load()} className="flex items-center gap-1.5 text-xs font-medium text-(--ink-soft) hover:text-(--brand)">
-                    <RotateCcw className="h-3.5 w-3.5" />Refresh
+                    <RotateCcw className="h-3.5 w-3.5" />{t("asst.refresh")}
                 </button>
             </div>
-            <p className="mt-2 text-xs text-(--ink-soft)">Approving records the decision in the log. It does not change prices in Odoo.</p>
+            <p className="mt-2 text-xs text-(--ink-soft)">{t("asst.approvingRecordsTheDecision")}</p>
             {error ? <p className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
 
             {requests === null ? (
-                <div className="mt-4 grid gap-3 sm:grid-cols-2" aria-label="Loading">
+                <div className="mt-4 grid gap-3 sm:grid-cols-2" aria-label={t("asst.loading")}>
                     {[0, 1].map((key) => <div key={key} className="h-44 animate-pulse rounded-2xl bg-black/5" />)}
                 </div>
             ) : visible.length === 0 ? (
                 <div className="mt-4 flex flex-col items-center rounded-2xl border border-dashed border-(--line) bg-white px-6 py-12 text-center">
                     <span className="flex h-12 w-12 items-center justify-center rounded-full bg-(--brand-soft) text-(--brand)"><ClipboardCheck className="h-6 w-6" /></span>
-                    <p className="mt-3 text-sm font-semibold">{filter === "pending" ? "Nothing waiting for approval" : "No requests here"}</p>
-                    <p className="mt-1 text-xs text-(--ink-soft)">Price changes asked for in the chat show up here.</p>
+                    <p className="mt-3 text-sm font-semibold">{filter === "pending" ? t("asst.nothingWaiting") : t("asst.noRequests")}</p>
+                    <p className="mt-1 text-xs text-(--ink-soft)">{t("asst.priceChangesAskedFor")}</p>
                 </div>
             ) : (
                 <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -945,12 +955,13 @@ function Approvals() {
 }
 
 export default function AssistantPage() {
+    const { t } = useI18n();
     const { role, loading } = useAuth();
     const [tab, setTab] = useState<"chat" | "approvals">("chat");
 
     if (loading) return null;
     if (role !== "admin") {
-        return <div className="p-6 text-sm">The assistant is only available to admins for now.</div>;
+        return <div className="p-6 text-sm">{t("asst.theAssistantIsOnly")}</div>;
     }
 
     const tabClass = (active: boolean) =>
@@ -960,14 +971,14 @@ export default function AssistantPage() {
         <div className="mx-auto max-w-5xl p-4 sm:p-6">
             <div className="flex items-start justify-between gap-4">
                 <div>
-                    <h1 className="font-display text-3xl">Assistant</h1>
-                    <p className="mt-1 text-sm text-(--ink-soft)">Ask by typing or speaking. Read-only lookups, and price changes held for approval.</p>
+                    <h1 className="font-display text-3xl">{t("asst.assistant")}</h1>
+                    <p className="mt-1 text-sm text-(--ink-soft)">{t("asst.askByTypingOr")}</p>
                 </div>
                 <Sparkles className="h-8 w-8 text-(--brand)" aria-hidden="true" />
             </div>
             <div className="mt-6 flex gap-2 border-b border-(--line)">
-                <button onClick={() => setTab("chat")} className={tabClass(tab === "chat")}><Sparkles className="h-4 w-4" />Chat</button>
-                <button onClick={() => setTab("approvals")} className={tabClass(tab === "approvals")}><ClipboardCheck className="h-4 w-4" />Approvals</button>
+                <button onClick={() => setTab("chat")} className={tabClass(tab === "chat")}><Sparkles className="h-4 w-4" />{t("asst.chat")}</button>
+                <button onClick={() => setTab("approvals")} className={tabClass(tab === "approvals")}><ClipboardCheck className="h-4 w-4" />{t("asst.approvals")}</button>
             </div>
             {tab === "chat" ? <Chat /> : <Approvals />}
         </div>

@@ -49,6 +49,9 @@ import {
 } from "@/lib/client-odoo";
 import { Select2, type Select2Option } from "@/components/select2";
 import { OrderModal } from "@/components/my-documents";
+import { useI18n } from "@/lib/i18n/provider";
+import { fmtDate, fmtNumber } from "@/lib/i18n/format";
+import type { MessageKey } from "@/lib/i18n/messages/en";
 import { CART_HANDOFF_EVENT, CART_HANDOFF_KEY, type CartHandoff } from "@/lib/cart-handoff";
 
 const MIN_SEARCH_QUERY_LENGTH = 2;
@@ -108,13 +111,13 @@ const emptyCart = (carts: Cart[]): Cart => ({ id: newCartId(), num: nextCartNum(
 type ViewMode = "cards" | "list";
 type GroupBy = "location" | "category" | "product" | "lot" | "company" | "brand";
 
-const GROUP_BY_OPTIONS: Array<{ value: GroupBy; label: string }> = [
-    { value: "location", label: "Location" },
-    { value: "category", label: "Category" },
-    { value: "product", label: "Product" },
-    { value: "lot", label: "Lot" },
-    { value: "company", label: "Company" },
-    { value: "brand", label: "Brand" },
+const GROUP_BY_OPTIONS: Array<{ value: GroupBy; label: MessageKey }> = [
+    { value: "location", label: "stock.location" },
+    { value: "category", label: "stock.category" },
+    { value: "product", label: "stock.product" },
+    { value: "lot", label: "stock.lot" },
+    { value: "company", label: "stock.company" },
+    { value: "brand", label: "stock.brand" },
 ];
 
 /** Pattern picture that only asks for its data once it scrolls near the screen. */
@@ -164,6 +167,7 @@ function copyLabelOf(row: SalesStockRow) {
 
 /** The product's pattern picture, full size, with a Download button. */
 function ProductImageModal({ row, src, onClose }: { row: SalesStockRow; src: string; onClose: () => void }) {
+    const { t } = useI18n();
     const label = copyLabelOf(row);
 
     useEffect(() => {
@@ -185,22 +189,22 @@ function ProductImageModal({ row, src, onClose }: { row: SalesStockRow; src: str
     }
 
     return (
-        <div role="dialog" aria-modal="true" aria-label="Product image" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
+        <div role="dialog" aria-modal="true" aria-label={t("stock.productImage")} className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
             <div className="flex max-h-[90vh] w-full max-w-md flex-col rounded-2xl border border-(--line) bg-(--card) shadow-xl" onClick={(event) => event.stopPropagation()}>
                 <div className="flex items-start justify-between gap-3 border-b border-(--line) p-4">
                     <h2 className="min-w-0 font-display text-base leading-snug">{label}</h2>
-                    <button type="button" onClick={onClose} aria-label="Close" className="shrink-0 rounded-lg p-1.5 text-(--ink-soft) hover:bg-(--chip)">
+                    <button type="button" onClick={onClose} aria-label={t("common.close")} className="shrink-0 rounded-lg p-1.5 text-(--ink-soft) hover:bg-(--chip)">
                         <X className="h-5 w-5" />
                     </button>
                 </div>
                 <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-white p-4">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={src} alt={row.pattern ? `${row.pattern} pattern` : row.productName} className="max-h-[60vh] w-full object-contain" />
+                    <img src={src} alt={row.pattern ? t("stock.patternAlt", { pattern: row.pattern }) : row.productName} className="max-h-[60vh] w-full object-contain" />
                 </div>
                 <div className="flex gap-2 border-t border-(--line) p-4">
                     <button type="button" onClick={download} className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-(--brand) px-3 py-2 text-sm font-semibold text-white">
                         <Download className="h-4 w-4" aria-hidden="true" />
-                        Download
+                        {t("common.download")}
                     </button>
                 </div>
             </div>
@@ -208,7 +212,7 @@ function ProductImageModal({ row, src, onClose }: { row: SalesStockRow; src: str
     );
 }
 
-function groupLabelOf(row: SalesStockRow, groupBy: GroupBy) {
+function groupLabelOf(row: SalesStockRow, groupBy: GroupBy, notSet: string) {
     const value =
         groupBy === "location" ? row.location
         : groupBy === "category" ? row.categoryName
@@ -216,7 +220,7 @@ function groupLabelOf(row: SalesStockRow, groupBy: GroupBy) {
         : groupBy === "lot" ? row.lotName
         : groupBy === "company" ? row.companyName
         : row.brand;
-    return value.trim() || "Not set";
+    return value.trim() || notSet;
 }
 
 type SmartFilterValues = {
@@ -232,13 +236,13 @@ const EMPTY_SMART_FILTERS: SmartFilterValues = { category: "", brand: "", rim: "
 
 type SmartOptions = Record<keyof SmartFilterValues, Select2Option[]>;
 
-const SMART_FIELDS: Array<{ key: keyof SmartFilterValues; label: string }> = [
-    { key: "category", label: "Category" },
-    { key: "brand", label: "Brand" },
-    { key: "rim", label: "Rim Size" },
-    { key: "lot", label: "Lot" },
-    { key: "origin", label: "Origin" },
-    { key: "pattern", label: "Pattern" },
+const SMART_FIELDS: Array<{ key: keyof SmartFilterValues; label: MessageKey }> = [
+    { key: "category", label: "stock.category" },
+    { key: "brand", label: "stock.brand" },
+    { key: "rim", label: "stock.rimSize" },
+    { key: "lot", label: "stock.lot" },
+    { key: "origin", label: "stock.origin" },
+    { key: "pattern", label: "stock.pattern" },
 ];
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -259,11 +263,11 @@ function writeStorage(key: string, value: unknown) {
 }
 
 function formatQty(value: number | null) {
-    return value === null ? "-" : value.toLocaleString(undefined, { maximumFractionDigits: 2 });
+    return value === null ? "-" : fmtNumber(value, { maximumFractionDigits: 2 });
 }
 
 function formatMoney(value: number | null) {
-    return value === null ? "-" : value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return value === null ? "-" : fmtNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 const HISTORY_STATE_LABEL: Record<string, string> = { draft: "Quotation", sent: "Quotation", sale: "Confirmed", done: "Done" };
@@ -291,14 +295,15 @@ function useIsMobile() {
     );
 }
 
-function formatEta(date: string) {
-    if (!date) return "Not set";
+function formatEta(date: string, notSet: string) {
+    if (!date) return notSet;
     const parsed = new Date(date.includes("T") ? date : `${date.replace(" ", "T")}Z`);
-    return Number.isNaN(parsed.getTime()) ? date : parsed.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+    return Number.isNaN(parsed.getTime()) ? date : fmtDate(parsed);
 }
 
 /** The open purchase shipments behind a product's Incoming quantity, with the expected arrival of each. */
 function IncomingShipmentsModal({ row, onClose }: { row: SalesStockRow; onClose: () => void }) {
+    const { t, tn } = useI18n();
     const [shipments, setShipments] = useState<ProductIncomingShipment[] | null>(null);
     const [error, setError] = useState<string | null>(null);
 
@@ -309,12 +314,12 @@ function IncomingShipmentsModal({ row, onClose }: { row: SalesStockRow; onClose:
                 if (!cancelled) setShipments(data.shipments);
             })
             .catch((err) => {
-                if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load the shipments.");
+                if (!cancelled) setError(err instanceof Error ? err.message : t("stock.shipmentsFailed"));
             });
         return () => {
             cancelled = true;
         };
-    }, [row.productId]);
+    }, [row.productId, t]);
 
     useEffect(() => {
         function onKeyDown(event: KeyboardEvent) {
@@ -328,21 +333,21 @@ function IncomingShipmentsModal({ row, onClose }: { row: SalesStockRow; onClose:
     const nextEta = (shipments ?? []).find((item) => item.expectedDate)?.expectedDate ?? "";
 
     return (
-        <div role="dialog" aria-modal="true" aria-label="Incoming shipments" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+        <div role="dialog" aria-modal="true" aria-label={t("stock.incomingShipments")} className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
             <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl border border-(--line) bg-(--card) shadow-xl" onClick={(event) => event.stopPropagation()}>
                 <div className="flex items-start justify-between gap-4 border-b border-(--line) p-5">
                     <div className="min-w-0">
                         <p className="flex items-center gap-1.5 text-xs text-(--ink-soft)">
-                            <Timer className="h-3.5 w-3.5" aria-hidden="true" /> Incoming shipments
+                            <Timer className="h-3.5 w-3.5" aria-hidden="true" /> {t("stock.incomingShipments")}
                         </p>
                         <h2 className="truncate font-display text-xl">{row.productName}</h2>
                         {shipments && shipments.length > 0 ? (
                             <p className="mt-1 text-sm text-(--ink-soft)">
-                                {formatQty(totalOpen)} pcs on the way · next arrival {formatEta(nextEta)}
+                                {t("stock.shipmentsSummary", { qty: tn("stock.pcs", totalOpen), eta: formatEta(nextEta, t("stock.notSet")) })}
                             </p>
                         ) : null}
                     </div>
-                    <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1.5 text-(--ink-soft) hover:bg-(--chip)">
+                    <button type="button" onClick={onClose} aria-label={t("common.close")} className="rounded-lg p-1.5 text-(--ink-soft) hover:bg-(--chip)">
                         <X className="h-5 w-5" />
                     </button>
                 </div>
@@ -351,19 +356,19 @@ function IncomingShipmentsModal({ row, onClose }: { row: SalesStockRow; onClose:
                         <p className="text-sm text-red-600">{error}</p>
                     ) : shipments === null ? (
                         <p className="flex items-center gap-2 text-sm text-(--ink-soft)">
-                            <Loader2 className="h-4 w-4 animate-spin" /> Loading shipments...
+                            <Loader2 className="h-4 w-4 animate-spin" /> {t("stock.loadingShipments")}
                         </p>
                     ) : shipments.length === 0 ? (
-                        <p className="py-8 text-center text-sm text-(--ink-soft)">No open purchase shipments were found for this product.</p>
+                        <p className="py-8 text-center text-sm text-(--ink-soft)">{t("stock.noShipments")}</p>
                     ) : (
                         <table className="min-w-full text-sm">
-                            <thead className="bg-(--chip) text-left text-xs text-(--ink-soft)">
+                            <thead className="bg-(--chip) text-start text-xs text-(--ink-soft)">
                                 <tr>
-                                    <th className="px-3 py-2 font-medium">Shipment (PO)</th>
-                                    <th className="px-3 py-2 text-right font-medium">Qty on the way</th>
-                                    <th className="px-3 py-2 text-right font-medium">Ordered</th>
-                                    <th className="px-3 py-2 text-right font-medium">Received</th>
-                                    <th className="px-3 py-2 font-medium">Est. arrival</th>
+                                    <th className="px-3 py-2 font-medium">{t("stock.colShipment")}</th>
+                                    <th className="px-3 py-2 text-end font-medium">{t("stock.colQtyOnWay")}</th>
+                                    <th className="px-3 py-2 text-end font-medium">{t("stock.colOrdered")}</th>
+                                    <th className="px-3 py-2 text-end font-medium">{t("stock.colReceived")}</th>
+                                    <th className="px-3 py-2 font-medium">{t("stock.colEstArrival")}</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-(--line)">
@@ -372,20 +377,20 @@ function IncomingShipmentsModal({ row, onClose }: { row: SalesStockRow; onClose:
                                         <td className="px-3 py-2">
                                             <p className="font-medium">{item.orderName}</p>
                                         </td>
-                                        <td className="px-3 py-2 text-right font-semibold tabular-nums">{formatQty(item.openQty)}</td>
-                                        <td className="px-3 py-2 text-right tabular-nums text-(--ink-soft)">{formatQty(item.orderedQty)}</td>
-                                        <td className="px-3 py-2 text-right tabular-nums text-(--ink-soft)">{formatQty(item.receivedQty)}</td>
+                                        <td className="px-3 py-2 text-end font-semibold tabular-nums">{formatQty(item.openQty)}</td>
+                                        <td className="px-3 py-2 text-end tabular-nums text-(--ink-soft)">{formatQty(item.orderedQty)}</td>
+                                        <td className="px-3 py-2 text-end tabular-nums text-(--ink-soft)">{formatQty(item.receivedQty)}</td>
                                         <td className="whitespace-nowrap px-3 py-2">
                                             {isEtaPassed(item.expectedDate) && !item.arrived ? (
-                                                <span className="inline-flex items-center gap-1.5 font-semibold text-red-600" title="The estimated arrival date has passed">
+                                                <span className="inline-flex items-center gap-1.5 font-semibold text-red-600" title={t("stock.etaPassed")}>
                                                     <AlarmClock className="h-4 w-4" aria-hidden="true" />
-                                                    {formatEta(item.expectedDate)}
-                                                    <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-700">Delayed</span>
+                                                    {formatEta(item.expectedDate, t("stock.notSet"))}
+                                                    <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-700">{t("stock.delayed")}</span>
                                                 </span>
                                             ) : (
                                                 <>
-                                                    {formatEta(item.expectedDate)}
-                                                    {item.arrived ? <span className="ml-1.5 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">Arrived</span> : null}
+                                                    {formatEta(item.expectedDate, t("stock.notSet"))}
+                                                    {item.arrived ? <span className="ms-1.5 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">{t("stock.arrived")}</span> : null}
                                                 </>
                                             )}
                                         </td>
@@ -402,6 +407,7 @@ function IncomingShipmentsModal({ row, onClose }: { row: SalesStockRow; onClose:
 
 /** Everything the signed-in user has sold of one product, in a popup. */
 function ProductHistoryModal({ row, onClose }: { row: SalesStockRow; onClose: () => void }) {
+    const { t, tn } = useI18n();
     const [rows, setRows] = useState<MyProductHistoryRow[] | null>(null);
     const [error, setError] = useState<string | null>(null);
 
@@ -412,12 +418,12 @@ function ProductHistoryModal({ row, onClose }: { row: SalesStockRow; onClose: ()
                 if (!cancelled) setRows(data.rows);
             })
             .catch((err) => {
-                if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load the history.");
+                if (!cancelled) setError(err instanceof Error ? err.message : t("stock.historyFailed"));
             });
         return () => {
             cancelled = true;
         };
-    }, [row.productId]);
+    }, [row.productId, t]);
 
     useEffect(() => {
         function onKeyDown(event: KeyboardEvent) {
@@ -433,22 +439,22 @@ function ProductHistoryModal({ row, onClose }: { row: SalesStockRow; onClose: ()
         <div
             role="dialog"
             aria-modal="true"
-            aria-label="Product order history"
+            aria-label={t("stock.orderHistory")}
             className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
             onClick={onClose}
         >
             <div className="flex max-h-[85vh] w-full max-w-4xl flex-col rounded-2xl border border-(--line) bg-(--card) shadow-xl" onClick={(event) => event.stopPropagation()}>
                 <div className="flex items-start justify-between gap-4 border-b border-(--line) p-5">
                     <div className="min-w-0">
-                        <p className="text-xs text-(--ink-soft)">Your sales of this product</p>
+                        <p className="text-xs text-(--ink-soft)">{t("stock.yourSales")}</p>
                         <h2 className="truncate font-display text-xl">{row.productName}</h2>
                         {rows ? (
                             <p className="mt-1 text-sm text-(--ink-soft)">
-                                {rows.length} line{rows.length === 1 ? "" : "s"} · {totalQty.toLocaleString()} pcs sold
+                                {t("stock.historySummary", { lines: tn("stock.lines", rows.length), qty: tn("stock.pcs", totalQty) })}
                             </p>
                         ) : null}
                     </div>
-                    <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1.5 text-(--ink-soft) hover:bg-(--chip)">
+                    <button type="button" onClick={onClose} aria-label={t("common.close")} className="rounded-lg p-1.5 text-(--ink-soft) hover:bg-(--chip)">
                         <X className="h-5 w-5" />
                     </button>
                 </div>
@@ -457,38 +463,38 @@ function ProductHistoryModal({ row, onClose }: { row: SalesStockRow; onClose: ()
                         <p className="text-sm text-red-600">{error}</p>
                     ) : rows === null ? (
                         <p className="flex items-center gap-2 text-sm text-(--ink-soft)">
-                            <Loader2 className="h-4 w-4 animate-spin" /> Loading history...
+                            <Loader2 className="h-4 w-4 animate-spin" /> {t("stock.loadingHistory")}
                         </p>
                     ) : rows.length === 0 ? (
-                        <p className="py-8 text-center text-sm text-(--ink-soft)">You haven&apos;t sold this product yet.</p>
+                        <p className="py-8 text-center text-sm text-(--ink-soft)">{t("stock.noHistory")}</p>
                     ) : (
                         <table className="min-w-full text-sm">
-                            <thead className="sticky top-0 bg-(--chip) text-left text-xs text-(--ink-soft)">
+                            <thead className="sticky top-0 bg-(--chip) text-start text-xs text-(--ink-soft)">
                                 <tr>
-                                    <th className="px-3 py-2 font-medium">Date</th>
-                                    <th className="px-3 py-2 font-medium">Order</th>
-                                    <th className="px-3 py-2 font-medium">Customer</th>
-                                    <th className="px-3 py-2 text-right font-medium">Qty</th>
-                                    <th className="px-3 py-2 text-right font-medium">Unit price</th>
-                                    <th className="px-3 py-2 text-right font-medium">Disc.</th>
-                                    <th className="px-3 py-2 text-right font-medium">Total</th>
+                                    <th className="px-3 py-2 font-medium">{t("common.date")}</th>
+                                    <th className="px-3 py-2 font-medium">{t("stock.colOrder")}</th>
+                                    <th className="px-3 py-2 font-medium">{t("common.customer")}</th>
+                                    <th className="px-3 py-2 text-end font-medium">{t("docs.lineQty")}</th>
+                                    <th className="px-3 py-2 text-end font-medium">{t("docs.lineUnitPrice")}</th>
+                                    <th className="px-3 py-2 text-end font-medium">{t("stock.colDiscount")}</th>
+                                    <th className="px-3 py-2 text-end font-medium">{t("docs.colTotal")}</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-(--line)">
                                 {rows.map((item, index) => (
                                     <tr key={`${item.orderId}-${index}`}>
-                                        <td className="px-3 py-2 whitespace-nowrap">{item.date ? new Date(item.date.includes("T") ? item.date : `${item.date.replace(" ", "T")}Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "-"}</td>
+                                        <td className="px-3 py-2 whitespace-nowrap">{item.date ? fmtDate(new Date(item.date.includes("T") ? item.date : `${item.date.replace(" ", "T")}Z`)) : "-"}</td>
                                         <td className="px-3 py-2 whitespace-nowrap">
                                             {item.orderName}
                                             {HISTORY_STATE_LABEL[item.state] === "Quotation" ? (
-                                                <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[13px] text-amber-800">Quotation</span>
+                                                <span className="ms-2 rounded-full bg-amber-100 px-2 py-0.5 text-[13px] text-amber-800">{t("state.quotation")}</span>
                                             ) : null}
                                         </td>
                                         <td className="px-3 py-2">{item.customerName || "-"}</td>
-                                        <td className="px-3 py-2 text-right">{item.quantity.toLocaleString()}</td>
-                                        <td className="px-3 py-2 text-right whitespace-nowrap">{item.currency} {formatMoney(item.unitPrice)}</td>
-                                        <td className="px-3 py-2 text-right">{item.discount > 0 ? `${item.discount}%` : "-"}</td>
-                                        <td className="px-3 py-2 text-right font-medium whitespace-nowrap">{item.currency} {formatMoney(item.subtotal)}</td>
+                                        <td className="px-3 py-2 text-end">{fmtNumber(item.quantity)}</td>
+                                        <td className="px-3 py-2 text-end whitespace-nowrap">{item.currency} {formatMoney(item.unitPrice)}</td>
+                                        <td className="px-3 py-2 text-end">{item.discount > 0 ? `${item.discount}%` : "-"}</td>
+                                        <td className="px-3 py-2 text-end font-medium whitespace-nowrap">{item.currency} {formatMoney(item.subtotal)}</td>
                                     </tr>
                                 ))}
                             </tbody>
@@ -509,11 +515,12 @@ const PLACEHOLDER_EXAMPLES = [
     "Pilot Sport 4 225/45R17",
     "Bridgestone 205/55R16",
     "Hankook LT 245/75R16",
-    "SKU or lot number",
 ];
 
 /** Types example searches into the empty search box, then erases them and moves on to the next. */
 function TypingPlaceholder() {
+    const { t } = useI18n();
+    const examples = useMemo(() => [...PLACEHOLDER_EXAMPLES, t("stock.skuOrLot")], [t]);
     const [text, setText] = useState("");
 
     useEffect(() => {
@@ -523,7 +530,7 @@ function TypingPlaceholder() {
         let timer = 0;
 
         const tick = () => {
-            const phrase = PLACEHOLDER_EXAMPLES[index];
+            const phrase = examples[index];
             length += deleting ? -1 : 1;
             setText(phrase.slice(0, length));
 
@@ -533,7 +540,7 @@ function TypingPlaceholder() {
                 delay = 1400;
             } else if (deleting && length === 0) {
                 deleting = false;
-                index = (index + 1) % PLACEHOLDER_EXAMPLES.length;
+                index = (index + 1) % examples.length;
                 delay = 350;
             }
             timer = window.setTimeout(tick, delay);
@@ -541,12 +548,12 @@ function TypingPlaceholder() {
 
         timer = window.setTimeout(tick, 400);
         return () => window.clearTimeout(timer);
-    }, []);
+    }, [examples]);
 
     return (
-        <span className="pointer-events-none absolute left-10 right-3 top-1/2 -translate-y-1/2 truncate text-(--ink-soft) opacity-70" aria-hidden="true">
-            Search by size, brand, pattern, or SKU: {text}
-            <span className="ml-px inline-block h-4 w-px translate-y-0.5 animate-pulse bg-(--ink-soft)" />
+        <span className="pointer-events-none absolute start-10 end-3 top-1/2 -translate-y-1/2 truncate text-(--ink-soft) opacity-70" aria-hidden="true">
+            {t("stock.searchHint", { example: "" })}<bdi>{text}</bdi>
+            <span className="ms-px inline-block h-4 w-px translate-y-0.5 animate-pulse bg-(--ink-soft)" />
         </span>
     );
 }
@@ -563,6 +570,7 @@ export function SalesStockBrowser({
     onRequestFromRow: (row: SalesStockRow) => void;
 }) {
     const { role, user } = useAuth();
+    const { t, tn, dir } = useI18n();
     const uid = user?.uid ?? "";
     const searchInputRef = useRef<HTMLInputElement>(null);
     const [historyRow, setHistoryRow] = useState<SalesStockRow | null>(null);
@@ -817,9 +825,9 @@ export function SalesStockBrowser({
                     })),
                 });
             })
-            .catch((loadError) => setSmartError(loadError instanceof Error ? loadError.message : "Failed to load filter options."))
+            .catch((loadError) => setSmartError(loadError instanceof Error ? loadError.message : t("stock.filterOptionsFailed")))
             .finally(() => setSmartLoading(false));
-    }, [smartOpen, smartOptions, smartLoading]);
+    }, [smartOpen, smartOptions, smartLoading, t]);
 
     // Every matching line (up to ALL_LIMIT) is fetched once per search and paged here, by folded line: the same product and lot in several locations is one line,
     // so a server-side page boundary could cut it in half.
@@ -885,7 +893,7 @@ export function SalesStockBrowser({
                 .catch((fetchError) => {
                     if (stale) return;
                     if (fetchError instanceof DOMException && fetchError.name === "AbortError") return;
-                    setError(fetchError instanceof Error ? fetchError.message : "Failed to search products.");
+                    setError(fetchError instanceof Error ? fetchError.message : t("stock.searchFailed"));
                     setAllRows([]);
                 })
                 .finally(() => {
@@ -951,7 +959,7 @@ export function SalesStockBrowser({
     function renderPatternImage(row: SalesStockRow, size: "thumb" | "large") {
         const src = row.patternId !== null ? patternImages[row.patternId] : "";
         const box = size === "thumb" ? "h-12 w-12" : "h-32 w-full";
-        const image = <LazyPatternImage patternId={row.patternId} src={src ?? ""} box={box} alt={row.pattern ? `${row.pattern} pattern` : "Pattern"} onVisible={markPatternVisible} />;
+        const image = <LazyPatternImage patternId={row.patternId} src={src ?? ""} box={box} alt={row.pattern ? t("stock.patternAlt", { pattern: row.pattern }) : t("stock.patternGeneric")} onVisible={markPatternVisible} />;
         if (!src) return image;
         return (
             <button
@@ -961,7 +969,7 @@ export function SalesStockBrowser({
                     setImageRow(row);
                 }}
                 className={`${size === "thumb" ? "shrink-0" : "block w-full"} cursor-zoom-in rounded-lg`}
-                aria-label="View image"
+                aria-label={t("stock.viewImage")}
             >
                 {image}
             </button>
@@ -1112,9 +1120,9 @@ export function SalesStockBrowser({
         setCustomersLoading(true);
         getCustomers()
             .then((data) => setCustomers(data.customers.map((customer) => ({ value: String(customer.id), label: customer.name }))))
-            .catch((loadError) => setSubmitError(loadError instanceof Error ? loadError.message : "Failed to load customers."))
+            .catch((loadError) => setSubmitError(loadError instanceof Error ? loadError.message : t("stock.customersFailed")))
             .finally(() => setCustomersLoading(false));
-    }, [cartOpen, customers.length]);
+    }, [cartOpen, customers.length, t]);
 
     async function handleCreateQuotation() {
         setSubmitError(null);
@@ -1149,7 +1157,7 @@ export function SalesStockBrowser({
             // The cart has been sent to Odoo: it is removed (the last one is just emptied).
             deleteCart(viewedCart.id);
         } catch (createError) {
-            setSubmitError(createError instanceof Error ? createError.message : "Failed to create the sales order.");
+            setSubmitError(createError instanceof Error ? createError.message : t("stock.createFailed"));
         } finally {
             setSubmitting(false);
         }
@@ -1185,7 +1193,7 @@ export function SalesStockBrowser({
             setCartOpen(false);
             deleteCart(viewedCart.id);
         } catch (saveError) {
-            setSubmitError(saveError instanceof Error ? saveError.message : "Failed to save the changes.");
+            setSubmitError(saveError instanceof Error ? saveError.message : t("stock.saveChangesFailed"));
         } finally {
             setSubmitting(false);
         }
@@ -1211,10 +1219,10 @@ export function SalesStockBrowser({
         );
         const actions = (row: SalesStockRow) => (
             <div className="flex items-center gap-2">
-                <button type="button" onClick={() => setHistoryRow(row)} className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-(--line) bg-white text-(--ink-soft)" aria-label="My order history of this product">
+                <button type="button" onClick={() => setHistoryRow(row)} className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-(--line) bg-white text-(--ink-soft)" aria-label={t("stock.historyOf")}>
                     <History className="h-5 w-5" aria-hidden="true" />
                 </button>
-                <button type="button" onClick={() => onRequestFromRow(row)} className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-(--line) bg-white text-(--ink-soft)" aria-label="Request a different size, pattern or quantity">
+                <button type="button" onClick={() => onRequestFromRow(row)} className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-(--line) bg-white text-(--ink-soft)" aria-label={t("stock.requestDifferent")}>
                     <MessageSquarePlus className="h-5 w-5" aria-hidden="true" />
                 </button>
             </div>
@@ -1229,10 +1237,10 @@ export function SalesStockBrowser({
                                 type="button"
                                 onClick={() => toggleSection(entry.key)}
                                 aria-expanded={!collapsedSections.has(entry.key)}
-                                className="flex w-full items-center gap-2 rounded-xl border border-(--line) bg-(--chip) px-3 py-2.5 text-left text-sm"
-                                style={{ marginLeft: entry.depth * 12, width: `calc(100% - ${entry.depth * 12}px)` }}
+                                className="flex w-full items-center gap-2 rounded-xl border border-(--line) bg-(--chip) px-3 py-2.5 text-start text-sm"
+                                style={{ marginInlineStart: entry.depth * 12, width: `calc(100% - ${entry.depth * 12}px)` }}
                             >
-                                <ChevronDown className={`h-4 w-4 shrink-0 text-(--ink-soft) transition ${collapsedSections.has(entry.key) ? "-rotate-90" : ""}`} aria-hidden="true" />
+                                <ChevronDown className={`h-4 w-4 shrink-0 text-(--ink-soft) transition ${collapsedSections.has(entry.key) ? "-rotate-90 rtl:rotate-90" : ""}`} aria-hidden="true" />
                                 <span className="min-w-0 truncate font-semibold">{entry.label}</span>
                                 <span className="shrink-0 text-(--ink-soft)">
                                     {entry.count} · {formatQty(entry.available)}
@@ -1252,17 +1260,17 @@ export function SalesStockBrowser({
                                     <div className="min-w-0 flex-1">
                                         <div className="flex items-start justify-between gap-2">
                                             <h3 className="text-[15px] font-bold leading-snug">{row.productName}</h3>
-                                            <button type="button" onClick={() => void copyName(row)} className="shrink-0 p-1 text-(--ink-soft)" aria-label="Copy name">
+                                            <button type="button" onClick={() => void copyName(row)} className="shrink-0 p-1 text-(--ink-soft)" aria-label={t("stock.copyName")}>
                                                 {copiedId === row.id ? <CheckCircle2 className="h-4 w-4 text-(--accent)" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
                                             </button>
                                         </div>
                                         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                                             {row.brand ? <span className="rounded-full bg-(--ink) px-2.5 py-0.5 text-xs font-semibold text-white">{row.brand}</span> : null}
-                                            {[row.pattern, row.country, row.lotYear && `Lot ${row.lotYear}`].filter(Boolean).map((chip) => (
+                                            {[row.pattern, row.country, row.lotYear && t("stock.lotYear", { year: row.lotYear })].filter(Boolean).map((chip) => (
                                                 <span key={String(chip)} className="rounded-full bg-(--chip) px-2.5 py-0.5 text-xs font-medium">{chip}</span>
                                             ))}
                                             {!folded && row.lotName ? (
-                                                <span className="rounded-full border border-[rgba(229,26,39,0.25)] bg-[rgba(229,26,39,0.08)] px-2.5 py-0.5 text-xs font-semibold text-(--brand)">Lot {row.lotName}</span>
+                                                <span className="rounded-full border border-[rgba(229,26,39,0.25)] bg-[rgba(229,26,39,0.08)] px-2.5 py-0.5 text-xs font-semibold text-(--brand)">{t("docs.lot", { name: row.lotName })}</span>
                                             ) : null}
                                             {row.sku ? <span className="rounded-full border border-[rgba(15,23,42,0.2)] bg-[rgba(15,23,42,0.06)] px-2.5 py-0.5 text-xs font-semibold">{row.sku}</span> : null}
                                         </div>
@@ -1273,29 +1281,29 @@ export function SalesStockBrowser({
                                 </div>
 
                                 <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl bg-(--chip)/60 px-2 py-2.5">
-                                    {stat("Available", formatQty(row.availableQty), "text-(--accent)")}
-                                    {stat("On hand", formatQty(row.onHandQty))}
-                                    {stat("Reserved", formatQty(row.reservedQty))}
+                                    {stat(t("stock.available"), formatQty(row.availableQty), "text-(--accent)")}
+                                    {stat(t("stock.onHand"), formatQty(row.onHandQty))}
+                                    {stat(t("stock.reserved"), formatQty(row.reservedQty))}
                                 </div>
                                 <div className="mt-2 grid grid-cols-2 gap-2 px-1 text-sm">
                                     <p className="flex items-center gap-1.5 text-(--ink-soft)">
-                                        Incoming <span className="font-semibold text-(--ink)">{formatQty(row.incomingQty)}</span>
+                                        {t("stock.incoming")} <span className="font-semibold text-(--ink)">{formatQty(row.incomingQty)}</span>
                                         {shipButton(row)}
                                     </p>
-                                    <p className="text-right text-(--ink-soft)">
-                                        Forecast <span className="font-semibold text-(--ink)">{formatQty(row.forecastedQty)}</span>
+                                    <p className="text-end text-(--ink-soft)">
+                                        {t("stock.forecast")} <span className="font-semibold text-(--ink)">{formatQty(row.forecastedQty)}</span>
                                     </p>
                                 </div>
 
                                 <div className="mt-2.5 grid grid-cols-3 gap-2 border-t border-(--line) pt-2.5">
-                                    {stat("Retail", formatMoney(row.retailPrice))}
-                                    {stat("Wholesale", formatMoney(row.wholesalePrice))}
-                                    {stat("Special", formatMoney(row.specialPrice))}
+                                    {stat(t("stock.retail"), formatMoney(row.retailPrice))}
+                                    {stat(t("stock.wholesale"), formatMoney(row.wholesalePrice))}
+                                    {stat(t("stock.special"), formatMoney(row.specialPrice))}
                                 </div>
                                 {showCosts ? (
                                     <div className="mt-2 grid grid-cols-2 gap-2 border-t border-(--line) pt-2.5">
-                                        {stat("Real cost (lot)", formatMoney(row.realCostLot))}
-                                        {stat("Lot avg cost", formatMoney(row.lotAverageCost))}
+                                        {stat(t("stock.realCostLot"), formatMoney(row.realCostLot))}
+                                        {stat(t("stock.lotAvgCost"), formatMoney(row.lotAverageCost))}
                                     </div>
                                 ) : null}
 
@@ -1308,7 +1316,7 @@ export function SalesStockBrowser({
                                             className="inline-flex h-10 items-center gap-2 rounded-xl bg-(--brand) px-4 text-sm font-semibold text-white"
                                         >
                                             <ChevronDown className={`h-4 w-4 transition ${open ? "rotate-180" : ""}`} aria-hidden="true" />
-                                            {group.rows.length} locations
+                                            {tn("stock.locations", group.rows.length)}
                                         </button>
                                     ) : (
                                         renderCartControl(row)
@@ -1324,11 +1332,11 @@ export function SalesStockBrowser({
                                             <div className="min-w-0">
                                                 <p className="truncate text-sm font-semibold">{item.location || "-"}</p>
                                                 <p className="truncate text-xs text-(--ink-soft)">
-                                                    {[item.companyName, item.lotName && `Lot ${item.lotName}`].filter(Boolean).join(" · ")}
+                                                    {[item.companyName, item.lotName && t("docs.lot", { name: item.lotName })].filter(Boolean).join(" · ")}
                                                 </p>
                                                 <p className="text-sm">
                                                     <span className="font-bold text-(--accent)">{formatQty(item.availableQty)}</span>
-                                                    <span className="text-xs text-(--ink-soft)"> available</span>
+                                                    <span className="text-xs text-(--ink-soft)"> {t("stock.available")}</span>
                                                 </p>
                                             </div>
                                             {renderCartControl(item)}
@@ -1353,8 +1361,8 @@ export function SalesStockBrowser({
                     disabled={max <= 0}
                     onClick={() => setLineQty(row, 1)}
                     className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-(--brand) text-white shadow-sm transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
-                    aria-label="Add to cart"
-                    title={max <= 0 ? "Nothing available to add" : "Add to cart"}
+                    aria-label={t("stock.addToCart")}
+                    title={max <= 0 ? t("stock.nothingToAdd") : t("stock.addToCart")}
                 >
                     <Plus className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -1362,7 +1370,7 @@ export function SalesStockBrowser({
         }
         return (
             <div className="inline-flex items-center rounded-lg border border-(--line) bg-white">
-                <button type="button" onClick={() => setLineQty(row, line.qty - 1)} className="px-2 py-1" aria-label="Decrease quantity">
+                <button type="button" onClick={() => setLineQty(row, line.qty - 1)} className="px-2 py-1" aria-label={t("stock.decreaseQty")}>
                     <Minus className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
                 <input
@@ -1372,14 +1380,14 @@ export function SalesStockBrowser({
                     value={line.qty}
                     onChange={(event) => setLineQty(row, Number(event.target.value))}
                     className="w-12 border-x border-(--line) py-1 text-center text-xs"
-                    aria-label="Quantity"
+                    aria-label={t("stock.quantity")}
                 />
                 <button
                     type="button"
                     disabled={line.qty >= max}
                     onClick={() => setLineQty(row, line.qty + 1)}
                     className="px-2 py-1 disabled:opacity-40"
-                    aria-label="Increase quantity"
+                    aria-label={t("stock.increaseQty")}
                 >
                     <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
@@ -1403,13 +1411,13 @@ export function SalesStockBrowser({
             rows: items,
             summary: {
                 ...items[0],
-                location: `${items.length} locations`,
+                location: tn("stock.locations", items.length),
                 availableQty: items.reduce((total, item) => total + item.availableQty, 0),
                 onHandQty: items.reduce((total, item) => total + item.onHandQty, 0),
                 reservedQty: items.reduce((total, item) => total + item.reservedQty, 0),
             } as SalesStockRow,
         }));
-    }, [rows, foldLocations]);
+    }, [rows, foldLocations, tn]);
     const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
     type DisplayEntry =
         | { kind: "header"; key: string; label: string; depth: number; count: number; available: number }
@@ -1423,7 +1431,7 @@ export function SalesStockBrowser({
             }
             const bySection = new Map<string, typeof groups>();
             for (const group of items) {
-                const label = groupLabelOf(group.rows[0], sectionLevels[level]);
+                const label = groupLabelOf(group.rows[0], sectionLevels[level], t("stock.notSet"));
                 const list = bySection.get(label);
                 if (list) list.push(group);
                 else bySection.set(label, [group]);
@@ -1443,7 +1451,7 @@ export function SalesStockBrowser({
         };
         build(groups, 0, "");
         return entries;
-    }, [groups, sectionLevels, collapsedSections]);
+    }, [groups, sectionLevels, collapsedSections, t]);
     // Fresh results, or a changed grouping, arrive folded: the user opens only the sections and lines they want.
     useEffect(() => {
         // Every section at every depth starts folded, so each one is opened on its own.
@@ -1451,7 +1459,7 @@ export function SalesStockBrowser({
         for (const row of rows) {
             let key = "";
             for (const level of sectionLevels) {
-                key += `/${level}:${groupLabelOf(row, level)}`;
+                key += `/${level}:${groupLabelOf(row, level, t("stock.notSet"))}`;
                 keys.add(key);
             }
         }
@@ -1498,8 +1506,8 @@ export function SalesStockBrowser({
                     setIncomingRow(row);
                 }}
                 className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-(--brand)/30 bg-[rgba(229,26,39,0.06)] text-(--brand) transition hover:bg-[rgba(229,26,39,0.14)]"
-                aria-label="Incoming shipments and arrival dates"
-                title="Incoming shipments and arrival dates"
+                aria-label={t("stock.incomingAria")}
+                title={t("stock.incomingAria")}
             >
                 <Timer className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -1514,7 +1522,7 @@ export function SalesStockBrowser({
     );
     const columns: Array<{ label: string; render: (row: SalesStockRow) => React.ReactNode; align?: "right" }> = [
         {
-            label: "Product",
+            label: t("stock.colProduct"),
             render: (row) => (
                 <div className="flex min-w-0 items-center gap-3">
                     {renderPatternImage(row, "thumb")}
@@ -1528,7 +1536,7 @@ export function SalesStockBrowser({
                                     void copyName(row);
                                 }}
                                 className="mt-0.5 shrink-0 text-(--ink-soft) hover:text-(--brand)"
-                                aria-label="Copy name"
+                                aria-label={t("stock.copyName")}
                                 title={copyLabelOf(row)}
                             >
                                 {copiedId === row.id ? <CheckCircle2 className="h-3.5 w-3.5 text-(--accent)" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
@@ -1537,11 +1545,11 @@ export function SalesStockBrowser({
                         <div className="mt-1 flex flex-wrap items-center gap-1">
                             {row.brand ? (
                                 <span className="inline-flex items-center gap-1 rounded-full border border-(--ink) bg-(--ink) px-2.5 py-0.5 text-[13px] font-semibold text-white">
-                                    <span className="text-[11px] font-medium uppercase tracking-wider opacity-60">Brand</span>
+                                    <span className="text-[11px] font-medium uppercase tracking-wider opacity-60">{t("stock.brandLabel")}</span>
                                     {row.brand}
                                 </span>
                             ) : null}
-                            {[row.pattern, row.country, row.lotYear && `Lot ${row.lotYear}`].filter(Boolean).map((chip) => (
+                            {[row.pattern, row.country, row.lotYear && t("stock.lotYear", { year: row.lotYear })].filter(Boolean).map((chip) => (
                                 <span key={String(chip)} className="rounded-full bg-(--chip) px-2 py-0.5 text-[13px] font-medium">
                                     {chip}
                                 </span>
@@ -1553,7 +1561,7 @@ export function SalesStockBrowser({
             ),
         },
         {
-            label: "Location",
+            label: t("stock.colLocation"),
             render: (row) => (
                 <div>
                     <p className="font-medium">{row.location || "-"}</p>
@@ -1561,15 +1569,15 @@ export function SalesStockBrowser({
 <div className="flex flex-wrap items-center gap-x-1.5">
                     {row.lotName ? (
                         <span className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-[rgba(229,26,39,0.25)] bg-[rgba(229,26,39,0.08)] px-2.5 py-0.5 text-[13px] font-semibold text-(--brand)">
-                            <span className="text-[11px] font-medium uppercase tracking-wider opacity-70">Lot</span>
+                            <span className="text-[11px] font-medium uppercase tracking-wider opacity-70">{t("stock.lotLabel")}</span>
                             {row.lotName}
                         </span>
                     ) : (
-                        <span className="mt-1.5 inline-flex rounded-full bg-(--chip) px-2.5 py-0.5 text-[13px] text-(--ink-soft)">No lot</span>
+                        <span className="mt-1.5 inline-flex rounded-full bg-(--chip) px-2.5 py-0.5 text-[13px] text-(--ink-soft)">{t("stock.noLot")}</span>
                     )}
                     {row.sku ? (
                         <span className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-[rgba(15,23,42,0.2)] bg-[rgba(15,23,42,0.06)] px-2.5 py-0.5 text-[13px] font-semibold text-(--ink)">
-                            <span className="text-[11px] font-medium uppercase tracking-wider opacity-70">SKU</span>
+                            <span className="text-[11px] font-medium uppercase tracking-wider opacity-70">{t("stock.skuLabel")}</span>
                             {row.sku}
                         </span>
                     ) : null}
@@ -1578,42 +1586,42 @@ export function SalesStockBrowser({
             ),
         },
         {
-            label: "Stock",
+            label: t("stock.colStock"),
             render: (row) => (
                 <div className="min-w-28">
-                    {pair("Available", <span className="font-bold text-(--accent)">{formatQty(row.availableQty)}</span>)}
-                    {pair("On hand", formatQty(row.onHandQty))}
-                    {pair("Reserved", formatQty(row.reservedQty))}
+                    {pair(t("stock.available"), <span className="font-bold text-(--accent)">{formatQty(row.availableQty)}</span>)}
+                    {pair(t("stock.onHand"), formatQty(row.onHandQty))}
+                    {pair(t("stock.reserved"), formatQty(row.reservedQty))}
                 </div>
             ),
         },
         {
-            label: "Incoming",
+            label: t("stock.colIncoming"),
             render: (row) => (
                 <div className="min-w-24">
-                    {pair(<span className="inline-flex items-center gap-1.5">Incoming{shipButton(row)}</span>, formatQty(row.incomingQty))}
-                    {pair("Forecast", formatQty(row.forecastedQty))}
+                    {pair(<span className="inline-flex items-center gap-1.5">{t("stock.incoming")}{shipButton(row)}</span>, formatQty(row.incomingQty))}
+                    {pair(t("stock.forecast"), formatQty(row.forecastedQty))}
                 </div>
             ),
         },
         {
-            label: "Prices",
+            label: t("stock.colPrices"),
             render: (row) => (
                 <div className="min-w-32">
-                    {pair("Retail", <span className="font-semibold">{formatMoney(row.retailPrice)}</span>)}
-                    {pair("Wholesale", formatMoney(row.wholesalePrice))}
-                    {pair("Special", formatMoney(row.specialPrice))}
+                    {pair(t("stock.retail"), <span className="font-semibold">{formatMoney(row.retailPrice)}</span>)}
+                    {pair(t("stock.wholesale"), formatMoney(row.wholesalePrice))}
+                    {pair(t("stock.special"), formatMoney(row.specialPrice))}
                 </div>
             ),
         },
         ...(showCosts
             ? [
                   {
-                      label: "Cost",
+                      label: t("stock.colCost"),
                       render: (row: SalesStockRow) => (
                           <div className="min-w-32">
-                              {pair("Real", formatMoney(row.realCostLot))}
-                              {pair("Average", formatMoney(row.lotAverageCost))}
+                              {pair(t("stock.real"), formatMoney(row.realCostLot))}
+                              {pair(t("stock.average"), formatMoney(row.lotAverageCost))}
                           </div>
                       ),
                   },
@@ -1625,15 +1633,15 @@ export function SalesStockBrowser({
         <div className="space-y-4">
             <div className="flex flex-col gap-3 rounded-2xl border border-(--line) bg-(--card) p-5 sm:flex-row sm:items-center">
                 <div className="relative flex-1">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)" aria-hidden="true" />
-                    <div className="flex min-h-11 w-full flex-wrap items-center gap-1.5 rounded-xl border border-(--line) bg-white py-1.5 pl-10 pr-3">
+                    <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)" aria-hidden="true" />
+                    <div className="flex min-h-11 w-full flex-wrap items-center gap-1.5 rounded-xl border border-(--line) bg-white py-1.5 ps-10 pe-3">
                         {tags.map((tag, index) => (
-                            <span key={tag} className="inline-flex items-center gap-1 rounded-full bg-(--chip) py-1 pl-3 pr-1.5 text-sm font-medium">
+                            <span key={tag} className="inline-flex items-center gap-1 rounded-full bg-(--chip) py-1 ps-3 pe-1.5 text-sm font-medium">
                                 {tag}
                                 <button
                                     type="button"
                                     onClick={() => removeTag(index)}
-                                    aria-label={`Remove ${tag}`}
+                                    aria-label={t("stock.removeTag", { tag })}
                                     className="flex h-5 w-5 items-center justify-center rounded-full text-(--ink-soft) hover:bg-white hover:text-(--brand)"
                                 >
                                     ×
@@ -1666,26 +1674,26 @@ export function SalesStockBrowser({
                                     removeTag(tags.length - 1);
                                 }
                             }}
-                            aria-label="Search by size, brand, pattern, or SKU. Press Enter to add another search."
+                            aria-label={t("stock.searchAria")}
                             className="min-w-40 flex-1 bg-transparent py-1 outline-none"
                         />
                     </div>
                     {query || draft ? null : <TypingPlaceholder />}
                     {draft.trim() ? (
-                        <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rounded-md bg-(--chip) px-2 py-0.5 text-[13px] text-(--ink-soft)">
-                            Press Enter to search
+                        <span className="pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 rounded-md bg-(--chip) px-2 py-0.5 text-[13px] text-(--ink-soft)">
+                            {t("stock.pressEnter")}
                         </span>
                     ) : null}
                 </div>
                 <details ref={groupMenuRef} className="relative shrink-0">
                     <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl border border-(--line) bg-white px-3 py-2.5 text-sm">
-                        <span className="text-(--ink-soft)">Group by</span>
+                        <span className="text-(--ink-soft)">{t("stock.groupBy")}</span>
                         <span className="font-medium">
-                            {groupBy.length === 0 ? "None" : groupBy.map((value) => GROUP_BY_OPTIONS.find((option) => option.value === value)?.label).join(" › ")}
+                            {groupBy.length === 0 ? t("stock.groupNone") : groupBy.map((value) => t(GROUP_BY_OPTIONS.find((option) => option.value === value)?.label ?? "stock.notSet")).join(" › ")}
                         </span>
                         <ChevronDown className="h-4 w-4 text-(--ink-soft)" aria-hidden="true" />
                     </summary>
-                    <div className="absolute right-0 z-20 mt-1 w-56 rounded-xl border border-(--line) bg-white p-2 shadow-lg">
+                    <div className="absolute end-0 z-20 mt-1 w-56 rounded-xl border border-(--line) bg-white p-2 shadow-lg">
                         {GROUP_BY_OPTIONS.map((option) => {
                             const position = groupBy.indexOf(option.value);
                             return (
@@ -1699,7 +1707,7 @@ export function SalesStockBrowser({
                                             );
                                         }}
                                     />
-                                    <span className="flex-1">{option.label}</span>
+                                    <span className="flex-1">{t(option.label)}</span>
                                     {position >= 0 ? <span className="text-xs text-(--ink-soft)">{position + 1}</span> : null}
                                 </label>
                             );
@@ -1711,24 +1719,24 @@ export function SalesStockBrowser({
                                 disabled={groupIsDefault || (groupBy.length === 0 && savedGroupDefault === null)}
                                 className="w-full rounded-lg bg-(--chip) px-2 py-1.5 text-sm font-medium text-(--ink) hover:bg-(--line) disabled:cursor-not-allowed disabled:opacity-50"
                             >
-                                {groupIsDefault ? "Saved as your default" : groupBy.length === 0 && savedGroupDefault !== null ? "Clear saved default" : "Save as default"}
+                                {groupIsDefault ? t("stock.savedAsDefault") : groupBy.length === 0 && savedGroupDefault !== null ? t("stock.clearSavedDefault") : t("stock.saveAsDefault")}
                             </button>
                         </div>
                     </div>
                 </details>
                 {canFold ? (
-                    <div className="inline-flex shrink-0 overflow-hidden rounded-xl border border-(--line) bg-white" role="group" aria-label="Fold">
+                    <div className="inline-flex shrink-0 overflow-hidden rounded-xl border border-(--line) bg-white" role="group" aria-label={t("stock.fold")}>
                         <button type="button" onClick={() => setAllOpen(true)} className="inline-flex items-center gap-1.5 px-3 py-2 text-sm text-(--ink-soft) hover:bg-(--chip)">
                             <ChevronsUpDown className="h-4 w-4" aria-hidden="true" />
-                            Expand all
+                            {t("stock.expandAll")}
                         </button>
-                        <button type="button" onClick={() => setAllOpen(false)} className="inline-flex items-center gap-1.5 border-l border-(--line) px-3 py-2 text-sm text-(--ink-soft) hover:bg-(--chip)">
+                        <button type="button" onClick={() => setAllOpen(false)} className="inline-flex items-center gap-1.5 border-s border-(--line) px-3 py-2 text-sm text-(--ink-soft) hover:bg-(--chip)">
                             <ChevronsDownUp className="h-4 w-4" aria-hidden="true" />
-                            Collapse all
+                            {t("stock.collapseAll")}
                         </button>
                     </div>
                 ) : null}
-                <div className="inline-flex shrink-0 overflow-hidden rounded-xl border border-(--line) bg-white" role="group" aria-label="View">
+                <div className="inline-flex shrink-0 overflow-hidden rounded-xl border border-(--line) bg-white" role="group" aria-label={t("stock.view")}>
                     <button
                         type="button"
                         onClick={() => changeView("cards")}
@@ -1736,16 +1744,16 @@ export function SalesStockBrowser({
                         className={`inline-flex items-center gap-1.5 px-3 py-2 text-sm ${view === "cards" ? "bg-(--chip) font-medium text-(--brand)" : "text-(--ink-soft)"}`}
                     >
                         <LayoutGrid className="h-4 w-4" aria-hidden="true" />
-                        Cards
+                        {t("stock.cards")}
                     </button>
                     <button
                         type="button"
                         onClick={() => changeView("list")}
                         aria-pressed={view === "list"}
-                        className={`inline-flex items-center gap-1.5 border-l border-(--line) px-3 py-2 text-sm ${view === "list" ? "bg-(--chip) font-medium text-(--brand)" : "text-(--ink-soft)"}`}
+                        className={`inline-flex items-center gap-1.5 border-s border-(--line) px-3 py-2 text-sm ${view === "list" ? "bg-(--chip) font-medium text-(--brand)" : "text-(--ink-soft)"}`}
                     >
                         <List className="h-4 w-4" aria-hidden="true" />
-                        List
+                        {t("stock.list")}
                     </button>
                 </div>
                 <button
@@ -1757,7 +1765,7 @@ export function SalesStockBrowser({
                     className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-(--line) bg-white px-4 py-2.5 text-sm font-medium text-(--ink) hover:bg-(--chip)"
                 >
                     <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-                    Smart Search
+                    {t("stock.smartSearch")}
                     {activeSmartCount > 0 ? (
                         <span className="rounded-full bg-(--brand) px-2 py-0.5 text-xs font-semibold text-white">{activeSmartCount}</span>
                     ) : null}
@@ -1765,14 +1773,14 @@ export function SalesStockBrowser({
                 <button
                     type="button"
                     onClick={() => setCartOpen(true)}
-                    className="relative inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-(--brand) px-4 py-2.5 text-sm font-medium text-white max-sm:fixed max-sm:bottom-[max(1rem,env(safe-area-inset-bottom))] max-sm:right-4 max-sm:z-30 max-sm:rounded-full max-sm:px-5 max-sm:py-3 max-sm:shadow-xl"
+                    className="relative inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-(--brand) px-4 py-2.5 text-sm font-medium text-white max-sm:fixed max-sm:bottom-[max(1rem,env(safe-area-inset-bottom))] max-sm:end-4 max-sm:z-30 max-sm:rounded-full max-sm:px-5 max-sm:py-3 max-sm:shadow-xl"
                 >
                     <ShoppingCart className="h-4 w-4" aria-hidden="true" />
-                    Cart
+                    {t("stock.cart")}
                     {badgeCount > 0 ? (
                         <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-(--brand)">{badgeCount}</span>
                     ) : null}
-                    {carts.length > 1 ? <span className="text-xs opacity-80">{carts.length} carts</span> : null}
+                    {carts.length > 1 ? <span className="text-xs opacity-80">{tn("stock.carts", carts.length)}</span> : null}
                 </button>
             </div>
 
@@ -1781,11 +1789,12 @@ export function SalesStockBrowser({
                     <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-(--accent)" aria-hidden="true" />
                     <div>
                         <p className="font-medium">
-                            Sales order{created.length === 1 ? "" : "s"} created in Odoo:{" "}
-                            {created.map((order) => (order.companyName ? `${order.name} (${order.companyName})` : order.name)).join(", ")}
+                            {t(created.length === 1 ? "stock.createdOne" : "stock.createdMany", {
+                                names: created.map((order) => (order.companyName ? `${order.name} (${order.companyName})` : order.name)).join(", "),
+                            })}
                         </p>
                         {createWarnings.length > 0 ? (
-                            <ul className="mt-1 list-disc pl-5 text-xs text-amber-700">
+                            <ul className="mt-1 list-disc ps-5 text-xs text-amber-700">
                                 {createWarnings.map((warning, index) => (
                                     <li key={index}>{warning}</li>
                                 ))}
@@ -1811,31 +1820,30 @@ export function SalesStockBrowser({
             {error ? <p className="text-sm text-red-600">{error}</p> : null}
             {!error && rows.length > 0 && unresolvedShown.length > 0 ? (
                 <p className="text-xs text-(--ink-soft)">
-                    Some columns couldn&rsquo;t be matched to Odoo fields and show &ldquo;-&rdquo;: {unresolvedShown.join(", ")}.
+                    {t("stock.unresolvedColumns", { names: unresolvedShown.join(", ") })}
                 </p>
             ) : null}
 
             {activeSmartCount > 0 ? (
                 <div className="flex flex-wrap items-center gap-2 text-xs text-(--ink-soft)">
                     <span>
-                        Smart Search: matches any of {activeSmartCount} filter{activeSmartCount === 1 ? "" : "s"}
-                        {trimmed ? " and the typed keyword" : ""}.
+                        {t("stock.smartActive", { filters: tn("stock.filters", activeSmartCount), withKeyword: trimmed ? t("stock.andKeyword") : "" })}
                     </span>
                     <button type="button" onClick={() => setSmartApplied(EMPTY_SMART_FILTERS)} className="font-medium text-(--brand)">
-                        Clear filters
+                        {t("stock.clearFilters")}
                     </button>
                 </div>
             ) : null}
 
             {!canSearch ? (
                 <p className="rounded-2xl border border-dashed border-(--line) bg-(--card) p-8 text-center text-sm text-(--ink-soft)">
-                    Type at least {MIN_SEARCH_QUERY_LENGTH} characters and press Enter, or use Smart Search, to find stock.
+                    {t("stock.typeToSearch", { min: MIN_SEARCH_QUERY_LENGTH })}
                 </p>
             ) : loading && rows.length === 0 ? (
-                <div className="space-y-2 rounded-2xl border border-(--line) bg-(--card) p-4" role="status" aria-label="Searching">
+                <div className="space-y-2 rounded-2xl border border-(--line) bg-(--card) p-4" role="status" aria-label={t("stock.searching")}>
                     <p className="flex items-center gap-2 text-sm text-(--ink-soft)">
                         <Search className="h-4 w-4 animate-pulse" aria-hidden="true" />
-                        Searching stock...
+                        {t("stock.searchingStock")}
                     </p>
                     {[0, 1, 2, 3].map((item) => (
                         <div key={item} className="flex animate-pulse items-center gap-3" style={{ animationDelay: `${item * 120}ms` }}>
@@ -1851,15 +1859,15 @@ export function SalesStockBrowser({
             ) : rows.length === 0 && !error ? (
                 <div className="rounded-2xl border border-dashed border-(--line) bg-(--card) p-8 text-center">
                     <Package className="mx-auto h-8 w-8 text-(--ink-soft)" aria-hidden="true" />
-                    <p className="mt-3 text-sm font-medium">No stock matched &ldquo;{terms.join(", ")}&rdquo;.</p>
-                    <p className="mt-1 text-sm text-(--ink-soft)">Can&rsquo;t find it? Send a request for what&rsquo;s missing:</p>
+                    <p className="mt-3 text-sm font-medium">{t("stock.noMatch", { terms: terms.join(", ") })}</p>
+                    <p className="mt-1 text-sm text-(--ink-soft)">{t("stock.cantFind")}</p>
                     <div className="mt-4 flex flex-wrap justify-center gap-2">
                         {(
                             [
-                                ["new_product", "Request this product"],
-                                ["missing_pattern", "Request a pattern"],
-                                ["missing_size", "Request a size"],
-                                ["more_quantity", "Request more quantity"],
+                                ["new_product", t("stock.reqProduct")],
+                                ["missing_pattern", t("stock.reqPattern")],
+                                ["missing_size", t("stock.reqSize")],
+                                ["more_quantity", t("stock.reqQuantity")],
                             ] as Array<[ProductRequestType, string]>
                         ).map(([type, label]) => (
                             <button
@@ -1878,13 +1886,13 @@ export function SalesStockBrowser({
                 <div className={`space-y-4 transition-opacity duration-200 ${loading ? "pointer-events-none opacity-60" : ""}`}>
                     <div className="flex flex-wrap items-center justify-between gap-3">
                         <p className="text-xs text-(--ink-soft)">
-                            Showing {(page - 1) * linesPerPage + 1}&ndash;{Math.min(page * linesPerPage, lineKeys.length)} of {lineKeys.length} stock line{lineKeys.length === 1 ? "" : "s"}.
-                            {loadingMore ? " Loading the remaining matches…" : ""}
-                            {!loadingMore && totalCount > allRows.length ? ` Only the first ${allRows.length} of ${totalCount} matches are loaded — narrow the search to see the rest.` : ""}
+                            {t("stock.showingRange", { from: fmtNumber((page - 1) * linesPerPage + 1), to: fmtNumber(Math.min(page * linesPerPage, lineKeys.length)), lines: tn("stock.stockLines", lineKeys.length) })}
+                            {loadingMore ? t("stock.loadingMore") : ""}
+                            {!loadingMore && totalCount > allRows.length ? t("stock.onlyFirst", { loaded: fmtNumber(allRows.length), total: fmtNumber(totalCount) }) : ""}
                         </p>
                         <div className="flex flex-wrap items-center justify-end gap-3 text-xs">
                             {grouped ? null : <label className="inline-flex items-center gap-2 text-(--ink-soft)">
-                                Show
+                                {t("stock.show")}
                                 <select
                                     value={pageSize}
                                     onChange={(event) => changePageSize(Number(event.target.value))}
@@ -1892,20 +1900,20 @@ export function SalesStockBrowser({
                                 >
                                     {PAGE_SIZES.map((size) => (
                                         <option key={size} value={size}>
-                                            {size === 0 ? "All" : size}
+                                            {size === 0 ? t("common.all") : size}
                                         </option>
                                     ))}
                                 </select>
                             </label>}
                             {pageCount > 1 ? (
-                                <nav className="inline-flex items-center gap-1" aria-label="Pagination">
+                                <nav className="inline-flex items-center gap-1" aria-label={t("stock.pagination")}>
                                     <button
                                         type="button"
                                         onClick={() => goToPage(page - 1)}
                                         disabled={page <= 1 || loading}
                                         className="rounded-lg border border-(--line) bg-white px-2.5 py-1.5 font-medium disabled:cursor-not-allowed disabled:opacity-40"
                                     >
-                                        Prev
+                                        {t("common.previous")}
                                     </button>
                                     {pageNumbers.map((entry, index) =>
                                         entry === "gap" ? (
@@ -1931,7 +1939,7 @@ export function SalesStockBrowser({
                                         disabled={page >= pageCount || loading}
                                         className="rounded-lg border border-(--line) bg-white px-2.5 py-1.5 font-medium disabled:cursor-not-allowed disabled:opacity-40"
                                     >
-                                        Next
+                                        {t("common.next")}
                                     </button>
                                 </nav>
                             ) : null}
@@ -1942,7 +1950,7 @@ export function SalesStockBrowser({
                         renderMobileList()
                     ) : view === "list" ? (
                         <div className="overflow-x-auto rounded-2xl border border-(--line) bg-(--card)">
-                            <table className="min-w-full border-collapse text-left text-sm">
+                            <table className="min-w-full border-collapse text-start text-sm">
                                 <thead className="bg-(--chip) text-(--ink-soft)">
                                     <tr>
                                         {columns.map((column) => (
@@ -1950,7 +1958,7 @@ export function SalesStockBrowser({
                                                 {column.label}
                                             </th>
                                         ))}
-                                        <th className="whitespace-nowrap border border-(--line) px-3 py-2.5 font-medium">Cart</th>
+                                        <th className="whitespace-nowrap border border-(--line) px-3 py-2.5 font-medium">{t("stock.cart")}</th>
                                         <th className="border border-(--line) px-3 py-2.5" />
                                     </tr>
                                 </thead>
@@ -1964,12 +1972,12 @@ export function SalesStockBrowser({
                                                     className="cursor-pointer bg-(--chip) hover:bg-(--chip)/70"
                                                     aria-expanded={!collapsedSections.has(entry.key)}
                                                 >
-                                                    <td colSpan={columns.length + 2} className="border border-(--line) px-3 py-2 text-sm" style={{ paddingLeft: 12 + entry.depth * 24 }}>
+                                                    <td colSpan={columns.length + 2} className="border border-(--line) px-3 py-2 text-sm" style={{ paddingInlineStart: 12 + entry.depth * 24 }}>
                                                         <span className="inline-flex items-center gap-2">
-                                                            <ChevronDown className={`h-4 w-4 text-(--ink-soft) transition ${collapsedSections.has(entry.key) ? "-rotate-90" : ""}`} aria-hidden="true" />
+                                                            <ChevronDown className={`h-4 w-4 text-(--ink-soft) transition ${collapsedSections.has(entry.key) ? "-rotate-90 rtl:rotate-90" : ""}`} aria-hidden="true" />
                                                             <span className="font-semibold">{entry.label}</span>
                                                             <span className="text-(--ink-soft)">
-                                                                · {entry.count} {entry.count === 1 ? "line" : "lines"} · {formatQty(entry.available)} available
+                                                                {t("stock.headerSummary", { lines: tn("stock.lines", entry.count), qty: formatQty(entry.available) })}
                                                             </span>
                                                         </span>
                                                     </td>
@@ -1985,15 +1993,19 @@ export function SalesStockBrowser({
                                             const shadows: string[] = [];
                                             if (mode === "parent") shadows.push(`inset 0 1.5px 0 ${ring}`);
                                             if (isLast) shadows.push(`inset 0 -1.5px 0 ${ring}`);
-                                            if (side === "left") shadows.push("inset 4px 0 0 var(--brand)");
-                                            if (side === "right") shadows.push(`inset -1.5px 0 0 ${ring}`);
+                                            // "left" is the first (start) column and "right" the last (end) one; in Arabic they sit on the opposite sides.
+                                            const rtl = dir === "rtl";
+                                            if (side === "left") shadows.push(rtl ? "inset -4px 0 0 var(--brand)" : "inset 4px 0 0 var(--brand)");
+                                            if (side === "right") shadows.push(rtl ? `inset 1.5px 0 0 ${ring}` : `inset -1.5px 0 0 ${ring}`);
                                             const radius = 14;
+                                            const startSide = rtl ? "Right" : "Left";
+                                            const endSide = rtl ? "Left" : "Right";
                                             return {
                                                 boxShadow: shadows.join(", "),
-                                                borderTopLeftRadius: side === "left" && mode === "parent" ? radius : undefined,
-                                                borderTopRightRadius: side === "right" && mode === "parent" ? radius : undefined,
-                                                borderBottomLeftRadius: side === "left" && isLast ? radius : undefined,
-                                                borderBottomRightRadius: side === "right" && isLast ? radius : undefined,
+                                                [`borderTop${startSide}Radius`]: side === "left" && mode === "parent" ? radius : undefined,
+                                                [`borderTop${endSide}Radius`]: side === "right" && mode === "parent" ? radius : undefined,
+                                                [`borderBottom${startSide}Radius`]: side === "left" && isLast ? radius : undefined,
+                                                [`borderBottom${endSide}Radius`]: side === "right" && isLast ? radius : undefined,
                                             };
                                         };
                                         const renderRow = (row: SalesStockRow, mode: "single" | "parent" | "child") => (
@@ -2006,7 +2018,7 @@ export function SalesStockBrowser({
                                                 {columns.map((column, index) => (
                                                     <td
                                                         key={column.label}
-                                                        className={`border border-(--line)/70 px-3 py-2.5 ${index === 0 ? "align-middle" : "align-top"} ${mode === "child" && index === 0 ? "pl-14" : ""}`}
+                                                        className={`border border-(--line)/70 px-3 py-2.5 ${index === 0 ? "align-middle" : "align-top"} ${mode === "child" && index === 0 ? "ps-14" : ""}`}
                                                         style={groupEdge(row, mode, index === 0 ? "left" : "mid")}
                                                     >
                                                         {index === 0 ? (
@@ -2014,7 +2026,7 @@ export function SalesStockBrowser({
                                                             <div className="flex items-center gap-1">
                                                                 <span className="flex h-5 w-5 shrink-0 items-center justify-center">
                                                                     {mode === "parent" ? (
-                                                                        <ChevronDown className={`h-4 w-4 text-(--ink-soft) transition ${expanded.has(group.key) ? "" : "-rotate-90"}`} aria-hidden="true" />
+                                                                        <ChevronDown className={`h-4 w-4 text-(--ink-soft) transition ${expanded.has(group.key) ? "" : "-rotate-90 rtl:rotate-90"}`} aria-hidden="true" />
                                                                     ) : null}
                                                                 </span>
                                                                 <div className="min-w-0 flex-1">
@@ -2032,8 +2044,8 @@ export function SalesStockBrowser({
                                                             type="button"
                                                             onClick={() => toggleGroup(group.key)}
                                                             className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-(--line) bg-white text-(--ink-soft) transition hover:border-(--brand) hover:text-(--brand)"
-                                                            aria-label={expanded.has(group.key) ? "Hide locations" : "Show locations to add"}
-                                                            title={expanded.has(group.key) ? "Hide locations" : "Show locations to add"}
+                                                            aria-label={expanded.has(group.key) ? t("stock.hideLocations") : t("stock.showLocations")}
+                                                            title={expanded.has(group.key) ? t("stock.hideLocations") : t("stock.showLocations")}
                                                         >
                                                             {expanded.has(group.key) ? <ChevronsDownUp className="h-4 w-4" aria-hidden="true" /> : <ChevronsUpDown className="h-4 w-4" aria-hidden="true" />}
                                                         </button>
@@ -2047,8 +2059,8 @@ export function SalesStockBrowser({
                                                         type="button"
                                                         onClick={() => setHistoryRow(row)}
                                                         className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-(--line) bg-white text-(--ink-soft) shadow-sm transition hover:border-(--brand) hover:bg-[rgba(229,26,39,0.06)] hover:text-(--brand)"
-                                                        aria-label="My order history of this product"
-                                                        title="My order history of this product"
+                                                        aria-label={t("stock.historyOf")}
+                                                        title={t("stock.historyOf")}
                                                     >
                                                         <History className="h-4 w-4" aria-hidden="true" />
                                                     </button>
@@ -2056,8 +2068,8 @@ export function SalesStockBrowser({
                                                         type="button"
                                                         onClick={() => onRequestFromRow(row)}
                                                         className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-(--line) bg-white text-(--ink-soft) shadow-sm transition hover:border-(--brand) hover:bg-[rgba(229,26,39,0.06)] hover:text-(--brand)"
-                                                        aria-label="Request a different size, pattern or quantity"
-                                                        title="Request a different size, pattern or quantity"
+                                                        aria-label={t("stock.requestDifferent")}
+                                                        title={t("stock.requestDifferent")}
                                                     >
                                                         <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />
                                                     </button>
@@ -2086,13 +2098,13 @@ export function SalesStockBrowser({
                                             type="button"
                                             onClick={() => toggleSection(entry.key)}
                                             aria-expanded={!collapsedSections.has(entry.key)}
-                                            className="col-span-full flex items-center gap-2 rounded-xl border border-(--line) bg-(--chip) px-4 py-2 text-left text-sm"
-                                            style={{ marginLeft: entry.depth * 20 }}
+                                            className="col-span-full flex items-center gap-2 rounded-xl border border-(--line) bg-(--chip) px-4 py-2 text-start text-sm"
+                                            style={{ marginInlineStart: entry.depth * 20 }}
                                         >
-                                            <ChevronDown className={`h-4 w-4 text-(--ink-soft) transition ${collapsedSections.has(entry.key) ? "-rotate-90" : ""}`} aria-hidden="true" />
+                                            <ChevronDown className={`h-4 w-4 text-(--ink-soft) transition ${collapsedSections.has(entry.key) ? "-rotate-90 rtl:rotate-90" : ""}`} aria-hidden="true" />
                                             <span className="font-semibold">{entry.label}</span>
                                             <span className="text-(--ink-soft)">
-                                                · {entry.count} {entry.count === 1 ? "line" : "lines"} · {formatQty(entry.available)} available
+                                                {t("stock.headerSummary", { lines: tn("stock.lines", entry.count), qty: formatQty(entry.available) })}
                                             </span>
                                         </button>
                                     );
@@ -2105,18 +2117,18 @@ export function SalesStockBrowser({
                                     <div className="mb-3">{renderPatternImage(row, "large")}</div>
                                     <div className="flex items-start justify-between gap-2">
                                         <h3 className="text-base font-bold leading-snug">{row.productName}</h3>
-                                        <button type="button" onClick={() => void copyName(row)} className="shrink-0 text-(--ink-soft) hover:text-(--brand)" aria-label="Copy name" title={copyLabelOf(row)}>
+                                        <button type="button" onClick={() => void copyName(row)} className="shrink-0 text-(--ink-soft) hover:text-(--brand)" aria-label={t("stock.copyName")} title={copyLabelOf(row)}>
                                             {copiedId === row.id ? <CheckCircle2 className="h-4 w-4 text-(--accent)" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
                                         </button>
                                     </div>
                                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
                                         {row.brand ? (
                                             <span className="inline-flex items-center gap-1 rounded-full border border-(--ink) bg-(--ink) px-2.5 py-0.5 text-[13px] font-semibold text-white">
-                                                <span className="text-[11px] font-medium uppercase tracking-wider opacity-60">Brand</span>
+                                                <span className="text-[11px] font-medium uppercase tracking-wider opacity-60">{t("stock.brandLabel")}</span>
                                                 {row.brand}
                                             </span>
                                         ) : null}
-                                        {[row.pattern, row.country, row.lotYear && `Lot ${row.lotYear}`].filter(Boolean).map((chip) => (
+                                        {[row.pattern, row.country, row.lotYear && t("stock.lotYear", { year: row.lotYear })].filter(Boolean).map((chip) => (
                                             <span key={String(chip)} className="rounded-full bg-(--chip) px-2.5 py-1 text-xs font-semibold text-(--ink)">
                                                 {chip}
                                             </span>
@@ -2129,13 +2141,13 @@ export function SalesStockBrowser({
 <div className="flex flex-wrap items-center gap-x-1.5">
                                     {row.lotName ? (
                                         <span className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-[rgba(229,26,39,0.25)] bg-[rgba(229,26,39,0.08)] px-2.5 py-0.5 text-[13px] font-semibold text-(--brand)">
-                                            <span className="text-[11px] font-medium uppercase tracking-wider opacity-70">Lot</span>
+                                            <span className="text-[11px] font-medium uppercase tracking-wider opacity-70">{t("stock.lotLabel")}</span>
                                             {row.lotName}
                                         </span>
                                     ) : null}
                                     {row.sku ? (
                                         <span className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-[rgba(15,23,42,0.2)] bg-[rgba(15,23,42,0.06)] px-2.5 py-0.5 text-[13px] font-semibold text-(--ink)">
-                            <span className="text-[11px] font-medium uppercase tracking-wider opacity-70">SKU</span>
+                            <span className="text-[11px] font-medium uppercase tracking-wider opacity-70">{t("stock.skuLabel")}</span>
                             {row.sku}
                         </span>
                                     ) : null}
@@ -2155,63 +2167,63 @@ export function SalesStockBrowser({
 
                                     <div className="mt-3 grid grid-cols-3 gap-2 border-t border-(--line) pt-3 text-center">
                                         <div>
-                                            <p className="text-[13px] text-(--ink-soft)">Available</p>
+                                            <p className="text-[13px] text-(--ink-soft)">{t("stock.available")}</p>
                                             <p className="text-base font-bold text-(--accent)">{formatQty(row.availableQty)}</p>
                                         </div>
                                         <div>
-                                            <p className="text-[13px] text-(--ink-soft)">On hand</p>
+                                            <p className="text-[13px] text-(--ink-soft)">{t("stock.onHand")}</p>
                                             <p className="text-base font-semibold">{formatQty(row.onHandQty)}</p>
                                         </div>
                                         <div>
-                                            <p className="text-[13px] text-(--ink-soft)">Reserved</p>
+                                            <p className="text-[13px] text-(--ink-soft)">{t("stock.reserved")}</p>
                                             <p className="text-base font-semibold">{formatQty(row.reservedQty)}</p>
                                         </div>
                                         <div>
-                                            <p className="flex items-center gap-1.5 text-[13px] text-(--ink-soft)">Incoming{shipButton(row)}</p>
+                                            <p className="flex items-center gap-1.5 text-[13px] text-(--ink-soft)">{t("stock.incoming")}{shipButton(row)}</p>
                                             <p className="text-sm">{formatQty(row.incomingQty)}</p>
                                         </div>
                                         <div>
-                                            <p className="text-[13px] text-(--ink-soft)">Forecasted</p>
+                                            <p className="text-[13px] text-(--ink-soft)">{t("stock.forecasted")}</p>
                                             <p className="text-sm">{formatQty(row.forecastedQty)}</p>
                                         </div>
                                     </div>
 
                                     <div className="mt-3 grid grid-cols-3 gap-2 border-t border-(--line) pt-3 text-center">
                                         <div>
-                                            <p className="text-[13px] text-(--ink-soft)">Retail</p>
+                                            <p className="text-[13px] text-(--ink-soft)">{t("stock.retail")}</p>
                                             <p className="text-sm font-semibold">{formatMoney(row.retailPrice)}</p>
                                         </div>
                                         <div>
-                                            <p className="text-[13px] text-(--ink-soft)">Wholesale</p>
+                                            <p className="text-[13px] text-(--ink-soft)">{t("stock.wholesale")}</p>
                                             <p className="text-sm font-semibold">{formatMoney(row.wholesalePrice)}</p>
                                         </div>
                                         <div>
-                                            <p className="text-[13px] text-(--ink-soft)">Special</p>
+                                            <p className="text-[13px] text-(--ink-soft)">{t("stock.special")}</p>
                                             <p className="text-sm font-semibold">{formatMoney(row.specialPrice)}</p>
                                         </div>
                                     </div>
                                     {showCosts ? (
                                         <div className="mt-3 grid grid-cols-2 gap-2 border-t border-(--line) pt-3 text-center">
                                             <div>
-                                                <p className="text-[13px] text-(--ink-soft)">Real cost (lot)</p>
+                                                <p className="text-[13px] text-(--ink-soft)">{t("stock.realCostLot")}</p>
                                                 <p className="text-sm">{formatMoney(row.realCostLot)}</p>
                                             </div>
                                             <div>
-                                                <p className="text-[13px] text-(--ink-soft)">Lot avg cost</p>
+                                                <p className="text-[13px] text-(--ink-soft)">{t("stock.lotAvgCost")}</p>
                                                 <p className="text-sm">{formatMoney(row.lotAverageCost)}</p>
                                             </div>
                                         </div>
                                     ) : null}
 
                                     <div className="mt-3 flex items-center justify-between gap-2 border-t border-(--line) pt-3">
-                                        {folded ? <span className="text-xs text-(--ink-soft)">Add from a location above</span> : renderCartControl(row)}
+                                        {folded ? <span className="text-xs text-(--ink-soft)">{t("stock.addFromLocation")}</span> : renderCartControl(row)}
                                         <div className="flex items-center gap-1.5">
                                         <button
                                             type="button"
                                             onClick={() => setHistoryRow(row)}
                                             className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-(--line) bg-white text-(--ink-soft) shadow-sm transition hover:border-(--brand) hover:bg-[rgba(229,26,39,0.06)] hover:text-(--brand)"
-                                            aria-label="My order history of this product"
-                                            title="My order history of this product"
+                                            aria-label={t("stock.historyOf")}
+                                            title={t("stock.historyOf")}
                                         >
                                             <History className="h-4 w-4" aria-hidden="true" />
                                         </button>
@@ -2219,8 +2231,8 @@ export function SalesStockBrowser({
                                             type="button"
                                             onClick={() => onRequestFromRow(row)}
                                             className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-(--line) bg-white text-(--ink-soft) shadow-sm transition hover:border-(--brand) hover:bg-[rgba(229,26,39,0.06)] hover:text-(--brand)"
-                                            aria-label="Request a different size, pattern or quantity"
-                                            title="Request a different size, pattern or quantity"
+                                            aria-label={t("stock.requestDifferent")}
+                                            title={t("stock.requestDifferent")}
                                         >
                                             <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />
                                         </button>
@@ -2239,13 +2251,12 @@ export function SalesStockBrowser({
                     <div className="w-full max-w-lg rounded-2xl border border-(--line) bg-(--card) p-6 shadow-xl" onClick={(event) => event.stopPropagation()}>
                         <div className="flex items-start justify-between gap-3">
                             <div>
-                                <h2 className="font-display text-xl">Smart Search</h2>
+                                <h2 className="font-display text-xl">{t("stock.smartSearch")}</h2>
                                 <p className="mt-1 text-sm text-(--ink-soft)">
-                                    Stock matching <span className="font-medium">any</span> selected filter is shown. If you also typed a keyword,
-                                    it must match that as well.
+                                    {t("stock.smartDescPre")}<span className="font-medium">{t("stock.smartAny")}</span>{t("stock.smartDescPost")}
                                 </p>
                             </div>
-                            <button type="button" onClick={() => setSmartOpen(false)} className="rounded-full p-1.5 text-(--ink-soft) hover:bg-(--chip)" aria-label="Close">
+                            <button type="button" onClick={() => setSmartOpen(false)} className="rounded-full p-1.5 text-(--ink-soft) hover:bg-(--chip)" aria-label={t("common.close")}>
                                 <X className="h-4 w-4" aria-hidden="true" />
                             </button>
                         </div>
@@ -2253,13 +2264,13 @@ export function SalesStockBrowser({
                         <div className="mt-4 grid gap-3 sm:grid-cols-2">
                             {SMART_FIELDS.map((field) => (
                                 <label key={field.key} className="block">
-                                    <span className="mb-1 block text-sm font-medium">{field.label}</span>
+                                    <span className="mb-1 block text-sm font-medium">{t(field.label)}</span>
                                     <Select2
                                         value={smartDraft[field.key]}
                                         onChange={(value) => setSmartDraft((current) => ({ ...current, [field.key]: value }))}
-                                        options={[{ value: "", label: "Any" }, ...(smartOptions?.[field.key] ?? [])]}
+                                        options={[{ value: "", label: t("stock.any") }, ...(smartOptions?.[field.key] ?? [])]}
                                         loading={smartLoading}
-                                        placeholder="Any"
+                                        placeholder={t("stock.any")}
                                     />
                                 </label>
                             ))}
@@ -2278,14 +2289,14 @@ export function SalesStockBrowser({
                                 }}
                                 className="flex-1 rounded-xl bg-(--brand) px-4 py-2.5 text-sm font-medium text-white"
                             >
-                                Apply
+                                {t("common.apply")}
                             </button>
                             <button
                                 type="button"
                                 onClick={() => setSmartDraft(EMPTY_SMART_FILTERS)}
                                 className="rounded-xl border border-(--line) bg-white px-4 py-2.5 text-sm text-(--ink-soft)"
                             >
-                                Clear
+                                {t("common.clear")}
                             </button>
                         </div>
                     </div>
@@ -2297,17 +2308,17 @@ export function SalesStockBrowser({
                     <aside
                         className="flex h-full w-full max-w-md flex-col bg-(--card) shadow-xl"
                         onClick={(event) => event.stopPropagation()}
-                        aria-label="Cart"
+                        aria-label={t("stock.cart")}
                     >
                         <div className="flex items-center justify-between border-b border-(--line) px-5 py-4">
-                            <h2 className="font-display text-xl">Carts</h2>
-                            <button type="button" onClick={() => setCartOpen(false)} className="rounded-full p-1.5 text-(--ink-soft) hover:bg-(--chip)" aria-label="Close cart">
+                            <h2 className="font-display text-xl">{t("stock.cartsTitle")}</h2>
+                            <button type="button" onClick={() => setCartOpen(false)} className="rounded-full p-1.5 text-(--ink-soft) hover:bg-(--chip)" aria-label={t("stock.closeCart")}>
                                 <X className="h-4 w-4" aria-hidden="true" />
                             </button>
                         </div>
 
                         <div className="border-b border-(--line) px-5 py-3">
-                            <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Your carts">
+                            <div className="flex flex-wrap gap-1.5" role="tablist" aria-label={t("stock.yourCarts")}>
                                 {carts.map((item) => {
                                     const count = item.lines.reduce((sum, line) => sum + line.qty, 0);
                                     const viewing = item.id === viewedCart.id;
@@ -2324,7 +2335,7 @@ export function SalesStockBrowser({
                                                 setSubmitError(null);
                                             }}
                                             className={`inline-flex max-w-44 items-center gap-1.5 rounded-full border px-3 py-1 text-sm ${viewing ? "border-(--brand) bg-(--brand) text-white" : "border-(--line) bg-white hover:bg-(--chip)"}`}
-                                            title={isActive ? `${cartLabel(item)} (active)` : cartLabel(item)}
+                                            title={isActive ? t("stock.cartActiveTitle", { name: cartLabel(item) }) : cartLabel(item)}
                                         >
                                             <span className={`h-2 w-2 shrink-0 rounded-full ${isActive ? "bg-(--accent) ring-2 ring-white/70" : "bg-transparent"}`} aria-hidden="true" />
                                             <span className="truncate">{cartLabel(item)}</span>
@@ -2341,13 +2352,13 @@ export function SalesStockBrowser({
                                     className="inline-flex items-center gap-1 rounded-full border border-dashed border-(--line) bg-white px-3 py-1 text-sm font-medium text-(--brand) hover:bg-(--chip)"
                                 >
                                     <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                                    New cart
+                                    {t("stock.newCart")}
                                 </button>
                             </div>
                             <div className="mt-2.5 flex items-center justify-between gap-2 text-xs">
                                 {viewedCart.id === activeCartId ? (
                                     <span className="inline-flex items-center gap-1 font-medium text-(--accent)">
-                                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> Active: new products are added here
+                                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> {t("stock.activeCartNote")}
                                     </span>
                                 ) : (
                                     <button
@@ -2355,12 +2366,12 @@ export function SalesStockBrowser({
                                         onClick={() => setActiveCartId(viewedCart.id)}
                                         className="rounded-lg border border-(--accent) px-2.5 py-1 font-medium text-(--accent) hover:bg-[rgba(74,184,72,0.1)]"
                                     >
-                                        Set as active cart
+                                        {t("stock.setActiveCart")}
                                     </button>
                                 )}
                                 {carts.length > 1 ? (
                                     <button type="button" onClick={() => deleteCart(viewedCart.id)} disabled={submitting} className="text-(--ink-soft) hover:text-red-600">
-                                        Delete cart
+                                        {t("stock.deleteCart")}
                                     </button>
                                 ) : null}
                             </div>
@@ -2369,13 +2380,13 @@ export function SalesStockBrowser({
                         <div className="border-b border-(--line) bg-(--chip)/40 px-5 py-3">
                             <label className="block">
                                 <span className="mb-1 flex items-center gap-1 text-sm font-semibold">
-                                    Customer <span className="text-(--brand)" aria-hidden="true">*</span>
-                                    <span className="text-xs font-normal text-(--ink-soft)">required &middot; names this cart</span>
+                                    {t("common.customer")} <span className="text-(--brand)" aria-hidden="true">*</span>
+                                    <span className="text-xs font-normal text-(--ink-soft)">{t("stock.customerRequired")}</span>
                                 </span>
                                 {viewedCart.editOrderId ? (
                                     <div className="rounded-xl border border-(--line) bg-white px-3 py-2 text-sm">
                                         <span className="font-medium">{viewedCart.customerName}</span>
-                                        <span className="ml-2 text-xs text-(--ink-soft)">Editing {viewedCart.editOrderName}</span>
+                                        <span className="ms-2 text-xs text-(--ink-soft)">{t("stock.editing", { name: viewedCart.editOrderName ?? "" })}</span>
                                     </div>
                                 ) : (
                                 <div className={`rounded-xl ${customerMissing && !viewedCart.customerId ? "ring-2 ring-red-500" : ""}`}>
@@ -2390,20 +2401,20 @@ export function SalesStockBrowser({
                                         }}
                                         options={customers}
                                         loading={customersLoading}
-                                        placeholder="Select a customer"
+                                        placeholder={t("stock.selectCustomer")}
                                     />
                                 </div>
                                 )}
-                                {customerMissing && !viewedCart.customerId ? <span className="mt-1 block text-xs text-red-600">Choose the customer before creating the sales order.</span> : null}
+                                {customerMissing && !viewedCart.customerId ? <span className="mt-1 block text-xs text-red-600">{t("stock.chooseCustomer")}</span> : null}
                             </label>
 
                             <div className="mt-3">
                                 <span className="mb-1 flex items-center gap-1 text-sm font-semibold">
-                                    Invoicing type <span className="text-(--brand)" aria-hidden="true">*</span>
+                                    {t("stock.invoicingType")} <span className="text-(--brand)" aria-hidden="true">*</span>
                                 </span>
                                 <div
                                     role="radiogroup"
-                                    aria-label="Invoicing type"
+                                    aria-label={t("stock.invoicingType")}
                                     className={`grid grid-cols-2 gap-2 rounded-xl ${invoicingMissing && !viewedCart.invoicingType ? "ring-2 ring-red-500" : ""}`}
                                 >
                                     {(["cash", "credit"] as const).map((type) => {
@@ -2420,26 +2431,26 @@ export function SalesStockBrowser({
                                                 }}
                                                 className={`rounded-xl border px-3 py-2 text-sm font-medium transition ${on ? "border-(--brand) bg-(--brand) text-white" : "border-(--line) bg-white text-(--ink) hover:bg-(--chip)"}`}
                                             >
-                                                {type === "cash" ? "Cash" : "Credit"}
+                                                {type === "cash" ? t("stock.cash") : t("stock.credit")}
                                             </button>
                                         );
                                     })}
                                 </div>
-                                {invoicingMissing && !viewedCart.invoicingType ? <span className="mt-1 block text-xs text-red-600">Choose Cash or Credit before creating the sales order.</span> : null}
+                                {invoicingMissing && !viewedCart.invoicingType ? <span className="mt-1 block text-xs text-red-600">{t("stock.chooseInvoicing")}</span> : null}
                             </div>
                         </div>
 
                         <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
                             {viewedLines.length === 0 ? (
                                 <p className="text-sm text-(--ink-soft)">
-                                    This cart is empty.{viewedCart.id === activeCartId ? " Add products from the search results." : " Make it the active cart to add products to it."}
+                                    {viewedCart.id === activeCartId ? t("stock.cartEmptyActive") : t("stock.cartEmptyInactive")}
                                 </p>
                             ) : (
                                 viewedLines.map((line) => (
                                     <div key={line.quantId} className="rounded-xl border border-(--line) bg-white p-3">
                                         <div className="flex items-start justify-between gap-2">
                                             <p className="text-sm font-medium leading-snug">{line.productName}</p>
-                                            <button type="button" onClick={() => setCartLineQty(line.quantId, 0)} className="shrink-0 text-(--ink-soft) hover:text-red-600" aria-label="Remove">
+                                            <button type="button" onClick={() => setCartLineQty(line.quantId, 0)} className="shrink-0 text-(--ink-soft) hover:text-red-600" aria-label={t("stock.remove")}>
                                                 <Trash2 className="h-4 w-4" aria-hidden="true" />
                                             </button>
                                         </div>
@@ -2448,7 +2459,7 @@ export function SalesStockBrowser({
                                         </p>
                                         <div className="mt-2 flex items-center justify-between">
                                             <div className="inline-flex items-center rounded-lg border border-(--line)">
-                                                <button type="button" onClick={() => setCartLineQty(line.quantId, line.qty - 1)} className="px-2 py-1" aria-label="Decrease quantity">
+                                                <button type="button" onClick={() => setCartLineQty(line.quantId, line.qty - 1)} className="px-2 py-1" aria-label={t("stock.decreaseQty")}>
                                                     <Minus className="h-3.5 w-3.5" aria-hidden="true" />
                                                 </button>
                                                 <input
@@ -2458,19 +2469,19 @@ export function SalesStockBrowser({
                                                     value={line.qty}
                                                     onChange={(event) => setCartLineQty(line.quantId, Number(event.target.value))}
                                                     className="w-14 border-x border-(--line) py-1 text-center text-sm"
-                                                    aria-label="Quantity"
+                                                    aria-label={t("stock.quantity")}
                                                 />
                                                 <button
                                                     type="button"
                                                     disabled={!line.orderLineId && line.qty >= Math.floor(line.availableQty)}
                                                     onClick={() => setCartLineQty(line.quantId, line.qty + 1)}
                                                     className="px-2 py-1 disabled:opacity-40"
-                                                    aria-label="Increase quantity"
+                                                    aria-label={t("stock.increaseQty")}
                                                 >
                                                     <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                                                 </button>
                                             </div>
-                                            <span className="text-xs text-(--ink-soft)">{line.orderLineId ? "on this quotation" : `of ${formatQty(line.availableQty)} available`}</span>
+                                            <span className="text-xs text-(--ink-soft)">{line.orderLineId ? t("stock.onQuotation") : t("stock.ofAvailable", { qty: formatQty(line.availableQty) })}</span>
                                         </div>
                                         {(() => {
                                             const overridden = typeof line.priceUnit === "number";
@@ -2482,7 +2493,7 @@ export function SalesStockBrowser({
                                             return (
                                                 <div className="mt-3 rounded-lg bg-(--chip)/50 px-3 py-2">
                                                     <div className="flex items-center justify-between gap-3">
-                                                        <span className="text-xs font-medium text-(--ink-soft)">Unit price</span>
+                                                        <span className="text-xs font-medium text-(--ink-soft)">{t("docs.lineUnitPrice")}</span>
                                                         {priceEditId === line.quantId ? (
                                                             <div className="flex items-center gap-1.5">
                                                                 <div className="flex items-center overflow-hidden rounded-lg border border-(--brand)/60 bg-white shadow-sm ring-2 ring-(--brand)/15">
@@ -2499,24 +2510,24 @@ export function SalesStockBrowser({
                                                                             if (event.key === "Escape") setPriceEditId(null);
                                                                         }}
                                                                         placeholder="0.00"
-                                                                        className="w-24 bg-transparent px-2.5 py-1.5 text-right text-sm font-semibold tabular-nums text-(--ink) outline-none"
-                                                                        aria-label="Unit price"
+                                                                        className="w-24 bg-transparent px-2.5 py-1.5 text-end text-sm font-semibold tabular-nums text-(--ink) outline-none"
+                                                                        aria-label={t("docs.lineUnitPrice")}
                                                                     />
                                                                 </div>
-                                                                <button type="button" onClick={commit} className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-(--brand) text-white shadow-sm transition hover:brightness-110" aria-label="Apply price" title="Apply">
+                                                                <button type="button" onClick={commit} className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-(--brand) text-white shadow-sm transition hover:brightness-110" aria-label={t("stock.applyPrice")} title={t("common.apply")}>
                                                                     <Check className="h-4 w-4" aria-hidden="true" />
                                                                 </button>
-                                                                <button type="button" onClick={() => setPriceEditId(null)} className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-(--line) bg-white text-(--ink-soft) transition hover:bg-(--chip)" aria-label="Cancel" title="Cancel">
+                                                                <button type="button" onClick={() => setPriceEditId(null)} className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-(--line) bg-white text-(--ink-soft) transition hover:bg-(--chip)" aria-label={t("common.cancel")} title={t("common.cancel")}>
                                                                     <X className="h-4 w-4" aria-hidden="true" />
                                                                 </button>
                                                             </div>
                                                         ) : (
                                                             <div className="flex items-center gap-1.5">
-                                                                <span className="text-sm font-semibold tabular-nums text-(--ink)">{unit === null ? "Per pricelist" : formatMoney(unit)}</span>
+                                                                <span className="text-sm font-semibold tabular-nums text-(--ink)">{unit === null ? t("stock.perPricelist") : formatMoney(unit)}</span>
                                                                 {overridden ? (
-                                                                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">Custom</span>
+                                                                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">{t("stock.custom")}</span>
                                                                 ) : unit !== null ? (
-                                                                    <span className="text-[11px] text-(--ink-soft)">{line.orderLineId ? "on order" : "retail"}</span>
+                                                                    <span className="text-[11px] text-(--ink-soft)">{line.orderLineId ? t("stock.onOrder") : t("stock.retailTag")}</span>
                                                                 ) : null}
                                                                 <button
                                                                     type="button"
@@ -2525,8 +2536,8 @@ export function SalesStockBrowser({
                                                                         setPriceEditId(line.quantId);
                                                                     }}
                                                                     className="inline-flex h-7 w-7 items-center justify-center rounded-md text-(--ink-soft)/60 transition hover:bg-white hover:text-(--ink)"
-                                                                    aria-label="Change unit price"
-                                                                    title="Change unit price"
+                                                                    aria-label={t("stock.changePrice")}
+                                                                    title={t("stock.changePrice")}
                                                                 >
                                                                     <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                                                                 </button>
@@ -2541,7 +2552,7 @@ export function SalesStockBrowser({
                                                                     <>
                                                                         {" · "}
                                                                         <button type="button" onClick={() => setCartLinePrice(line.quantId, "")} className="text-(--brand) hover:underline">
-                                                                            Reset to pricelist
+                                                                            {t("stock.resetPrice")}
                                                                         </button>
                                                                     </>
                                                                 ) : null}
@@ -2560,9 +2571,9 @@ export function SalesStockBrowser({
                         {viewedLines.length > 0 ? (
                             <div className="space-y-3 border-t border-(--line) px-5 py-4">
                                 <div className="flex items-center justify-between text-sm">
-                                    <span className="text-(--ink-soft)">{viewedCount} item{viewedCount === 1 ? "" : "s"}</span>
+                                    <span className="text-(--ink-soft)">{tn("stock.items", viewedCount)}</span>
                                     {viewedRetailTotal > 0 ? (
-                                        <span className="font-medium">Est. total: {formatMoney(viewedRetailTotal)}</span>
+                                        <span className="font-medium">{t("stock.estTotal", { amount: formatMoney(viewedRetailTotal) })}</span>
                                     ) : null}
                                 </div>
                                 {submitError ? <p className="text-sm text-red-600">{submitError}</p> : null}
@@ -2573,7 +2584,7 @@ export function SalesStockBrowser({
                                         disabled={submitting}
                                         className="flex-1 rounded-xl bg-(--brand) px-4 py-2.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                                     >
-                                        {viewedCart.editOrderId ? (submitting ? "Saving..." : "Save Changes") : submitting ? "Creating..." : "Create Sales Order"}
+                                        {viewedCart.editOrderId ? (submitting ? t("stock.saving") : t("stock.saveChanges")) : submitting ? t("stock.creating") : t("stock.createOrder")}
                                     </button>
                                     <button
                                         type="button"
@@ -2581,11 +2592,11 @@ export function SalesStockBrowser({
                                         disabled={submitting}
                                         className="rounded-xl border border-(--line) bg-white px-3 py-2.5 text-sm text-(--ink-soft)"
                                     >
-                                        Clear
+                                        {t("common.clear")}
                                     </button>
                                 </div>
                                 <p className="text-xs text-(--ink-soft)">
-                                    Lines from different companies become separate sales orders. Prices come from the customer&rsquo;s pricelist in Odoo. The cart is cleared once the order is created.
+                                    {t("stock.cartNote")}
                                 </p>
                             </div>
                         ) : submitError ? (
@@ -2597,10 +2608,10 @@ export function SalesStockBrowser({
 
             {pendingAdd ? (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setPendingAdd(null)}>
-                    <div className="w-full max-w-sm rounded-2xl bg-(--card) p-5 shadow-xl" onClick={(event) => event.stopPropagation()} role="dialog" aria-label="Choose the active cart">
-                        <h2 className="font-display text-lg">Which cart?</h2>
+                    <div className="w-full max-w-sm rounded-2xl bg-(--card) p-5 shadow-xl" onClick={(event) => event.stopPropagation()} role="dialog" aria-label={t("stock.chooseActiveCart")}>
+                        <h2 className="font-display text-lg">{t("stock.whichCart")}</h2>
                         <p className="mt-1 text-sm text-(--ink-soft)">
-                            You have {carts.length} carts. Pick the one to add to: <span className="font-medium text-(--ink)">{pendingAdd.row.productName}</span> and the next products go into it. You can switch any time from the cart menu.
+                            {t("stock.pickCartPre", { carts: tn("stock.carts", carts.length) })}<span className="font-medium text-(--ink)">{pendingAdd.row.productName}</span>{t("stock.pickCartPost")}
                         </p>
                         <div className="mt-3 max-h-64 space-y-1.5 overflow-y-auto">
                             {carts.map((item) => {
@@ -2610,20 +2621,20 @@ export function SalesStockBrowser({
                                         key={item.id}
                                         type="button"
                                         onClick={() => chooseActiveCart(item.id)}
-                                        className="flex w-full items-center justify-between rounded-xl border border-(--line) bg-white px-3 py-2 text-left text-sm hover:bg-(--chip)"
+                                        className="flex w-full items-center justify-between rounded-xl border border-(--line) bg-white px-3 py-2 text-start text-sm hover:bg-(--chip)"
                                     >
                                         <span className="truncate font-medium">{cartLabel(item)}</span>
-                                        <span className="shrink-0 text-xs text-(--ink-soft)">{count} item{count === 1 ? "" : "s"}</span>
+                                        <span className="shrink-0 text-xs text-(--ink-soft)">{tn("stock.items", count)}</span>
                                     </button>
                                 );
                             })}
                         </div>
                         <div className="mt-3 flex items-center justify-between">
                             <button type="button" onClick={chooseNewCart} className="inline-flex items-center gap-1 text-sm font-medium text-(--brand)">
-                                <Plus className="h-3.5 w-3.5" aria-hidden="true" /> New cart
+                                <Plus className="h-3.5 w-3.5" aria-hidden="true" /> {t("stock.newCart")}
                             </button>
                             <button type="button" onClick={() => setPendingAdd(null)} className="rounded-xl px-3 py-1.5 text-sm text-(--ink-soft) hover:bg-(--chip)">
-                                Cancel
+                                {t("common.cancel")}
                             </button>
                         </div>
                     </div>

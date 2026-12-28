@@ -1,4 +1,5 @@
 import type { PaymentFollowupInvoiceRow } from "@/types/odoo";
+import type { MessageKey } from "@/lib/i18n/messages/en";
 
 type MoveType = PaymentFollowupInvoiceRow["moveType"];
 
@@ -17,6 +18,24 @@ export function documentTypeLabel(moveType: MoveType) {
             return "Vendor Refund";
         default:
             return "Invoice";
+    }
+}
+
+/** The same names as message keys, for the screen (the PDF keeps using the English labels above). */
+export function documentTypeKey(moveType: MoveType): MessageKey {
+    switch (moveType) {
+        case "out_refund":
+            return "pf.doc.out_refund";
+        case "miscEntry":
+            return "pf.doc.miscEntry";
+        case "payment":
+            return "pf.doc.payment";
+        case "vendorBill":
+            return "pf.doc.vendorBill";
+        case "vendorRefund":
+            return "pf.doc.vendorRefund";
+        default:
+            return "pf.doc.invoice";
     }
 }
 

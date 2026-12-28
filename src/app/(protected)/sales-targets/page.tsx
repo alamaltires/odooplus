@@ -25,21 +25,9 @@ import {
     SalesTargetBrand,
     SalesTargetRecord,
 } from "@/types/odoo";
+import { useI18n } from "@/lib/i18n/provider";
+import { fmtNumber, getMonths } from "@/lib/i18n/format";
 
-const months = [
-    { value: 1, label: "January" },
-    { value: 2, label: "February" },
-    { value: 3, label: "March" },
-    { value: 4, label: "April" },
-    { value: 5, label: "May" },
-    { value: 6, label: "June" },
-    { value: 7, label: "July" },
-    { value: 8, label: "August" },
-    { value: 9, label: "September" },
-    { value: 10, label: "October" },
-    { value: 11, label: "November" },
-    { value: 12, label: "December" },
-] as const;
 
 function formatNumber(value: number) {
     return value.toLocaleString(undefined, {
@@ -105,7 +93,7 @@ function normalizeReport(report: OdooSalespersonMonthlyInvoices): OdooSalesperso
     };
 }
 
-const formatQty = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+const formatQty = (value: number) => fmtNumber(value, { maximumFractionDigits: 2 });
 
 function emptyTargetEntry(): TargetEntryInput {
     return {
@@ -154,6 +142,7 @@ function ProgressBar({
     target: number;
     currencyCode: string;
 }) {
+    const { t } = useI18n();
     const rawPercent = target > 0 ? (total / target) * 100 : 0;
     const progress = Math.min(rawPercent, 100);
     const exceeded = Math.max(0, total - target);
@@ -163,23 +152,23 @@ function ProgressBar({
         <div className="space-y-4">
             <div className="flex flex-wrap items-end justify-between gap-4">
                 <div>
-                    <p className="text-xs font-medium uppercase tracking-wide text-(--ink-soft)">Achieved</p>
+                    <p className="text-xs font-medium uppercase tracking-wide text-(--ink-soft)">{t("st.achieved")}</p>
                     <p className="mt-1 font-display text-4xl sm:text-5xl">{formatCurrency(total, currencyCode)}</p>
-                    <p className="mt-1 text-sm text-(--ink-soft)">of {formatCurrency(target, currencyCode)} target</p>
+                    <p className="mt-1 text-sm text-(--ink-soft)">{t("st.ofTarget", { value: formatCurrency(target, currencyCode) })}</p>
                 </div>
-                <div className="text-right">
+                <div className="text-end">
                     <p className={`font-display text-5xl sm:text-6xl tabular-nums ${tone}`}>{rawPercent.toFixed(1)}%</p>
                     {exceeded > 0 ? (
-                        <p className="mt-1 text-sm font-medium text-emerald-600">+{formatCurrency(exceeded, currencyCode)} exceeded</p>
+                        <p className="mt-1 text-sm font-medium text-emerald-600">{t("st.exceeded", { value: formatCurrency(exceeded, currencyCode) })}</p>
                     ) : (
-                        <p className="mt-1 text-sm text-(--ink-soft)">{formatCurrency(Math.max(0, target - total), currencyCode)} remaining</p>
+                        <p className="mt-1 text-sm text-(--ink-soft)">{t("st.remaining", { value: formatCurrency(Math.max(0, target - total), currencyCode) })}</p>
                     )}
                 </div>
             </div>
 
             <div className="relative h-6 overflow-hidden rounded-full bg-slate-200 ring-1 ring-inset ring-slate-300">
                 <div
-                    className="flex h-full items-center justify-end rounded-full pr-2 transition-[width] duration-700 ease-out"
+                    className="flex h-full items-center justify-end rounded-full pe-2 transition-[width] duration-700 ease-out"
                     style={{
                         width: `${Math.max(progress, progress > 0 ? 8 : 0)}%`,
                         background: progressGradient(rawPercent),
@@ -230,6 +219,7 @@ function StatCard({
 }
 
 export default function SalesTargetsPage() {
+    const { t, tn } = useI18n();
     const { user, role } = useAuth();
     const hideProfit = role === "salesperson";
     // Setting, editing and copying targets is limited to management roles.
@@ -325,7 +315,7 @@ export default function SalesTargetsPage() {
                 }
             } catch (loadError) {
                 setSalespeopleError(
-                    loadError instanceof Error ? loadError.message : "Failed to load salespeople."
+                    loadError instanceof Error ? loadError.message : t("st.failedToLoadSalespeople")
                 );
             } finally {
                 setSalespeopleLoading(false);
@@ -333,7 +323,7 @@ export default function SalesTargetsPage() {
         }
 
         void loadSalespeople();
-    }, [user]);
+    }, [user, t]);
 
     useEffect(() => {
         if (!user) {
@@ -411,7 +401,7 @@ export default function SalesTargetsPage() {
             setBrandsError(
                 loadError instanceof Error
                     ? loadError.message
-                    : "Failed to load product brands."
+                    : t("st.failedToLoadProduct")
             );
         } finally {
             setBrandsLoading(false);
@@ -816,7 +806,7 @@ export default function SalesTargetsPage() {
             setError(
                 loadError instanceof Error
                     ? loadError.message
-                    : "Failed to generate sales target report."
+                    : t("st.failedToGenerateSales")
             );
         } finally {
             setReportLoading(false);
@@ -829,7 +819,7 @@ export default function SalesTargetsPage() {
         }
 
         if (targetEntries.length === 0) {
-            setError("Add at least one sales target.");
+            setError(t("st.err.addOne"));
             return;
         }
 
@@ -838,12 +828,12 @@ export default function SalesTargetsPage() {
 
         for (const entry of targetEntries) {
             if (!entry.brandValue) {
-                setError("Please select a product brand for each target.");
+                setError(t("st.err.pickBrand"));
                 return;
             }
 
             if (selectedValues.has(entry.brandValue)) {
-                setError("Each product brand can only be selected once.");
+                setError(t("st.err.brandOnce"));
                 return;
             }
 
@@ -851,7 +841,7 @@ export default function SalesTargetsPage() {
 
             const targetAmount = Number(entry.targetAmount);
             if (!Number.isFinite(targetAmount) || targetAmount <= 0) {
-                setError("Please enter a valid target amount for each brand.");
+                setError(t("st.err.validAmount"));
                 return;
             }
 
@@ -868,7 +858,7 @@ export default function SalesTargetsPage() {
             const brandId = Number(entry.brandValue);
             const brand = brands.find((item) => item.id === brandId);
             if (!brand) {
-                setError("One or more selected brands are invalid.");
+                setError(t("st.err.invalidBrands"));
                 return;
             }
 
@@ -882,12 +872,12 @@ export default function SalesTargetsPage() {
 
         const volumeTarget = volumeTargetInput.trim() === "" ? null : Number(volumeTargetInput);
         if (volumeTarget !== null && (!Number.isFinite(volumeTarget) || volumeTarget < 0)) {
-            setError("The volume target must be a number of pieces, or empty.");
+            setError(t("st.err.volume"));
             return;
         }
         const cashPercent = cashPercentInput.trim() === "" ? null : Number(cashPercentInput);
         if (cashPercent !== null && (!Number.isFinite(cashPercent) || cashPercent < 0 || cashPercent > 100)) {
-            setError("The cash target must be a percentage between 0 and 100.");
+            setError(t("st.err.cash"));
             return;
         }
 
@@ -910,11 +900,11 @@ export default function SalesTargetsPage() {
             setTarget(savedTarget);
             setSetTargetOpen(false);
             setTargetEntries([emptyTargetEntry()]);
-            setMessage("Sales target saved successfully.");
+            setMessage(t("st.msg.saved"));
             void logActivity({ action: "Saved a sales target", category: "write", target: report.salesperson.name, detail: `${report.year}-${String(report.month).padStart(2, "0")}` });
         } catch (saveError) {
             setError(
-                saveError instanceof Error ? saveError.message : "Failed to save sales target."
+                saveError instanceof Error ? saveError.message : t("st.failedToSaveSales")
             );
         } finally {
             setSavingTarget(false);
@@ -942,7 +932,7 @@ export default function SalesTargetsPage() {
                     status: "error",
                     year: prevYearNumber,
                     month: prevMonthNumber,
-                    error: loadError instanceof Error ? loadError.message : "Failed to load the previous month.",
+                    error: loadError instanceof Error ? loadError.message : t("st.failedToLoadThe"),
                 })
             );
 
@@ -1041,9 +1031,9 @@ export default function SalesTargetsPage() {
                 target: `from ${report.salesperson.name}`,
                 detail: `to ${recipients.length} salesperson(s), ${copyMonths.size} month(s) of ${year}`,
             });
-            setMessage(`Targets copied to ${recipients.length} salesperson${recipients.length === 1 ? "" : "s"} for ${copyMonths.size} month${copyMonths.size === 1 ? "" : "s"} (${copied} saved).`);
+            setMessage(t("st.msg.copied", { salespeople: tn("st.copiedSp", recipients.length), months: tn("st.copiedMonths", copyMonths.size), saved: copied }));
         } catch (copyFailure) {
-            setCopyError(copyFailure instanceof Error ? copyFailure.message : "Failed to copy the targets.");
+            setCopyError(copyFailure instanceof Error ? copyFailure.message : t("st.failedToCopyThe"));
         } finally {
             setCopying(false);
         }
@@ -1057,13 +1047,13 @@ export default function SalesTargetsPage() {
 
     async function handleSendEmail() {
         if (!report || savedTargets.length === 0) {
-            setError("Generate a report with saved targets before sending email.");
+            setError(t("st.err.generateFirst"));
             return;
         }
 
         const normalizedEmail = recipientEmail.trim();
         if (!normalizedEmail || !/^\S+@\S+\.\S+$/.test(normalizedEmail)) {
-            setError("Please enter a valid receiver email address.");
+            setError(t("st.err.receiver"));
             return;
         }
 
@@ -1075,7 +1065,7 @@ export default function SalesTargetsPage() {
             await sendSalesTargetEmail({
                 toEmail: normalizedEmail,
                 salespersonName: report.salesperson.name,
-                monthLabel: months.find((month) => month.value === report.month)?.label ?? String(report.month),
+                monthLabel: getMonths().find((month) => month.value === report.month)?.label ?? String(report.month),
                 year: report.year,
                 totalInvoiced: creditNotesApplied ? effectiveSales : report.totalInvoiced,
                 totalTargetAmount,
@@ -1090,9 +1080,9 @@ export default function SalesTargetsPage() {
 
             setEmailModalOpen(false);
             setRecipientEmail("");
-            setMessage("Sales target email sent successfully.");
+            setMessage(t("st.msg.emailSent"));
         } catch (sendError) {
-            setError(sendError instanceof Error ? sendError.message : "Failed to send sales target email.");
+            setError(sendError instanceof Error ? sendError.message : t("st.failedToSendSales"));
         } finally {
             setSendingEmail(false);
         }
@@ -1109,11 +1099,11 @@ export default function SalesTargetsPage() {
         }
 
         if (marketingEmailsSentAt[String(item.brandId)]) {
-            setMessage(`Marketing support request was already sent for ${item.brandName} this month.`);
+            setMessage(t("st.msg.mktAlready", { brand: item.brandName }));
             return;
         }
 
-        const monthLabel = months.find((month) => month.value === report.month)?.label ?? String(report.month);
+        const monthLabel = getMonths().find((month) => month.value === report.month)?.label ?? String(report.month);
 
         setSendingBrandEmailId(item.brandId);
         setError(null);
@@ -1153,9 +1143,9 @@ export default function SalesTargetsPage() {
                 };
             });
 
-            setMessage(`Marketing support request sent for ${item.brandName}.`);
+            setMessage(t("st.msg.mktSent", { brand: item.brandName }));
         } catch (sendError) {
-            setError(sendError instanceof Error ? sendError.message : "Failed to send marketing support request.");
+            setError(sendError instanceof Error ? sendError.message : t("st.failedToSendMarketing"));
         } finally {
             setSendingBrandEmailId(null);
         }
@@ -1165,9 +1155,9 @@ export default function SalesTargetsPage() {
         <section>
             <div className="flex items-start justify-between gap-4">
                 <div>
-                    <h1 className="font-display text-3xl">Salesperson Sales Target</h1>
+                    <h1 className="font-display text-3xl">{t("st.salespersonSalesTarget")}</h1>
                     <p className="mt-1 text-sm text-(--ink-soft)">
-                        Track posted invoice totals by salesperson, month, and year, then compare them against saved targets.
+                        {t("st.trackPostedInvoiceTotals")}
                     </p>
                 </div>
                 <div className="flex items-center gap-3">
@@ -1176,7 +1166,7 @@ export default function SalesTargetsPage() {
                         href="/sales-targets/summary"
                         className="inline-flex items-center rounded-xl border border-(--line) bg-white px-4 py-2 text-sm font-medium text-(--ink)"
                     >
-                        Targets Summary
+                        {t("st.targetsSummary")}
                     </Link>
                     ) : null}
                     <Target className="h-8 w-8 text-(--brand)" aria-hidden="true" />
@@ -1186,13 +1176,13 @@ export default function SalesTargetsPage() {
             <form onSubmit={handleGenerate} className="mt-6 rounded-2xl border border-(--line) bg-(--card) p-5">
                 <div className="grid gap-4 md:grid-cols-4">
                     <label className="block md:col-span-2">
-                        <span className="mb-2 block text-sm font-medium">Salesperson</span>
+                        <span className="mb-2 block text-sm font-medium">{t("st.salesperson")}</span>
                         <Select2
                             value={selectedSalespersonId}
                             onChange={setSelectedSalespersonId}
                             loading={salespeopleLoading}
-                            loadingText="Loading salespeople..."
-                            emptyText="No salespeople found"
+                            loadingText={t("st.loadingSalespeople")}
+                            emptyText={t("st.noSalespeopleFound2")}
                             disabled={Boolean(salespeopleError)}
                             options={salespeople.map((salesperson) => ({
                                 value: String(salesperson.id),
@@ -1203,16 +1193,16 @@ export default function SalesTargetsPage() {
                     </label>
 
                     <label className="block">
-                        <span className="mb-2 block text-sm font-medium">Month</span>
+                        <span className="mb-2 block text-sm font-medium">{t("st.month")}</span>
                         <Select2
                             value={selectedMonth}
                             onChange={setSelectedMonth}
-                            options={months.map((month) => ({ value: String(month.value), label: month.label }))}
+                            options={getMonths().map((month) => ({ value: String(month.value), label: month.label }))}
                         />
                     </label>
 
                     <label className="block">
-                        <span className="mb-2 block text-sm font-medium">Year</span>
+                        <span className="mb-2 block text-sm font-medium">{t("st.year")}</span>
                         <Select2
                             value={selectedYear}
                             onChange={setSelectedYear}
@@ -1227,7 +1217,7 @@ export default function SalesTargetsPage() {
                         disabled={reportLoading || !selectedSalespersonId || salespeopleLoading}
                         className="rounded-xl bg-(--brand) px-4 py-2.5 font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                     >
-                        {reportLoading ? "Generating..." : "Generate"}
+                        {reportLoading ? t("st.generating") : t("custact.generate")}
                     </button>
                     <label className="inline-flex items-center gap-2 cursor-pointer select-none">
                         <input
@@ -1236,7 +1226,7 @@ export default function SalesTargetsPage() {
                             onChange={(event) => setIncludeCreditNotes(event.target.checked)}
                             className="h-4 w-4 rounded border-(--line) text-(--brand) focus:ring-(--brand)"
                         />
-                        <span className="text-sm font-medium">Include Credit Notes</span>
+                        <span className="text-sm font-medium">{t("st.includeCreditNotes")}</span>
                     </label>
                     {salespeopleError ? <p className="text-sm text-red-600">{salespeopleError}</p> : null}
                     {error ? <p className="text-sm text-red-600">{error}</p> : null}
@@ -1249,12 +1239,12 @@ export default function SalesTargetsPage() {
                     <article className="rounded-2xl border border-(--line) bg-(--card) p-5 shadow-[0_8px_20px_rgba(8,23,41,0.05)] sm:p-6">
                         <div className="flex flex-wrap items-start justify-between gap-3">
                             <div>
-                                <p className="text-xs font-medium uppercase tracking-wide text-(--ink-soft)">Performance Against Target</p>
+                                <p className="text-xs font-medium uppercase tracking-wide text-(--ink-soft)">{t("st.performanceAgainstTarget")}</p>
                                 <h2 className="mt-1 font-display text-2xl sm:text-3xl">{report.salesperson.name}</h2>
                                 <p className="mt-0.5 text-sm text-(--ink-soft)">
-                                    {months.find((month) => month.value === report.month)?.label} {report.year}
+                                    {getMonths().find((month) => month.value === report.month)?.label} {report.year}
                                     {savedTargets.length > 0
-                                        ? ` · ${savedTargets.length} brand target${savedTargets.length > 1 ? "s" : ""}`
+                                        ? tn("st.brandTargetsCount", savedTargets.length)
                                         : ""}
                                 </p>
                             </div>
@@ -1272,7 +1262,7 @@ export default function SalesTargetsPage() {
                             ) : (
                                 <div>
                                     <p className="font-display text-4xl">{formatCurrency(creditNotesApplied ? effectiveSales : report.totalInvoiced, currencyCode)}</p>
-                                    <p className="mt-1 text-sm text-(--ink-soft)">Invoiced this period. No target saved for the selected period.</p>
+                                    <p className="mt-1 text-sm text-(--ink-soft)">{t("st.invoicedThisPeriodNo")}</p>
                                 </div>
                             )}
                         </div>
@@ -1280,49 +1270,49 @@ export default function SalesTargetsPage() {
 
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
                         <StatCard
-                            label={`Posted Invoices (${currencyCode})`}
+                            label={t("st.postedInvoices", { currency: currencyCode })}
                             value={formatCurrency(report.totalInvoiced, currencyCode)}
-                            sub={`${report.invoiceCount} invoices posted, converted to ${currencyCode}.`}
+                            sub={t("st.invoicesPosted", { count: report.invoiceCount, currency: currencyCode })}
                             Icon={Receipt}
                         />
                         {creditNotesApplied ? (
                             <StatCard
-                                label="Credit Notes"
+                                label={t("st.creditNotes")}
                                 value={`-${formatCurrency(report.creditNoteTotal ?? 0, currencyCode)}`}
-                                sub="Refunds issued this month."
+                                sub={t("st.refundsIssued")}
                                 Icon={Wallet}
                                 valueClassName="text-red-500"
                             />
                         ) : null}
                         {creditNotesApplied ? (
                             <StatCard
-                                label="Effective Sales"
+                                label={t("st.effectiveSales")}
                                 value={formatCurrency(effectiveSales, currencyCode)}
-                                sub="Invoiced minus credit notes."
+                                sub={t("st.invoicedMinusCredit")}
                                 Icon={Gauge}
                             />
                         ) : null}
                         <StatCard
-                            label="Target"
-                            value={savedTargets.length > 0 ? formatCurrency(totalTargetAmount, currencyCode) : "Not Set"}
-                            sub={savedTargets.length > 0 ? "Sum of all brand targets." : "No target saved."}
+                            label={t("st.target")}
+                            value={savedTargets.length > 0 ? formatCurrency(totalTargetAmount, currencyCode) : t("st.notSet")}
+                            sub={savedTargets.length > 0 ? t("st.sumOfAllBrand") : t("st.noTargetSaved")}
                             Icon={Target}
                         />
                         {totalTargetQty > 0 ? (
                             <StatCard
-                                label="Volume (pcs)"
+                                label={t("st.volumePcs")}
                                 value={`${formatQty(soldQty)} / ${formatQty(totalTargetQty)}`}
                                 progress={(soldQty / totalTargetQty) * 100}
-                                sub={`${((soldQty / totalTargetQty) * 100).toFixed(1)}% · ${soldQty >= totalTargetQty ? "target reached" : `${formatQty(totalTargetQty - soldQty)} pcs remaining`}`}
+                                sub={t("st.volumeSub", { percent: fmtNumber((soldQty / totalTargetQty) * 100, { minimumFractionDigits: 1, maximumFractionDigits: 1 }), status: soldQty >= totalTargetQty ? t("st.targetReached") : t("st.pcsRemaining", { value: formatQty(totalTargetQty - soldQty) }) })}
                                 Icon={Package}
                             />
                         ) : null}
                         {cashTarget > 0 ? (
                             <StatCard
-                                label={`Cash (${savedCashPercent}% of target)`}
+                                label={t("st.cashLabel", { percent: savedCashPercent })}
                                 value={`${formatCurrency(cashCollected, currencyCode)}`}
                                 progress={(cashCollected / cashTarget) * 100}
-                                sub={`${((cashCollected / cashTarget) * 100).toFixed(1)}% of ${formatCurrency(cashTarget, currencyCode)} · ${cashCollected >= cashTarget ? "target reached" : `${formatCurrency(cashTarget - cashCollected, currencyCode)} remaining`}`}
+                                sub={t("st.cashSub", { percent: fmtNumber((cashCollected / cashTarget) * 100, { minimumFractionDigits: 1, maximumFractionDigits: 1 }), target: formatCurrency(cashTarget, currencyCode), status: cashCollected >= cashTarget ? t("st.targetReached") : t("st.remaining", { value: formatCurrency(cashTarget - cashCollected, currencyCode) }) })}
                                 Icon={Banknote}
                             />
                         ) : null}
@@ -1330,19 +1320,15 @@ export default function SalesTargetsPage() {
 
                     {report.currencyTotals.length > 0 ? (
                         <div className="rounded-2xl border border-(--line) bg-(--card) p-5">
-                            <h2 className="font-display text-2xl">Sales By Currency</h2>
-                            <p className="mt-1 text-sm text-(--ink-soft)">
-                                Every currency found in this salesperson&apos;s posted invoices this period — raw amounts, not
-                                converted. The totals above convert every currency to {currencyCode} using the exchange rate
-                                already configured under Accounting &gt; Currencies.
-                            </p>
+                            <h2 className="font-display text-2xl">{t("st.salesByCurrency")}</h2>
+                            <p className="mt-1 text-sm text-(--ink-soft)">{t("rx.salestargetspagetsx1324", { p1: currencyCode })}</p>
                             <div className="mt-4 overflow-x-auto rounded-xl border border-(--line)">
                                 <table className="min-w-full divide-y divide-(--line) text-sm">
                                     <thead className="bg-(--chip) text-(--ink-soft)">
                                         <tr>
-                                            <th className="px-4 py-2.5 text-left font-medium">Currency</th>
-                                            <th className="px-4 py-2.5 text-right font-medium">Total Sales</th>
-                                            <th className="px-4 py-2.5 text-right font-medium">Invoices</th>
+                                            <th className="px-4 py-2.5 text-start font-medium">{t("st.currency")}</th>
+                                            <th className="px-4 py-2.5 text-end font-medium">{t("st.totalSales")}</th>
+                                            <th className="px-4 py-2.5 text-end font-medium">{t("st.invoices")}</th>
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-(--line) bg-white">
@@ -1351,25 +1337,20 @@ export default function SalesTargetsPage() {
                                                 <td className="px-4 py-2.5 font-medium">
                                                     {total.currencyCode}
                                                     {total.currencyCode === currencyCode ? (
-                                                        <span className="ml-2 rounded-full bg-(--chip) px-2 py-0.5 text-xs font-normal text-(--ink-soft)">
-                                                            Target Currency
+                                                        <span className="ms-2 rounded-full bg-(--chip) px-2 py-0.5 text-xs font-normal text-(--ink-soft)">
+                                                            {t("st.targetCurrency")}
                                                         </span>
                                                     ) : null}
                                                 </td>
-                                                <td className="px-4 py-2.5 text-right">{formatCurrency(total.total, total.currencyCode)}</td>
-                                                <td className="px-4 py-2.5 text-right text-(--ink-soft)">{total.invoiceCount}</td>
+                                                <td className="px-4 py-2.5 text-end">{formatCurrency(total.total, total.currencyCode)}</td>
+                                                <td className="px-4 py-2.5 text-end text-(--ink-soft)">{total.invoiceCount}</td>
                                             </tr>
                                         ))}
                                     </tbody>
                                 </table>
                             </div>
                             {unconvertedCurrencyTotals.length > 0 ? (
-                                <p className="mt-3 text-sm text-red-600">
-                                    No exchange rate is configured for{" "}
-                                    {unconvertedCurrencyTotals.map((total) => total.currencyCode).join(", ")} at your
-                                    home company — these amounts are excluded from the totals above. Set a rate under
-                                    Accounting &gt; Currencies to include them.
-                                </p>
+                                <p className="mt-3 text-sm text-red-600">{t("rx.salestargetspagetsx1357", { p1: unconvertedCurrencyTotals.map((total) => total.currencyCode).join(", ") })}</p>
                             ) : null}
                         </div>
                     ) : null}
@@ -1377,9 +1358,9 @@ export default function SalesTargetsPage() {
                     <div className="rounded-2xl border border-(--line) bg-(--card) p-5">
                         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
                             <div>
-                                <h2 className="font-display text-2xl">Set Monthly Targets</h2>
+                                <h2 className="font-display text-2xl">{t("st.setMonthlyTargets")}</h2>
                                 <p className="text-sm text-(--ink-soft)">
-                                    Add one or more product brand targets. The General target applies to all brands except the specifically configured ones.
+                                    {t("st.addOneOrMore")}
                                 </p>
                             </div>
 
@@ -1390,7 +1371,7 @@ export default function SalesTargetsPage() {
                                     onClick={() => void openTargetEditor()}
                                     className="rounded-xl bg-(--brand) px-4 py-2.5 font-medium text-white"
                                 >
-                                    {savedTargets.length > 0 ? "Edit Targets" : "Set Targets"}
+                                    {savedTargets.length > 0 ? t("st.editTargets") : t("st.setTargets")}
                                 </button>
                                 ) : null}
                                 {canManageTargets && savedTargets.length > 0 ? (
@@ -1399,7 +1380,7 @@ export default function SalesTargetsPage() {
                                         onClick={() => void openCopyModal()}
                                         className="rounded-xl border border-(--line) bg-white px-4 py-2.5 font-medium text-(--ink)"
                                     >
-                                        Copy Targets
+                                        {t("st.copyTargets")}
                                     </button>
                                 ) : null}
                                 {savedTargets.length > 0 ? (
@@ -1408,7 +1389,7 @@ export default function SalesTargetsPage() {
                                         onClick={openEmailModal}
                                         className="rounded-xl border border-(--line) bg-white px-4 py-2.5 font-medium text-(--ink)"
                                     >
-                                        Email Targets
+                                        {t("st.emailTargets")}
                                     </button>
                                 ) : null}
                             </div>
@@ -1416,7 +1397,7 @@ export default function SalesTargetsPage() {
 
                         {savedTargets.length > 0 ? (
                             <div className="mt-4 rounded-xl border border-(--line) bg-white p-4">
-                                <p className="text-sm font-medium text-(--ink)">Saved brand targets</p>
+                                <p className="text-sm font-medium text-(--ink)">{t("st.savedBrandTargets")}</p>
                                 <div className="mt-3 space-y-3">
                                     {targetProgressRows.map((item, index) => (
                                         <div
@@ -1439,14 +1420,14 @@ export default function SalesTargetsPage() {
                                                 />
                                             </div>
                                             <div className="flex items-center justify-between text-xs text-(--ink-soft)">
-                                                <span>{item.progress.toFixed(1)}% achieved</span>
+                                                <span>{t("st.pctAchieved", { percent: fmtNumber(item.progress, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}</span>
                                                 <span>
-                                                    {formatCurrency(Math.max(0, item.targetAmount - item.achieved), currencyCode)} remaining
+                                                    {t("st.remaining", { value: formatCurrency(Math.max(0, item.targetAmount - item.achieved), currencyCode) })}
                                                 </span>
                                             </div>
                                             {!hideProfit && !item.isGeneral && item.grossProfit !== null ? (
                                                 <div className="flex items-center justify-between text-xs">
-                                                    <span className="text-(--ink-soft)">Gross Profit (est.)</span>
+                                                    <span className="text-(--ink-soft)">{t("st.grossProfitEst")}</span>
                                                     <span className={`font-medium ${item.grossProfit < 0 ? "text-red-600" : "text-(--ink)"}`}>
                                                         {formatCurrency(item.grossProfit, currencyCode)}
                                                     </span>
@@ -1454,7 +1435,7 @@ export default function SalesTargetsPage() {
                                             ) : null}
                                             {!hideProfit && item.isGeneral && generalBreakdown ? (
                                                 <div className="flex items-center justify-between text-xs">
-                                                    <span className="text-(--ink-soft)">Gross Profit (est.)</span>
+                                                    <span className="text-(--ink-soft)">{t("st.grossProfitEst")}</span>
                                                     <span
                                                         className={`font-medium ${generalBreakdown.totalGrossProfit < 0 ? "text-red-600" : "text-(--ink)"}`}
                                                     >
@@ -1475,16 +1456,16 @@ export default function SalesTargetsPage() {
                                                     >
                                                         <Mail className="h-3.5 w-3.5" aria-hidden="true" />
                                                         {sendingBrandEmailId === item.brandId
-                                                            ? "Sending..."
+                                                            ? t("st.sending")
                                                             : marketingEmailsSentAt[String(item.brandId)]
-                                                                ? "Email Sent"
-                                                                : "Email Marketing"}
+                                                                ? t("st.emailSent")
+                                                                : t("st.emailMarketing")}
                                                     </button>
                                                     <Link
                                                         href={`/sales-target-details?salespersonId=${report.salesperson.id}&year=${report.year}&month=${report.month}&brandId=${item.brandId}`}
                                                         className="inline-flex items-center gap-1.5 rounded-lg border border-(--line) bg-white px-3 py-1.5 text-xs font-medium text-(--ink) hover:bg-(--chip)"
                                                     >
-                                                        Details
+                                                        {t("st.details")}
                                                     </Link>
                                                 </div>
                                             ) : null}
@@ -1498,34 +1479,34 @@ export default function SalesTargetsPage() {
                                                     >
                                                         <ListTree className="h-3.5 w-3.5" aria-hidden="true" />
                                                         {brandsLoading
-                                                            ? "Loading..."
+                                                            ? t("st.loading")
                                                             : generalBreakdownOpen
-                                                                ? "Hide Breakdown"
-                                                                : "Breakdown"}
+                                                                ? t("st.hideBreakdown")
+                                                                : t("st.breakdown")}
                                                     </button>
 
                                                     {generalBreakdownOpen && generalBreakdown ? (
                                                         <div className="mt-3 rounded-lg border border-(--line) bg-white p-3">
                                                             <p className="text-xs font-medium text-(--ink)">
-                                                                Sales by brand
+                                                                {t("st.salesByBrand")}
                                                             </p>
                                                             <p className="mt-0.5 text-xs text-(--ink-soft)">
-                                                                Brands counted toward the General target, excluding those with their own target.
+                                                                {t("st.brandsCountedTowardThe")}
                                                             </p>
 
                                                             {generalBreakdown.rows.length === 0 ? (
                                                                 <p className="mt-3 text-xs text-(--ink-soft)">
-                                                                    No brand sales found for the General target this period.
+                                                                    {t("st.noBrandSalesFound")}
                                                                 </p>
                                                             ) : (
                                                                 <div className="mt-3 max-h-72 overflow-auto">
                                                                     <table className="min-w-full divide-y divide-(--line) text-xs">
                                                                         <thead className="sticky top-0 bg-(--chip)">
                                                                             <tr>
-                                                                                <th className="px-3 py-2 text-left font-medium">Brand</th>
-                                                                                <th className="px-3 py-2 text-right font-medium">Sales</th>
-                                                                                {!hideProfit ? <th className="px-3 py-2 text-right font-medium">Gross Profit (est.)</th> : null}
-                                                                                <th className="px-3 py-2 text-right font-medium">Share</th>
+                                                                                <th className="px-3 py-2 text-start font-medium">{t("st.brand")}</th>
+                                                                                <th className="px-3 py-2 text-end font-medium">{t("st.sales")}</th>
+                                                                                {!hideProfit ? <th className="px-3 py-2 text-end font-medium">{t("st.grossProfitEst")}</th> : null}
+                                                                                <th className="px-3 py-2 text-end font-medium">{t("st.share")}</th>
                                                                             </tr>
                                                                         </thead>
                                                                         <tbody className="divide-y divide-(--line)">
@@ -1540,7 +1521,7 @@ export default function SalesTargetsPage() {
                                                                                                     <button
                                                                                                         type="button"
                                                                                                         onClick={() => toggleBreakdownBrand(row.brandId as number)}
-                                                                                                        className="flex items-center gap-1.5 text-left hover:text-(--brand)"
+                                                                                                        className="flex items-center gap-1.5 text-start hover:text-(--brand)"
                                                                                                     >
                                                                                                         <ChevronDown
                                                                                                             className={`h-3.5 w-3.5 shrink-0 transition ${isExpanded ? "" : "-rotate-90"}`}
@@ -1549,22 +1530,22 @@ export default function SalesTargetsPage() {
                                                                                                         {row.brandName}
                                                                                                     </button>
                                                                                                 ) : (
-                                                                                                    <span className="pl-5">{row.brandName}</span>
+                                                                                                    <span className="ps-5">{row.brandName}</span>
                                                                                                 )}
                                                                                             </td>
-                                                                                            <td className="px-3 py-2 text-right">
+                                                                                            <td className="px-3 py-2 text-end">
                                                                                                 {formatCurrency(row.amount, currencyCode)}
                                                                                             </td>
                                                                                             {!hideProfit ? (
                                                                                             <td
-                                                                                                className={`px-3 py-2 text-right ${row.grossProfit !== null && row.grossProfit < 0 ? "text-red-600" : ""}`}
+                                                                                                className={`px-3 py-2 text-end ${row.grossProfit !== null && row.grossProfit < 0 ? "text-red-600" : ""}`}
                                                                                             >
                                                                                                 {row.grossProfit !== null
                                                                                                     ? formatCurrency(row.grossProfit, currencyCode)
                                                                                                     : "-"}
                                                                                             </td>
                                                                                             ) : null}
-                                                                                            <td className="px-3 py-2 text-right text-(--ink-soft)">
+                                                                                            <td className="px-3 py-2 text-end text-(--ink-soft)">
                                                                                                 {generalBreakdown.total > 0
                                                                                                     ? `${((row.amount / generalBreakdown.total) * 100).toFixed(1)}%`
                                                                                                     : "-"}
@@ -1576,20 +1557,20 @@ export default function SalesTargetsPage() {
                                                                                                     key={`${row.brandId}-${category.categoryId}`}
                                                                                                     className="bg-(--chip)/60"
                                                                                                 >
-                                                                                                    <td className="py-1.5 pl-9 pr-3 text-(--ink-soft)">
+                                                                                                    <td className="py-1.5 ps-9 pe-3 text-(--ink-soft)">
                                                                                                         {category.categoryName}
                                                                                                     </td>
-                                                                                                    <td className="py-1.5 pr-3 text-right text-(--ink-soft)">
+                                                                                                    <td className="py-1.5 pe-3 text-end text-(--ink-soft)">
                                                                                                         {formatCurrency(category.amount, currencyCode)}
                                                                                                     </td>
                                                                                                     {!hideProfit ? (
                                                                                                     <td
-                                                                                                        className={`py-1.5 pr-3 text-right ${category.grossProfit < 0 ? "text-red-600" : "text-(--ink-soft)"}`}
+                                                                                                        className={`py-1.5 pe-3 text-end ${category.grossProfit < 0 ? "text-red-600" : "text-(--ink-soft)"}`}
                                                                                                     >
                                                                                                         {formatCurrency(category.grossProfit, currencyCode)}
                                                                                                     </td>
                                                                                                     ) : null}
-                                                                                                    <td className="py-1.5 pr-3 text-right text-(--ink-soft)">
+                                                                                                    <td className="py-1.5 pe-3 text-end text-(--ink-soft)">
                                                                                                         {row.amount !== 0
                                                                                                             ? `${((category.amount / row.amount) * 100).toFixed(1)}%`
                                                                                                             : "-"}
@@ -1603,13 +1584,13 @@ export default function SalesTargetsPage() {
                                                                         </tbody>
                                                                         <tfoot>
                                                                             <tr className="border-t border-(--line) font-medium">
-                                                                                <td className="px-3 py-2">Total</td>
-                                                                                <td className="px-3 py-2 text-right">
+                                                                                <td className="px-3 py-2">{t("st.total")}</td>
+                                                                                <td className="px-3 py-2 text-end">
                                                                                     {formatCurrency(generalBreakdown.total, currencyCode)}
                                                                                 </td>
                                                                                 {!hideProfit ? (
                                                                                 <td
-                                                                                    className={`px-3 py-2 text-right ${generalBreakdown.totalGrossProfit < 0 ? "text-red-600" : ""}`}
+                                                                                    className={`px-3 py-2 text-end ${generalBreakdown.totalGrossProfit < 0 ? "text-red-600" : ""}`}
                                                                                 >
                                                                                     {formatCurrency(generalBreakdown.totalGrossProfit, currencyCode)}
                                                                                 </td>
@@ -1639,17 +1620,15 @@ export default function SalesTargetsPage() {
                         >
                             <div className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-(--line) bg-(--card) shadow-[0_20px_40px_rgba(8,23,41,0.25)]">
                                 <div className="border-b border-(--line) p-5">
-                                    <h2 className="font-display text-2xl">Copy Targets</h2>
+                                    <h2 className="font-display text-2xl">{t("st.copyTargets")}</h2>
                                     <p className="mt-1 text-sm text-(--ink-soft)">
-                                        Copy {report.salesperson.name}&apos;s targets for {report.month}/{report.year} ({formatCurrency(totalTargetAmount, currencyCode)}
-                                        {totalTargetQty > 0 ? `, ${formatQty(totalTargetQty)} pcs` : ""}
-                                        {savedCashPercent > 0 ? `, ${savedCashPercent}% cash` : ""}) to the months and salespeople below.
+                                        {t("st.copyIntro", { name: report.salesperson.name, month: report.month, year: report.year, amount: formatCurrency(totalTargetAmount, currencyCode), qty: totalTargetQty > 0 ? t("st.copyQty", { value: formatQty(totalTargetQty) }) : "", cash: savedCashPercent > 0 ? t("st.copyCash", { percent: savedCashPercent }) : "" })}
                                     </p>
                                 </div>
                                 <div className="space-y-3 overflow-y-auto p-5">
                                     <div>
                                         <div className="mb-2 flex items-center justify-between gap-3">
-                                            <span className="text-sm font-medium">Copy to month(s)</span>
+                                            <span className="text-sm font-medium">{t("st.copyToMonthS")}</span>
                                             <select
                                                 value={copyYear}
                                                 onChange={(event) => setCopyYear(event.target.value)}
@@ -1663,7 +1642,7 @@ export default function SalesTargetsPage() {
                                             </select>
                                         </div>
                                         <div className="grid grid-cols-4 gap-1.5">
-                                            {months.map((month) => {
+                                            {getMonths().map((month) => {
                                                 const on = copyMonths.has(month.value);
                                                 return (
                                                     <button
@@ -1685,18 +1664,18 @@ export default function SalesTargetsPage() {
                                             })}
                                         </div>
                                         <div className="mt-1.5 flex gap-3 text-xs">
-                                            <button type="button" onClick={() => setCopyMonths(new Set(months.map((month) => month.value)))} className="text-(--brand) hover:underline">
-                                                All months
+                                            <button type="button" onClick={() => setCopyMonths(new Set(getMonths().map((month) => month.value)))} className="text-(--brand) hover:underline">
+                                                {t("st.allMonths")}
                                             </button>
                                             <button type="button" onClick={() => setCopyMonths(new Set())} className="text-(--ink-soft) hover:underline">
-                                                Clear
+                                                {t("st.clear")}
                                             </button>
                                         </div>
                                     </div>
                                     <input
                                         value={copySearch}
                                         onChange={(event) => setCopySearch(event.target.value)}
-                                        placeholder="Search salespeople"
+                                        placeholder={t("st.searchSalespeople")}
                                         className="w-full rounded-xl border border-(--line) bg-white px-4 py-2 text-sm"
                                     />
                                     {(() => {
@@ -1723,10 +1702,10 @@ export default function SalesTargetsPage() {
                                                         }
                                                         className="h-4 w-4 rounded border-(--line)"
                                                     />
-                                                    All{query ? " (matching)" : ""} · {copySelected.size} selected
+                                                    {t("st.allSelected", { matching: query ? t("st.matching") : "", n: copySelected.size })}
                                                 </label>
                                                 <ul className="max-h-72 overflow-y-auto rounded-xl border border-(--line)">
-                                                    {visible.length === 0 ? <li className="px-3 py-3 text-sm text-(--ink-soft)">No salespeople found.</li> : null}
+                                                    {visible.length === 0 ? <li className="px-3 py-3 text-sm text-(--ink-soft)">{t("st.noSalespeopleFound")}</li> : null}
                                                     {visible.map((person) => (
                                                         <li key={person.id} className="border-b border-(--line)/60 last:border-b-0">
                                                             <label className="flex cursor-pointer items-center gap-3 px-3 py-2 text-sm hover:bg-(--chip)">
@@ -1752,7 +1731,7 @@ export default function SalesTargetsPage() {
                                                                     ).length;
                                                                     return clashes > 0 ? (
                                                                         <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
-                                                                            {clashes} month{clashes === 1 ? "" : "s"} replaced
+                                                                            {tn("st.monthsReplaced", clashes)}
                                                                         </span>
                                                                     ) : null;
                                                                 })()}
@@ -1772,7 +1751,7 @@ export default function SalesTargetsPage() {
                                         disabled={copying}
                                         className="rounded-xl border border-(--line) bg-white px-4 py-2.5 font-medium text-(--ink)"
                                     >
-                                        Cancel
+                                        {t("st.cancel")}
                                     </button>
                                     <button
                                         type="button"
@@ -1780,7 +1759,7 @@ export default function SalesTargetsPage() {
                                         disabled={copying || copySelected.size === 0 || copyMonths.size === 0}
                                         className="rounded-xl bg-(--brand) px-4 py-2.5 font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                                     >
-                                        {copying ? "Copying..." : `Copy to ${copySelected.size || ""} ${copySelected.size === 1 ? "salesperson" : "salespeople"}`}
+                                        {copying ? t("st.copying") : (copySelected.size > 0 ? tn("st.copyToN", copySelected.size) : t("st.copyToNone"))}
                                     </button>
                                 </div>
                             </div>
@@ -1794,12 +1773,8 @@ export default function SalesTargetsPage() {
                         >
                             <div className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-(--line) bg-(--card) shadow-[0_20px_40px_rgba(8,23,41,0.25)]">
                                 <div className="border-b border-(--line) p-5">
-                                    <h2 className="font-display text-2xl">
-                                        Set Monthly Targets · {months.find((m) => m.value === report.month)?.label} {report.year}
-                                    </h2>
-                                    <p className="mt-1 text-sm text-(--ink-soft)">
-                                        {report.salesperson.name} · {months.find((m) => m.value === report.month)?.label ?? report.month} {report.year}. The General target applies to all brands except the specifically configured ones.
-                                    </p>
+                                    <h2 className="font-display text-2xl">{t("rx.salestargetspagetsx1785", { p1: getMonths().find((m) => m.value === report.month)?.label ?? "", p2: report.year })}</h2>
+                                    <p className="mt-1 text-sm text-(--ink-soft)">{t("rx.salestargetspagetsx1788", { p1: report.salesperson.name, p2: getMonths().find((m) => m.value === report.month)?.label ?? report.month, p3: report.year })}</p>
                                 </div>
 
                                 <div className="grid min-h-0 flex-1 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_20rem]">
@@ -1816,7 +1791,7 @@ export default function SalesTargetsPage() {
                                     return (
                                         <div key={`target-entry-${index}`} className="grid gap-3 rounded-xl border border-(--line) bg-white p-4 md:grid-cols-[1.2fr_1fr_auto] md:items-end">
                                             <label className="block">
-                                                <span className="mb-2 block text-sm font-medium">Product Brand</span>
+                                                <span className="mb-2 block text-sm font-medium">{t("st.productBrand")}</span>
                                                 <Select2
                                                     value={entry.brandValue}
                                                     onChange={(next) => updateTargetRow(index, { brandValue: next })}
@@ -1825,7 +1800,7 @@ export default function SalesTargetsPage() {
                                                     options={[
                                                         {
                                                             value: GENERAL_BRAND_VALUE,
-                                                            label: "General",
+                                                            label: t("st.general"),
                                                             disabled: selectedValues.has(GENERAL_BRAND_VALUE),
                                                         },
                                                         ...brandOptions.map(({ brand, group }) => ({
@@ -1839,7 +1814,7 @@ export default function SalesTargetsPage() {
                                             </label>
 
                                             <label className="block">
-                                                <span className="mb-2 block text-sm font-medium">Sales Target</span>
+                                                <span className="mb-2 block text-sm font-medium">{t("st.salesTarget")}</span>
                                                 <input
                                                     type="text"
                                                     inputMode="decimal"
@@ -1849,7 +1824,7 @@ export default function SalesTargetsPage() {
                                                             targetAmount: sanitizeNumericInput(event.target.value),
                                                         })
                                                     }
-                                                    placeholder="Enter target amount"
+                                                    placeholder={t("st.enterTargetAmount")}
                                                     className="w-full rounded-xl border border-(--line) bg-white px-4 py-2.5"
                                                 />
                                             </label>
@@ -1860,8 +1835,8 @@ export default function SalesTargetsPage() {
                                                 disabled={targetEntries.length === 1}
                                                 className="inline-flex h-11 items-center justify-center rounded-xl border border-(--line) px-3 text-sm font-medium text-(--ink) disabled:cursor-not-allowed disabled:opacity-60"
                                             >
-                                                <Trash2 className="mr-2 h-4 w-4" aria-hidden="true" />
-                                                Remove
+                                                <Trash2 className="me-2 h-4 w-4" aria-hidden="true" />
+                                                {t("st.remove")}
                                             </button>
                                         </div>
                                     );
@@ -1873,31 +1848,31 @@ export default function SalesTargetsPage() {
                                             onClick={addTargetRow}
                                             className="inline-flex items-center rounded-xl border border-dashed border-(--brand) bg-white px-4 py-2.5 font-medium text-(--brand) hover:bg-(--chip)"
                                         >
-                                            <Plus className="mr-2 h-4 w-4" aria-hidden="true" />
-                                            Add More Target
+                                            <Plus className="me-2 h-4 w-4" aria-hidden="true" />
+                                            {t("st.addMoreTarget")}
                                         </button>
                                     </div>
 
                                 <div className="grid gap-4 sm:grid-cols-2">
                                 <label className="block">
-                                    <span className="mb-2 block text-sm font-medium">Volume target (pieces for the whole month)</span>
+                                    <span className="mb-2 block text-sm font-medium">{t("st.volumeTargetPiecesFor")}</span>
                                     <input
                                         type="text"
                                         inputMode="decimal"
                                         value={formatThousands(volumeTargetInput)}
                                         onChange={(event) => setVolumeTargetInput(sanitizeNumericInput(event.target.value))}
-                                        placeholder="e.g. 5,000 — leave empty for none"
+                                        placeholder={t("st.eG5000")}
                                         className="w-full rounded-xl border border-(--line) bg-white px-4 py-2.5"
                                     />
                                 </label>
                                 <label className="block">
-                                    <span className="mb-2 block text-sm font-medium">Cash target (% of the whole target)</span>
+                                    <span className="mb-2 block text-sm font-medium">{t("st.cashTargetOfThe")}</span>
                                     <input
                                         type="text"
                                         inputMode="decimal"
                                         value={cashPercentInput}
                                         onChange={(event) => setCashPercentInput(sanitizeNumericInput(event.target.value))}
-                                        placeholder="e.g. 40 — leave empty for none"
+                                        placeholder={t("st.eG40Leave")}
                                         className="w-full rounded-xl border border-(--line) bg-white px-4 py-2.5"
                                     />
                                 </label>
@@ -1907,9 +1882,7 @@ export default function SalesTargetsPage() {
                                 <aside className="border-t border-(--line) bg-(--chip)/40 p-5 lg:border-l lg:border-t-0">
                                     <div className="flex items-center gap-2">
                                         <History className="h-4 w-4 text-(--brand)" aria-hidden="true" />
-                                        <h3 className="text-sm font-semibold">
-                                            Previous month{prevMonth.month ? ` · ${months.find((m) => m.value === prevMonth.month)?.label} ${prevMonth.year}` : ""}
-                                        </h3>
+                                        <h3 className="text-sm font-semibold">{t("rx.salestargetspagetsx1898", { p1: prevMonth.month ? ` · ${getMonths().find((m) => m.value === prevMonth.month)?.label} ${prevMonth.year}` : "" })}</h3>
                                     </div>
                                     {prevMonth.status === "loading" ? (
                                         <div className="mt-4 space-y-3" aria-busy="true">
@@ -1924,7 +1897,7 @@ export default function SalesTargetsPage() {
                                     {prevMonth.status === "ready" && prevBreakdown ? (
                                         <div className="mt-4 space-y-4">
                                             <div className="rounded-xl border border-(--line) bg-white p-4">
-                                                <p className="text-xs text-(--ink-soft)">Invoiced · {prevBreakdown.invoiceCount} invoices</p>
+                                                <p className="text-xs text-(--ink-soft)">{t("st.invoicedCount", { count: prevBreakdown.invoiceCount })}</p>
                                                 <p className="mt-1 font-display text-2xl tabular-nums">{formatCurrency(prevBreakdown.sold, currencyCode)}</p>
                                                 {prevBreakdown.totalTarget > 0 ? (
                                                     <>
@@ -1935,29 +1908,29 @@ export default function SalesTargetsPage() {
                                                             />
                                                         </div>
                                                         <p className="mt-1.5 flex items-center justify-between text-xs text-(--ink-soft)">
-                                                            <span>Target {formatCurrency(prevBreakdown.totalTarget, currencyCode)}</span>
+                                                            <span>{t("st.targetValue", { value: formatCurrency(prevBreakdown.totalTarget, currencyCode) })}</span>
                                                             <span className="font-semibold text-(--ink)">{(prevBreakdown.percent ?? 0).toFixed(1)}%</span>
                                                         </p>
                                                     </>
                                                 ) : (
-                                                    <p className="mt-1.5 text-xs text-(--ink-soft)">No target was set.</p>
+                                                    <p className="mt-1.5 text-xs text-(--ink-soft)">{t("st.noTargetWasSet")}</p>
                                                 )}
                                             </div>
 
                                             {prevBreakdown.qtySold > 0 || prevBreakdown.qtyTarget > 0 || prevBreakdown.cashTarget > 0 ? (
                                                 <div className="grid grid-cols-2 gap-2 text-xs">
                                                     <div className="rounded-xl border border-(--line) bg-white p-3">
-                                                        <p className="text-(--ink-soft)">Volume</p>
-                                                        <p className="mt-0.5 text-sm font-semibold tabular-nums">{formatQty(prevBreakdown.qtySold)} pcs</p>
+                                                        <p className="text-(--ink-soft)">{t("st.volume")}</p>
+                                                        <p className="mt-0.5 text-sm font-semibold tabular-nums">{t("st.pcs", { count: formatQty(prevBreakdown.qtySold) })}</p>
                                                         {prevBreakdown.qtyTarget > 0 ? (
-                                                            <p className="text-(--ink-soft)">of {formatQty(prevBreakdown.qtyTarget)}</p>
+                                                            <p className="text-(--ink-soft)">{t("st.ofValue", { value: formatQty(prevBreakdown.qtyTarget) })}</p>
                                                         ) : null}
                                                     </div>
                                                     <div className="rounded-xl border border-(--line) bg-white p-3">
-                                                        <p className="text-(--ink-soft)">Cash</p>
+                                                        <p className="text-(--ink-soft)">{t("st.cash")}</p>
                                                         <p className="mt-0.5 text-sm font-semibold tabular-nums">{formatCurrency(prevBreakdown.cashCollected, currencyCode)}</p>
                                                         {prevBreakdown.cashTarget > 0 ? (
-                                                            <p className="text-(--ink-soft)">of {formatCurrency(prevBreakdown.cashTarget, currencyCode)}</p>
+                                                            <p className="text-(--ink-soft)">{t("rx.salestargetspagetsx1948", { p1: formatCurrency(prevBreakdown.cashTarget, currencyCode) })}</p>
                                                         ) : null}
                                                     </div>
                                                 </div>
@@ -1965,7 +1938,7 @@ export default function SalesTargetsPage() {
 
                                             {prevBreakdown.targetRows.length > 0 ? (
                                                 <div>
-                                                    <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-(--ink-soft)">Brand targets</p>
+                                                    <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-(--ink-soft)">{t("st.brandTargets")}</p>
                                                     <ul className="space-y-2.5">
                                                         {prevBreakdown.targetRows.map((row) => {
                                                             const pct = row.target > 0 ? (row.achieved / row.target) * 100 : 0;
@@ -1995,7 +1968,7 @@ export default function SalesTargetsPage() {
 
                                             {prevBreakdown.topBrands.length > 0 ? (
                                                 <div>
-                                                    <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-(--ink-soft)">Top brands sold</p>
+                                                    <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-(--ink-soft)">{t("st.topBrandsSold")}</p>
                                                     <ul className="space-y-1.5 text-xs">
                                                         {prevBreakdown.topBrands.map((brand) => (
                                                             <li key={brand.id} className="flex items-center justify-between gap-2">
@@ -2014,16 +1987,16 @@ export default function SalesTargetsPage() {
                                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-(--line) bg-(--chip)/40 p-4">
                                     <div className="text-sm">
                                         <p>
-                                            Total target: <span className="font-semibold tabular-nums">{formatCurrency(editorTotal, currencyCode)}</span>
+                                            {t("st.totalTarget")} <span className="font-semibold tabular-nums">{formatCurrency(editorTotal, currencyCode)}</span>
                                         </p>
                                         {editorQty > 0 ? (
                                             <p className="text-(--ink-soft)">
-                                                Volume target: <span className="font-semibold tabular-nums">{formatQty(editorQty)} pcs</span>
+                                                {t("st.volumeTarget")} <span className="font-semibold tabular-nums">{t("st.pcs", { count: formatQty(editorQty) })}</span>
                                             </p>
                                         ) : null}
                                         {editorCash > 0 ? (
                                             <p className="text-(--ink-soft)">
-                                                Cash target: <span className="font-semibold tabular-nums">{formatCurrency(editorCash, currencyCode)}</span>
+                                                {t("st.cashTarget")} <span className="font-semibold tabular-nums">{formatCurrency(editorCash, currencyCode)}</span>
                                             </p>
                                         ) : null}
                                         {error ? <p className="mt-1 text-red-600">{error}</p> : null}
@@ -2035,7 +2008,7 @@ export default function SalesTargetsPage() {
                                             disabled={savingTarget}
                                             className="rounded-xl border border-(--line) bg-white px-4 py-2.5 font-medium text-(--ink)"
                                         >
-                                            Cancel
+                                            {t("st.cancel")}
                                         </button>
                                         <button
                                             type="button"
@@ -2043,7 +2016,7 @@ export default function SalesTargetsPage() {
                                             disabled={savingTarget}
                                             className="rounded-xl bg-(--brand) px-4 py-2.5 font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                                         >
-                                            {savingTarget ? "Saving..." : "Save Targets"}
+                                            {savingTarget ? t("st.saving") : t("st.saveTargets")}
                                         </button>
                                     </div>
                                 </div>
@@ -2057,13 +2030,13 @@ export default function SalesTargetsPage() {
             {emailModalOpen ? (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
                     <div className="w-full max-w-lg rounded-2xl border border-(--line) bg-white p-5 shadow-[0_20px_40px_rgba(8,23,41,0.25)]">
-                        <h2 className="font-display text-2xl">Send Sales Target Email</h2>
+                        <h2 className="font-display text-2xl">{t("st.sendSalesTargetEmail")}</h2>
                         <p className="mt-1 text-sm text-(--ink-soft)">
-                            This sends the monthly targets and the performance against target as a responsive HTML email.
+                            {t("st.thisSendsTheMonthly")}
                         </p>
 
                         <label className="mt-4 block">
-                            <span className="mb-2 block text-sm font-medium">Receiver Email</span>
+                            <span className="mb-2 block text-sm font-medium">{t("st.receiverEmail")}</span>
                             <input
                                 type="email"
                                 value={recipientEmail}
@@ -2080,7 +2053,7 @@ export default function SalesTargetsPage() {
                                 disabled={sendingEmail}
                                 className="rounded-xl bg-(--brand) px-4 py-2.5 font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                             >
-                                {sendingEmail ? "Sending..." : "Send Email"}
+                                {sendingEmail ? t("st.sending") : t("st.sendEmail")}
                             </button>
                             <button
                                 type="button"
@@ -2088,7 +2061,7 @@ export default function SalesTargetsPage() {
                                 disabled={sendingEmail}
                                 className="rounded-xl border border-(--line) bg-white px-4 py-2.5 font-medium text-(--ink)"
                             >
-                                Cancel
+                                {t("st.cancel")}
                             </button>
                         </div>
                     </div>

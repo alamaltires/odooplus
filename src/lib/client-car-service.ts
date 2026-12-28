@@ -1,16 +1,17 @@
 import { getAuth } from "firebase/auth";
 import type { CarServiceConfig, JobCheck, JobOrder, JobOrderInput, JobPhoto, JobStatus } from "@/lib/car-service-types";
+import { tg } from "@/lib/i18n/provider";
 
 async function call<T>(path: string, method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" = "GET", body?: unknown): Promise<T> {
     const user = getAuth().currentUser;
-    if (!user) throw new Error("User not authenticated");
+    if (!user) throw new Error(tg("err.notAuthenticated"));
     const response = await fetch(path, {
         method,
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${await user.getIdToken()}` },
         body: body === undefined ? undefined : JSON.stringify(body),
     });
     const data = (await response.json()) as T & { error?: string };
-    if (!response.ok || data.error) throw new Error(data.error ?? "Request failed");
+    if (!response.ok || data.error) throw new Error(data.error ?? tg("err.requestFailed"));
     return data;
 }
 

@@ -11,7 +11,6 @@ import {
     EMIRATES,
     buildPlate,
     computeTotals,
-    formatMoney,
     isValidPhone,
     normalizePhone,
     type CarServiceConfig,
@@ -22,7 +21,9 @@ import {
     type JobTire,
     type StepKind,
 } from "@/lib/car-service-types";
-import { Field, PriceInput, QtyStepper, inputClass } from "@/components/car-service/ui";
+import { Field, PriceInput, QtyStepper, inputClass, useMoney } from "@/components/car-service/ui";
+import { useI18n } from "@/lib/i18n/provider";
+import type { MessageKey } from "@/lib/i18n/messages/en";
 
 const DRAFT_KEY = "car-service:draft:v1";
 const COMMON_MAKES = ["Toyota", "Nissan", "Honda", "Hyundai", "Kia", "Mitsubishi", "Mazda", "Ford", "Chevrolet", "Lexus", "Mercedes-Benz", "BMW", "Audi", "Land Rover", "Volkswagen", "Suzuki", "Isuzu", "Jeep", "GMC", "Porsche"];
@@ -90,6 +91,8 @@ type StockHit = { productId: number; name: string; brand: string; sku: string; a
 
 /** The job order steps: used to register a new job (no `order`) and to reopen a saved one for editing (`order`). */
 export function JobWizard({ order }: { order?: JobOrder }) {
+    const { t, formatNumber } = useI18n();
+    const money = useMoney();
     const router = useRouter();
     const editing = Boolean(order);
     const [photos, setPhotos] = useState<JobPhoto[]>([]);
@@ -124,7 +127,7 @@ export function JobWizard({ order }: { order?: JobOrder }) {
                 setDraft(base);
                 loaded.current = true;
             })
-            .catch((err) => !cancelled && setLoadError(err instanceof Error ? err.message : "Could not load Car Service."));
+            .catch((err) => !cancelled && setLoadError(err instanceof Error ? err.message : t("cs.w.loadFailed")));
         return () => {
             cancelled = true;
         };
@@ -154,23 +157,23 @@ export function JobWizard({ order }: { order?: JobOrder }) {
     function validate(kind: StepKind, mandatory: boolean): string | null {
         switch (kind) {
             case "company":
-                return draft.shopId ? null : "Choose the branch.";
+                return draft.shopId ? null : t("cs.w.chooseBranch");
             case "customer":
-                if (!draft.name.trim()) return "Enter the customer name.";
-                if (!isValidPhone(draft.phone)) return "Enter a valid WhatsApp number, like 05x xxx xxxx.";
+                if (!draft.name.trim()) return t("cs.w.enterName");
+                if (!isValidPhone(draft.phone)) return t("cs.w.validPhone");
                 return null;
             case "vehicle":
-                return draft.plateNumber.trim() ? null : "Enter the plate number.";
+                return draft.plateNumber.trim() ? null : t("cs.w.enterPlate");
             case "photos":
-                return mandatory && !editing && photos.length === 0 ? "Take at least one photo of the car." : null;
+                return mandatory && !editing && photos.length === 0 ? t("cs.w.photoRequired") : null;
             case "services":
-                return mandatory && draft.services.length === 0 ? "Pick at least one service." : null;
+                return mandatory && draft.services.length === 0 ? t("cs.w.serviceRequired") : null;
             case "tires":
-                return mandatory && draft.tires.length === 0 ? "Add at least one tire." : null;
+                return mandatory && draft.tires.length === 0 ? t("cs.w.tireRequired") : null;
             case "inspection":
-                return mandatory && draft.checks.some((check) => !check.result) ? "Answer every inspection line." : null;
+                return mandatory && draft.checks.some((check) => !check.result) ? t("cs.w.answerAll") : null;
             case "notes":
-                return mandatory && !draft.notes.trim() ? "Write a note." : null;
+                return mandatory && !draft.notes.trim() ? t("cs.w.noteRequired") : null;
         }
     }
 
@@ -193,9 +196,9 @@ export function JobWizard({ order }: { order?: JobOrder }) {
     async function save() {
         if (!config) return;
         // Customer and vehicle are always required, whatever the steps are set to.
-        const problem = validate("customer", true) ?? validate("vehicle", true) ?? (draft.shopId || config.shops.length === 1 ? null : "Choose the branch.");
+        const problem = validate("customer", true) ?? validate("vehicle", true) ?? (draft.shopId || config.shops.length === 1 ? null : t("cs.w.chooseBranch"));
         if (problem) return setError(problem);
-        if (draft.services.length === 0 && draft.tires.length === 0) return setError("Add at least one service or tire.");
+        if (draft.services.length === 0 && draft.tires.length === 0) return setError(t("cs.w.addOne"));
         setSaving(true);
         setError(null);
         try {
@@ -232,7 +235,7 @@ export function JobWizard({ order }: { order?: JobOrder }) {
             // The job order is saved either way, so go on to it; a failed photo is reported there.
             router.replace(`/car-service/orders/${saved.id}${failedPhotos ? `?photoErrors=${failedPhotos}` : ""}`);
         } catch (err) {
-            setError(err instanceof Error ? err.message : "Could not save the job order.");
+            setError(err instanceof Error ? err.message : t("cs.w.saveFailed"));
             setSaving(false);
         }
     }
@@ -246,19 +249,19 @@ export function JobWizard({ order }: { order?: JobOrder }) {
     }
 
     if (loadError) return <p className="text-sm text-red-600">{loadError}</p>;
-    if (!config) return <p className="text-sm text-(--ink-soft)">Loading...</p>;
+    if (!config) return <p className="text-sm text-(--ink-soft)">{t("common.loading")}</p>;
 
     const vatPercent = config.vatPercent;
     const totals = computeTotals(draft.services, draft.tires, vatPercent);
-    const title = isReview ? (editing ? `Review ${order?.number}` : "Review") : current?.label ?? "";
+    const title = isReview ? (editing ? t("cs.w.reviewOrder", { number: order?.number ?? "" }) : t("cs.w.review")) : current?.label ?? "";
 
     return (
         <section className="mx-auto max-w-2xl pb-28">
             <div className="flex items-center justify-between">
                 <Link href={order ? `/car-service/orders/${order.id}` : "/car-service"} className="inline-flex items-center gap-1 text-sm text-(--ink-soft)">
-                    <ArrowLeft className="h-4 w-4" aria-hidden="true" /> {order ? "Cancel changes" : "Car Service"}
+                    <ArrowLeft className="h-4 w-4 rtl:rotate-180" aria-hidden="true" /> {order ? t("cs.w.cancelChanges") : t("cs.app")}
                 </Link>
-                {editing ? null : <button type="button" onClick={startOver} className="text-sm text-(--ink-soft) underline">Start over</button>}
+                {editing ? null : <button type="button" onClick={startOver} className="text-sm text-(--ink-soft) underline">{t("cs.w.startOver")}</button>}
             </div>
 
             <div className="mt-3">
@@ -267,7 +270,7 @@ export function JobWizard({ order }: { order?: JobOrder }) {
                         <span key={index} className={`h-1.5 flex-1 rounded-full ${index <= stepIndex ? "bg-(--brand)" : "bg-(--chip)"}`} />
                     ))}
                 </div>
-                <p className="mt-2 text-xs text-(--ink-soft)">Step {stepIndex + 1} of {total}{current && !current.mandatory ? " · optional" : ""}</p>
+                <p className="mt-2 text-xs text-(--ink-soft)">{t("cs.w.step", { current: formatNumber(stepIndex + 1), total: formatNumber(total) })}{current && !current.mandatory ? t("cs.w.optional") : ""}</p>
                 <h1 className="font-display text-3xl">{title}</h1>
             </div>
 
@@ -279,7 +282,7 @@ export function JobWizard({ order }: { order?: JobOrder }) {
                                 key={shop.id}
                                 type="button"
                                 onClick={() => set("shopId", shop.id)}
-                                className={`flex min-h-20 items-center justify-between rounded-2xl border-2 p-5 text-left text-lg font-semibold ${draft.shopId === shop.id ? "border-(--brand) bg-(--brand-soft)" : "border-(--line) bg-white"}`}
+                                className={`flex min-h-20 items-center justify-between rounded-2xl border-2 p-5 text-start text-lg font-semibold ${draft.shopId === shop.id ? "border-(--brand) bg-(--brand-soft)" : "border-(--line) bg-white"}`}
                             >
                                 {shop.name}
                                 {draft.shopId === shop.id ? <Check className="h-6 w-6 text-(--brand)" aria-hidden="true" /> : null}
@@ -296,14 +299,14 @@ export function JobWizard({ order }: { order?: JobOrder }) {
                 {current?.id === "inspection" ? <InspectionStep draft={draft} set={set} /> : null}
                 {current?.id === "notes" ? (
                     <>
-                        <Field label="Notes for this job">
+                        <Field label={t("cs.w.notes")}>
                             <textarea value={draft.notes} onChange={(event) => set("notes", event.target.value)} rows={5} className="w-full rounded-xl border border-(--line) bg-white p-4 text-base outline-none focus:border-(--brand)" />
                         </Field>
                         <div className="grid gap-4 sm:grid-cols-2">
-                            <Field label="Next service date" hint="Used for the reminder message later.">
+                            <Field label={t("cs.w.nextDate")} hint={t("cs.w.nextDateHint")}>
                                 <input type="date" value={draft.nextServiceDate} onChange={(event) => set("nextServiceDate", event.target.value)} className={inputClass} />
                             </Field>
-                            <Field label="Or at odometer (km)">
+                            <Field label={t("cs.w.nextKm")}>
                                 <input type="number" inputMode="numeric" value={draft.nextServiceKm} onChange={(event) => set("nextServiceKm", event.target.value)} className={inputClass} />
                             </Field>
                         </div>
@@ -318,26 +321,26 @@ export function JobWizard({ order }: { order?: JobOrder }) {
                             <p className="mt-1">{draft.name} · +{normalizePhone(draft.phone)}</p>
                         </div>
                         <div className="rounded-2xl border border-(--line) bg-(--card) p-4">
-                            {draft.services.length + draft.tires.length === 0 ? <p className="text-sm text-red-600">No services or tires yet. Go back and add some.</p> : null}
+                            {draft.services.length + draft.tires.length === 0 ? <p className="text-sm text-red-600">{t("cs.w.noLines")}</p> : null}
                             <ul className="divide-y divide-(--line) text-sm">
                                 {draft.services.map((line) => (
-                                    <li key={line.serviceId} className="flex justify-between gap-3 py-2"><span>{line.qty} × {line.label}</span><span className="tabular-nums">{formatMoney(line.qty * line.price)}</span></li>
+                                    <li key={line.serviceId} className="flex justify-between gap-3 py-2"><span>{line.qty} × {line.label}</span><span className="tabular-nums">{money(line.qty * line.price)}</span></li>
                                 ))}
                                 {draft.tires.map((line) => (
-                                    <li key={line.productId} className="flex justify-between gap-3 py-2"><span>{line.qty} × {line.name}</span><span className="tabular-nums">{formatMoney(line.qty * line.price)}</span></li>
+                                    <li key={line.productId} className="flex justify-between gap-3 py-2"><span>{line.qty} × {line.name}</span><span className="tabular-nums">{money(line.qty * line.price)}</span></li>
                                 ))}
                             </ul>
                             <dl className="mt-3 space-y-1 border-t border-(--line) pt-3 text-sm">
-                                <div className="flex justify-between"><dt>Subtotal</dt><dd className="tabular-nums">AED {formatMoney(totals.subtotal)}</dd></div>
-                                <div className="flex justify-between"><dt>VAT {vatPercent}%</dt><dd className="tabular-nums">AED {formatMoney(totals.vat)}</dd></div>
-                                <div className="flex justify-between text-lg font-bold"><dt>Total</dt><dd className="tabular-nums">AED {formatMoney(totals.total)}</dd></div>
+                                <div className="flex justify-between"><dt>{t("cs.w.subtotal")}</dt><dd className="tabular-nums">{t("cs.aed")} {money(totals.subtotal)}</dd></div>
+                                <div className="flex justify-between"><dt>{t("cs.w.vat", { percent: formatNumber(vatPercent) })}</dt><dd className="tabular-nums">{t("cs.aed")} {money(totals.vat)}</dd></div>
+                                <div className="flex justify-between text-lg font-bold"><dt>{t("cs.w.total")}</dt><dd className="tabular-nums">{t("cs.aed")} {money(totals.total)}</dd></div>
                             </dl>
                         </div>
                         {[...draft.services, ...draft.tires].some((line) => line.price <= 0) ? (
-                            <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">No price on: {[...draft.services.map((line) => line.label), ...draft.tires.map((line) => line.name)].filter((_, index) => [...draft.services, ...draft.tires][index].price <= 0).join(", ")}. Go back to set it.</p>
+                            <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{t("cs.w.noPriceOn", { items: [...draft.services.map((line) => line.label), ...draft.tires.map((line) => line.name)].filter((_, index) => [...draft.services, ...draft.tires][index].price <= 0).join(t("cs.list.sep")) })}</p>
                         ) : null}
                         {draft.checks.some((check) => check.result === "attention") ? (
-                            <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Needs attention: {draft.checks.filter((check) => check.result === "attention").map((check) => check.label).join(", ")}</p>
+                            <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{t("cs.w.needsAttention", { items: draft.checks.filter((check) => check.result === "attention").map((check) => check.label).join(t("cs.list.sep")) })}</p>
                         ) : null}
                     </div>
                 ) : null}
@@ -349,17 +352,17 @@ export function JobWizard({ order }: { order?: JobOrder }) {
                 <div className="mx-auto flex max-w-2xl gap-3">
                     {stepIndex > 0 ? (
                         <button type="button" onClick={back} className="flex h-14 w-28 items-center justify-center gap-1 rounded-2xl border border-(--line) bg-white text-base font-semibold">
-                            <ArrowLeft className="h-5 w-5" aria-hidden="true" /> Back
+                            <ArrowLeft className="h-5 w-5 rtl:rotate-180" aria-hidden="true" /> {t("cs.w.back")}
                         </button>
                     ) : null}
                     {isReview ? (
                         <button type="button" onClick={() => void save()} disabled={saving} className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-(--brand) text-base font-semibold text-white disabled:opacity-60">
                             {saving ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> : <Check className="h-5 w-5" aria-hidden="true" />}
-                            {saving ? "Saving..." : editing ? "Save changes" : "Save job order"}
+                            {saving ? t("cs.w.saving") : editing ? t("cs.w.saveChanges") : t("cs.w.saveOrder")}
                         </button>
                     ) : (
                         <button type="button" onClick={next} className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-(--brand) text-base font-semibold text-white">
-                            {current && !current.mandatory && !stepHasData(current.id, draft) ? "Skip" : "Next"} <ArrowRight className="h-5 w-5" aria-hidden="true" />
+                            {current && !current.mandatory && !stepHasData(current.id, draft) ? t("cs.w.skip") : t("cs.w.next")} <ArrowRight className="h-5 w-5 rtl:rotate-180" aria-hidden="true" />
                         </button>
                     )}
                 </div>
@@ -384,6 +387,7 @@ type StepProps = {
 };
 
 function CustomerStep({ draft, set, setDraft }: StepProps & { setDraft: React.Dispatch<React.SetStateAction<Draft>> }) {
+    const { t } = useI18n();
     const [match, setMatch] = useState<Awaited<ReturnType<typeof lookupPreviousJob>>["match"]>(null);
     const lastLookup = useRef("");
 
@@ -411,17 +415,17 @@ function CustomerStep({ draft, set, setDraft }: StepProps & { setDraft: React.Di
 
     return (
         <>
-            <Field label="WhatsApp number" hint="The job card is sent here, and it is used for offers later.">
+            <Field label={t("cs.w.whatsapp")} hint={t("cs.w.whatsappHint")}>
                 <input type="tel" inputMode="tel" autoComplete="off" value={draft.phone} onChange={(event) => set("phone", event.target.value)} onBlur={lookup} placeholder="05x xxx xxxx" className={inputClass} />
             </Field>
             {match ? (
-                <button type="button" onClick={useMatch} className="w-full rounded-2xl border-2 border-emerald-500 bg-emerald-50 p-4 text-left">
-                    <p className="text-sm font-semibold text-emerald-900">Returning customer</p>
+                <button type="button" onClick={useMatch} className="w-full rounded-2xl border-2 border-emerald-500 bg-emerald-50 p-4 text-start">
+                    <p className="text-sm font-semibold text-emerald-900">{t("cs.w.returning")}</p>
                     <p className="text-base">{match.customer.name} · {match.vehicle.plate} · {[match.vehicle.make, match.vehicle.model].filter(Boolean).join(" ")}</p>
-                    <p className="mt-1 text-sm font-medium text-emerald-800">Tap to use these details</p>
+                    <p className="mt-1 text-sm font-medium text-emerald-800">{t("cs.w.tapToUse")}</p>
                 </button>
             ) : null}
-            <Field label="Customer name">
+            <Field label={t("cs.w.customerName")}>
                 <input value={draft.name} onChange={(event) => set("name", event.target.value)} autoComplete="off" className={inputClass} />
             </Field>
         </>
@@ -429,6 +433,7 @@ function CustomerStep({ draft, set, setDraft }: StepProps & { setDraft: React.Di
 }
 
 function VehicleStep({ draft, set, setDraft }: StepProps & { setDraft: React.Dispatch<React.SetStateAction<Draft>> }) {
+    const { t } = useI18n();
     const [match, setMatch] = useState<Awaited<ReturnType<typeof lookupPreviousJob>>["match"]>(null);
     const lastLookup = useRef("");
 
@@ -454,41 +459,41 @@ function VehicleStep({ draft, set, setDraft }: StepProps & { setDraft: React.Dis
 
     return (
         <>
-            <Field label="Emirate">
+            <Field label={t("cs.w.emirate")}>
                 <div className="flex flex-wrap gap-2">
                     {EMIRATES.map((emirate) => (
                         <button key={emirate} type="button" onClick={() => set("emirate", emirate)} className={`h-12 rounded-xl border px-4 text-sm font-medium ${draft.emirate === emirate ? "border-(--brand) bg-(--brand-soft)" : "border-(--line) bg-white"}`}>
-                            {emirate}
+                            {t(`cs.emirate.${emirate}` as MessageKey)}
                         </button>
                     ))}
                 </div>
             </Field>
             <div className="grid grid-cols-3 gap-3">
-                <Field label="Code">
+                <Field label={t("cs.w.code")}>
                     <input value={draft.plateCode} onChange={(event) => set("plateCode", event.target.value.toUpperCase().slice(0, 3))} onBlur={lookup} autoCapitalize="characters" placeholder="A" className={`${inputClass} text-center uppercase`} />
                 </Field>
                 <div className="col-span-2">
-                    <Field label="Plate number">
+                    <Field label={t("cs.w.plateNumber")}>
                         <input value={draft.plateNumber} onChange={(event) => set("plateNumber", event.target.value.replace(/[^\dA-Za-z]/g, "").slice(0, 8))} onBlur={lookup} inputMode="text" placeholder="12345" className={`${inputClass} text-center text-xl font-bold`} />
                     </Field>
                 </div>
             </div>
             {match ? (
-                <button type="button" onClick={useMatch} className="w-full rounded-2xl border-2 border-emerald-500 bg-emerald-50 p-4 text-left">
-                    <p className="text-sm font-semibold text-emerald-900">We have seen this car before</p>
+                <button type="button" onClick={useMatch} className="w-full rounded-2xl border-2 border-emerald-500 bg-emerald-50 p-4 text-start">
+                    <p className="text-sm font-semibold text-emerald-900">{t("cs.w.seenBefore")}</p>
                     <p className="text-base">{[match.vehicle.make, match.vehicle.model, match.vehicle.year].filter(Boolean).join(" ")} · {match.customer.name}</p>
-                    <p className="mt-1 text-sm font-medium text-emerald-800">Tap to use these details</p>
+                    <p className="mt-1 text-sm font-medium text-emerald-800">{t("cs.w.tapToUse")}</p>
                 </button>
             ) : null}
-            <Field label="Make">
+            <Field label={t("cs.w.make")}>
                 <input list="car-makes" value={draft.make} onChange={(event) => set("make", event.target.value)} className={inputClass} />
                 <datalist id="car-makes">{COMMON_MAKES.map((make) => <option key={make} value={make} />)}</datalist>
             </Field>
             <div className="grid grid-cols-2 gap-3">
-                <Field label="Model"><input value={draft.model} onChange={(event) => set("model", event.target.value)} className={inputClass} /></Field>
-                <Field label="Year"><input inputMode="numeric" value={draft.year} onChange={(event) => set("year", event.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="2022" className={inputClass} /></Field>
+                <Field label={t("cs.w.model")}><input value={draft.model} onChange={(event) => set("model", event.target.value)} className={inputClass} /></Field>
+                <Field label={t("cs.w.year")}><input inputMode="numeric" value={draft.year} onChange={(event) => set("year", event.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="2022" className={inputClass} /></Field>
             </div>
-            <Field label="Odometer (km)">
+            <Field label={t("cs.w.odometer")}>
                 <input type="number" inputMode="numeric" value={draft.odometer} onChange={(event) => set("odometer", event.target.value)} className={inputClass} />
             </Field>
         </>
@@ -496,6 +501,8 @@ function VehicleStep({ draft, set, setDraft }: StepProps & { setDraft: React.Dis
 }
 
 function ServicesStep({ config, draft, set }: StepProps & { config: CarServiceConfig }) {
+    const { t } = useI18n();
+    const money = useMoney();
     const active = config.services.filter((service) => service.active);
     const selected = (id: string) => draft.services.find((line) => line.serviceId === id);
 
@@ -507,14 +514,14 @@ function ServicesStep({ config, draft, set }: StepProps & { config: CarServiceCo
 
     const update = (id: string, patch: Partial<JobService>) => set("services", draft.services.map((line) => (line.serviceId === id ? { ...line, ...patch } : line)));
 
-    if (active.length === 0) return <p className="text-sm text-(--ink-soft)">No services yet. Add them in Config.</p>;
+    if (active.length === 0) return <p className="text-sm text-(--ink-soft)">{t("cs.w.noServices")}</p>;
     return (
         <>
             <div className="grid grid-cols-2 gap-3">
                 {active.map((service) => (
-                    <button key={service.id} type="button" onClick={() => toggle(service.id)} className={`flex min-h-20 flex-col items-start justify-between rounded-2xl border-2 p-3 text-left ${selected(service.id) ? "border-(--brand) bg-(--brand-soft)" : "border-(--line) bg-white"}`}>
+                    <button key={service.id} type="button" onClick={() => toggle(service.id)} className={`flex min-h-20 flex-col items-start justify-between rounded-2xl border-2 p-3 text-start ${selected(service.id) ? "border-(--brand) bg-(--brand-soft)" : "border-(--line) bg-white"}`}>
                         <span className="text-base font-semibold leading-tight">{service.label}</span>
-                        <span className={`text-xs ${service.price > 0 ? "text-(--ink-soft)" : "text-amber-700"}`}>{service.price > 0 ? `AED ${formatMoney(service.price)}` : "no price: enter it below"}</span>
+                        <span className={`text-xs ${service.price > 0 ? "text-(--ink-soft)" : "text-amber-700"}`}>{service.price > 0 ? `${t("cs.aed")} ${money(service.price)}` : t("cs.w.noPriceEnter")}</span>
                     </button>
                 ))}
             </div>
@@ -534,6 +541,8 @@ function ServicesStep({ config, draft, set }: StepProps & { config: CarServiceCo
 }
 
 function TiresStep({ draft, set, companyId }: StepProps & { companyId: number | null }) {
+    const { t, formatNumber } = useI18n();
+    const money = useMoney();
     const [query, setQuery] = useState("");
     const [hits, setHits] = useState<StockHit[]>([]);
     const [searching, setSearching] = useState(false);
@@ -576,7 +585,7 @@ function TiresStep({ draft, set, companyId }: StepProps & { companyId: number | 
                     setHits(found);
                 })
                 .catch((err) => {
-                    if (!controller.signal.aborted) setSearchError(err instanceof Error ? err.message : "Search failed.");
+                    if (!controller.signal.aborted) setSearchError(err instanceof Error ? err.message : t("cs.w.searchFailed"));
                 })
                 .finally(() => !controller.signal.aborted && setSearching(false));
         }, 350);
@@ -584,7 +593,7 @@ function TiresStep({ draft, set, companyId }: StepProps & { companyId: number | 
             controller.abort();
             window.clearTimeout(timer);
         };
-    }, [query, companyId]);
+    }, [query, companyId, t]);
 
     function add(hit: StockHit) {
         if (draft.tires.some((line) => line.productId === hit.productId)) return;
@@ -598,29 +607,29 @@ function TiresStep({ draft, set, companyId }: StepProps & { companyId: number | 
     return (
         <>
             <div className="relative">
-                <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-(--ink-soft)" aria-hidden="true" />
-                <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search size or brand, e.g. 215/55R17" className={`${inputClass} pl-12`} />
-                {searching ? <Loader2 className="absolute right-4 top-1/2 h-5 w-5 -translate-y-1/2 animate-spin text-(--ink-soft)" aria-hidden="true" /> : null}
+                <Search className="pointer-events-none absolute start-4 top-1/2 h-5 w-5 -translate-y-1/2 text-(--ink-soft)" aria-hidden="true" />
+                <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("cs.w.searchTires")} className={`${inputClass} ps-12`} />
+                {searching ? <Loader2 className="absolute end-4 top-1/2 h-5 w-5 -translate-y-1/2 animate-spin text-(--ink-soft)" aria-hidden="true" /> : null}
             </div>
             {searchError ? <p className="text-sm text-red-600">{searchError}</p> : null}
-            {hits.length > 0 && pricelistName === "" ? <p className="text-sm text-amber-700">No Retail pricelist was found for the company. Choose one in Config, or type the prices.</p> : null}
-            {hits.length > 0 && pricelistName ? <p className="text-xs text-(--ink-soft)">Prices from {pricelistName}.</p> : null}
+            {hits.length > 0 && pricelistName === "" ? <p className="text-sm text-amber-700">{t("cs.w.noRetail")}</p> : null}
+            {hits.length > 0 && pricelistName ? <p className="text-xs text-(--ink-soft)">{t("cs.w.pricesFrom", { name: pricelistName })}</p> : null}
             {hits.length > 0 ? (
                 <ul className="overflow-hidden rounded-2xl border border-(--line) bg-white">
                     {hits.map((hit) => (
                         <li key={hit.productId}>
-                            <button type="button" onClick={() => add(hit)} className="flex w-full items-center justify-between gap-3 border-b border-(--line) px-4 py-3 text-left last:border-b-0 active:bg-(--chip)">
+                            <button type="button" onClick={() => add(hit)} className="flex w-full items-center justify-between gap-3 border-b border-(--line) px-4 py-3 text-start last:border-b-0 active:bg-(--chip)">
                                 <span className="min-w-0">
                                     <span className="block text-sm font-semibold leading-snug">{hit.name}</span>
-                                    <span className="text-xs text-(--ink-soft)">{hit.brand} · {hit.available} in stock</span>
+                                    <span className="text-xs text-(--ink-soft)">{hit.brand} · {t("cs.w.inStock", { count: formatNumber(hit.available) })}</span>
                                 </span>
-                                <span className={`shrink-0 text-sm font-semibold tabular-nums ${hit.priced ? "" : "text-amber-700"}`}>{hit.priced ? `AED ${formatMoney(hit.price)}` : "no retail price"}</span>
+                                <span className={`shrink-0 text-sm font-semibold tabular-nums ${hit.priced ? "" : "text-amber-700"}`}>{hit.priced ? `${t("cs.aed")} ${money(hit.price)}` : t("cs.w.noRetailPrice")}</span>
                             </button>
                         </li>
                     ))}
                 </ul>
             ) : query.trim().length >= 3 && !searching ? (
-                <p className="text-sm text-(--ink-soft)">No products found. Only products from your Odoo can be used.</p>
+                <p className="text-sm text-(--ink-soft)">{t("cs.w.noProducts")}</p>
             ) : null}
 
             {draft.tires.length > 0 ? (
@@ -629,7 +638,7 @@ function TiresStep({ draft, set, companyId }: StepProps & { companyId: number | 
                         <div key={line.productId} className="space-y-2 border-b border-(--line) pb-3 last:border-b-0 last:pb-0">
                             <div className="flex items-start justify-between gap-2">
                                 <span className="text-sm font-semibold leading-snug">{line.name}</span>
-                                <button type="button" aria-label="Remove" onClick={() => set("tires", draft.tires.filter((item) => item.productId !== line.productId))} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-red-600 active:bg-red-50">
+                                <button type="button" aria-label={t("cs.remove")} onClick={() => set("tires", draft.tires.filter((item) => item.productId !== line.productId))} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-red-600 active:bg-red-50">
                                     <Trash2 className="h-5 w-5" aria-hidden="true" />
                                 </button>
                             </div>
@@ -646,19 +655,20 @@ function TiresStep({ draft, set, companyId }: StepProps & { companyId: number | 
 }
 
 function InspectionStep({ draft, set }: StepProps) {
+    const { t } = useI18n();
     const update = (id: string, result: JobCheck["result"]) => set("checks", draft.checks.map((check) => (check.id === id ? { ...check, result } : check)));
-    if (draft.checks.length === 0) return <p className="text-sm text-(--ink-soft)">No inspection items. Add them in Config.</p>;
+    if (draft.checks.length === 0) return <p className="text-sm text-(--ink-soft)">{t("cs.w.noChecks")}</p>;
 
-    const options: Array<{ value: JobCheck["result"]; label: string; style: string }> = [
-        { value: "ok", label: "OK", style: "border-emerald-500 bg-emerald-50 text-emerald-900" },
-        { value: "attention", label: "Attention", style: "border-amber-500 bg-amber-50 text-amber-900" },
-        { value: "na", label: "N/A", style: "border-neutral-400 bg-neutral-100" },
+    const options: Array<{ value: JobCheck["result"]; label: MessageKey; style: string }> = [
+        { value: "ok", label: "cs.result.ok", style: "border-emerald-500 bg-emerald-50 text-emerald-900" },
+        { value: "attention", label: "cs.result.attention", style: "border-amber-500 bg-amber-50 text-amber-900" },
+        { value: "na", label: "cs.result.na", style: "border-neutral-400 bg-neutral-100" },
     ];
 
     return (
         <>
             <button type="button" onClick={() => set("checks", draft.checks.map((check) => ({ ...check, result: check.result || "ok" })))} className="h-12 w-full rounded-xl border border-emerald-500 bg-emerald-50 text-sm font-semibold text-emerald-900">
-                Mark everything unanswered as OK
+                {t("cs.w.markAllOk")}
             </button>
             {draft.checks.map((check) => (
                 <div key={check.id} className="rounded-2xl border border-(--line) bg-(--card) p-3">
@@ -666,7 +676,7 @@ function InspectionStep({ draft, set }: StepProps) {
                     <div className="grid grid-cols-3 gap-2">
                         {options.map((option) => (
                             <button key={option.value} type="button" onClick={() => update(check.id, option.value)} className={`h-12 rounded-xl border-2 text-sm font-semibold ${check.result === option.value ? option.style : "border-(--line) bg-white"}`}>
-                                {option.label}
+                                {t(option.label)}
                             </button>
                         ))}
                     </div>

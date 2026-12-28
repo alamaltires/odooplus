@@ -5,6 +5,9 @@ import { getAuth } from "firebase/auth";
 import { Download, History, Loader2, Search } from "lucide-react";
 import { Select2, type Select2Option } from "@/components/select2";
 import { writeWorkbook } from "@/lib/client-activity";
+import { useI18n } from "@/lib/i18n/provider";
+import type { MessageKey } from "@/lib/i18n/messages/en";
+import { fmtDate } from "@/lib/i18n/format";
 
 type ActivityRow = {
     id: string;
@@ -20,14 +23,14 @@ type ActivityRow = {
     userAgent: string;
 };
 
-const CATEGORY_OPTIONS: Select2Option[] = [
-    { value: "", label: "All activity" },
-    { value: "account", label: "Sign-in / sign-out" },
-    { value: "navigation", label: "Apps opened" },
-    { value: "report", label: "Reports run" },
-    { value: "write", label: "Changes & sends" },
-    { value: "export", label: "Excel exports" },
-    { value: "settings", label: "Settings & users" },
+const CATEGORY_OPTIONS: Array<{ value: string; label: MessageKey }> = [
+    { value: "", label: "actlog.cat.all" },
+    { value: "account", label: "actlog.cat.account" },
+    { value: "navigation", label: "actlog.cat.navigation" },
+    { value: "report", label: "actlog.cat.report" },
+    { value: "write", label: "actlog.cat.write" },
+    { value: "export", label: "actlog.cat.export" },
+    { value: "settings", label: "actlog.cat.settings" },
 ];
 
 const CATEGORY_STYLE: Record<string, string> = {
@@ -53,15 +56,16 @@ function daysAgoISO(days: number) {
 }
 
 const RANGES = [
-    { label: "Today", days: 0 },
-    { label: "Yesterday", days: 1, single: true },
-    { label: "7 days", days: 7 },
-    { label: "30 days", days: 30 },
-    { label: "60 days", days: 60 },
+    { label: "actlog.r.today" as MessageKey, days: 0 },
+    { label: "actlog.r.yesterday" as MessageKey, days: 1, single: true },
+    { label: "actlog.r.d7" as MessageKey, days: 7 },
+    { label: "actlog.r.d30" as MessageKey, days: 30 },
+    { label: "actlog.r.d60" as MessageKey, days: 60 },
 ];
 
 /** Admin-only audit trail of what users did in the app. Entries older than the retention are removed automatically. */
 export function ActivityLogSection({ users }: { users: Array<{ id: string; email: string }> }) {
+    const { t, tn } = useI18n();
     const [rows, setRows] = useState<ActivityRow[]>([]);
     const [nextBefore, setNextBefore] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
@@ -92,18 +96,18 @@ export function ActivityLogSection({ users }: { users: Array<{ id: string; email
                 if (search.trim()) params.set("search", search.trim());
                 const response = await fetch(`/api/activity?${params}`, { headers: { Authorization: `Bearer ${token}` } });
                 const data = (await response.json()) as { rows?: ActivityRow[]; nextBefore?: string | null; retentionDays?: number; error?: string };
-                if (!response.ok || data.error) throw new Error(data.error ?? "Failed to load the activity log.");
+                if (!response.ok || data.error) throw new Error(data.error ?? t("actlog.failedToLoadThe"));
                 if (seq !== requestSeq.current) return;
                 setRows((current) => (before ? [...current, ...(data.rows ?? [])] : (data.rows ?? [])));
                 setNextBefore(data.nextBefore ?? null);
                 if (data.retentionDays) setRetentionDays(data.retentionDays);
             } catch (loadError) {
-                if (seq === requestSeq.current) setError(loadError instanceof Error ? loadError.message : "Failed to load the activity log.");
+                if (seq === requestSeq.current) setError(loadError instanceof Error ? loadError.message : t("actlog.failedToLoadThe"));
             } finally {
                 if (seq === requestSeq.current) setLoading(false);
             }
         },
-        [from, to, userId, category, search]
+        [from, to, userId, category, search, t]
     );
 
     // Reload when a filter changes (typing in search waits a moment).
@@ -116,7 +120,7 @@ export function ActivityLogSection({ users }: { users: Array<{ id: string; email
         const XLSX = await import("xlsx");
         const sheet = XLSX.utils.json_to_sheet(
             rows.map((row) => ({
-                Time: new Date(row.createdAt).toLocaleString("en-GB"),
+                Time: fmtDate(new Date(row.createdAt), { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }),
                 User: row.email,
                 Role: row.role,
                 Type: row.category,
@@ -131,7 +135,7 @@ export function ActivityLogSection({ users }: { users: Array<{ id: string; email
         writeWorkbook(XLSX, workbook, `activity-log-${todayISO()}.xlsx`);
     }
 
-    const userOptions: Select2Option[] = [{ value: "", label: "All users" }, ...users.map((user) => ({ value: user.id, label: user.email }))];
+    const userOptions: Select2Option[] = [{ value: "", label: t("actlog.allUsers") }, ...users.map((user) => ({ value: user.id, label: user.email }))];
 
     return (
         <article className="rounded-3xl border border-(--line) bg-(--card) p-6">
@@ -139,12 +143,9 @@ export function ActivityLogSection({ users }: { users: Array<{ id: string; email
                 <div>
                     <h2 className="flex items-center gap-2 font-display text-2xl">
                         <History className="h-6 w-6 text-(--brand)" aria-hidden="true" />
-                        Activity Log
+                        {t("actlog.activityLog")}
                     </h2>
-                    <p className="mt-1 text-sm text-(--ink-soft)">
-                        Sign-ins, apps opened, reports run, changes, sends and exports by every user. Only admins can see this. Entries older than{" "}
-                        {retentionDays} days are deleted automatically, oldest first.
-                    </p>
+                    <p className="mt-1 text-sm text-(--ink-soft)">{t("rx.componentsactivitylogsec148", { p1: retentionDays })}</p>
                 </div>
                 <button
                     type="button"
@@ -153,13 +154,13 @@ export function ActivityLogSection({ users }: { users: Array<{ id: string; email
                     className="inline-flex items-center gap-2 rounded-xl border border-(--line) bg-white px-4 py-2 text-sm font-medium disabled:opacity-50"
                 >
                     <Download className="h-4 w-4" aria-hidden="true" />
-                    Export shown
+                    {t("actlog.exportShown")}
                 </button>
             </div>
 
             <div className="mt-4 flex flex-wrap items-center gap-2 text-xs">
-                <span className="text-(--ink-soft)">Period</span>
-                <div className="inline-flex rounded-full border border-(--line) bg-white p-1" role="group" aria-label="Period">
+                <span className="text-(--ink-soft)">{t("actlog.period")}</span>
+                <div className="inline-flex rounded-full border border-(--line) bg-white p-1" role="group" aria-label={t("actlog.period")}>
                     {RANGES.map((range) => {
                         const rangeFrom = daysAgoISO(range.days);
                         const rangeTo = range.single ? rangeFrom : todayISO();
@@ -175,7 +176,7 @@ export function ActivityLogSection({ users }: { users: Array<{ id: string; email
                                 }}
                                 className={`rounded-full px-3.5 py-1.5 font-medium transition ${active ? "bg-(--brand) text-white shadow-sm" : "text-(--ink-soft) hover:bg-(--chip)"}`}
                             >
-                                {range.label}
+                                {t(range.label)}
                             </button>
                         );
                     })}
@@ -184,31 +185,31 @@ export function ActivityLogSection({ users }: { users: Array<{ id: string; email
 
             <div className="mt-3 grid gap-3 md:grid-cols-2 lg:grid-cols-5">
                 <div>
-                    <span className="mb-1 block text-xs font-medium">User</span>
-                    <Select2 value={userId} onChange={setUserId} options={userOptions} placeholder="All users" />
+                    <span className="mb-1 block text-xs font-medium">{t("actlog.user")}</span>
+                    <Select2 value={userId} onChange={setUserId} options={userOptions} placeholder={t("actlog.allUsers")} />
                 </div>
                 <div>
-                    <span className="mb-1 block text-xs font-medium">Type</span>
-                    <Select2 value={category} onChange={setCategory} options={CATEGORY_OPTIONS} placeholder="All activity" />
+                    <span className="mb-1 block text-xs font-medium">{t("actlog.type")}</span>
+                    <Select2 value={category} onChange={setCategory} options={CATEGORY_OPTIONS.map((option) => ({ value: option.value, label: t(option.label) }))} placeholder={t("actlog.allActivity")} />
                 </div>
                 <label className="block text-xs font-medium">
-                    From
+                    {t("actlog.from")}
                     <input type="date" value={from} max={to || undefined} onChange={(event) => setFrom(event.target.value)} className="mt-1 w-full rounded-xl border border-(--line) bg-white px-3 py-2 text-sm font-normal" />
                 </label>
                 <label className="block text-xs font-medium">
-                    To
+                    {t("actlog.to")}
                     <input type="date" value={to} min={from || undefined} onChange={(event) => setTo(event.target.value)} className="mt-1 w-full rounded-xl border border-(--line) bg-white px-3 py-2 text-sm font-normal" />
                 </label>
                 <label className="block text-xs font-medium">
-                    Search
+                    {t("actlog.search")}
                     <span className="relative mt-1 block">
-                        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)" aria-hidden="true" />
+                        <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)" aria-hidden="true" />
                         <input
                             type="search"
                             value={search}
                             onChange={(event) => setSearch(event.target.value)}
-                            placeholder="Action, target, detail..."
-                            className="w-full rounded-xl border border-(--line) bg-white py-2 pr-3 pl-9 text-sm font-normal"
+                            placeholder={t("actlog.actionTargetDetail")}
+                            className="w-full rounded-xl border border-(--line) bg-white py-2 pe-3 ps-9 text-sm font-normal"
                         />
                     </span>
                 </label>
@@ -218,20 +219,20 @@ export function ActivityLogSection({ users }: { users: Array<{ id: string; email
 
             <div className="mt-4 max-h-[32rem] overflow-auto rounded-2xl border border-(--line)">
                 <table className="min-w-full text-sm">
-                    <thead className="sticky top-0 bg-(--chip) text-left text-xs text-(--ink-soft)">
+                    <thead className="sticky top-0 bg-(--chip) text-start text-xs text-(--ink-soft)">
                         <tr>
-                            <th className="px-4 py-2.5 font-medium">Time</th>
-                            <th className="px-4 py-2.5 font-medium">User</th>
-                            <th className="px-4 py-2.5 font-medium">Type</th>
-                            <th className="px-4 py-2.5 font-medium">Action</th>
-                            <th className="px-4 py-2.5 font-medium">Target / detail</th>
-                            <th className="px-4 py-2.5 font-medium">IP</th>
+                            <th className="px-4 py-2.5 font-medium">{t("actlog.time")}</th>
+                            <th className="px-4 py-2.5 font-medium">{t("actlog.user")}</th>
+                            <th className="px-4 py-2.5 font-medium">{t("actlog.type")}</th>
+                            <th className="px-4 py-2.5 font-medium">{t("actlog.action")}</th>
+                            <th className="px-4 py-2.5 font-medium">{t("actlog.targetDetail")}</th>
+                            <th className="px-4 py-2.5 font-medium">{t("actlog.ip")}</th>
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-(--line) bg-white">
                         {rows.map((row) => (
                             <tr key={row.id} title={row.userAgent}>
-                                <td className="px-4 py-2 whitespace-nowrap">{new Date(row.createdAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" })}</td>
+                                <td className="px-4 py-2 whitespace-nowrap">{fmtDate(new Date(row.createdAt), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" })}</td>
                                 <td className="px-4 py-2">
                                     <span className="block">{row.email || row.userId}</span>
                                     <span className="text-xs text-(--ink-soft)">{row.role}</span>
@@ -249,7 +250,7 @@ export function ActivityLogSection({ users }: { users: Array<{ id: string; email
                         {rows.length === 0 && !loading ? (
                             <tr>
                                 <td colSpan={6} className="px-4 py-8 text-center text-(--ink-soft)">
-                                    No activity matches these filters.
+                                    {t("actlog.noActivityMatchesThese")}
                                 </td>
                             </tr>
                         ) : null}
@@ -260,14 +261,14 @@ export function ActivityLogSection({ users }: { users: Array<{ id: string; email
             <div className="mt-3 flex items-center gap-3 text-sm text-(--ink-soft)">
                 {loading ? (
                     <span className="inline-flex items-center gap-2">
-                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Loading...
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> {t("actlog.loading")}
                     </span>
                 ) : (
-                    <span>{rows.length} entr{rows.length === 1 ? "y" : "ies"} shown</span>
+                    <span>{tn("actlog.entriesShown", rows.length)}</span>
                 )}
                 {nextBefore && !loading ? (
                     <button type="button" onClick={() => void load(nextBefore)} className="rounded-xl border border-(--line) bg-white px-4 py-1.5 font-medium text-(--ink)">
-                        Load older
+                        {t("actlog.loadOlder")}
                     </button>
                 ) : null}
             </div>

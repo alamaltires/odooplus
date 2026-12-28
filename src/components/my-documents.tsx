@@ -5,6 +5,9 @@ import { ArrowDown, ArrowUp, ChevronsUpDown, FileText, Lock, LockOpen, Pencil, S
 import { useRouter } from "next/navigation";
 import { handOffToCart } from "@/lib/cart-handoff";
 import { useAuth } from "@/lib/auth-context";
+import { useI18n } from "@/lib/i18n/provider";
+import { translateState } from "@/lib/i18n/odoo-labels";
+import type { MessageKey } from "@/lib/i18n/messages/en";
 import { confirmMyOrder, getFollowupOrderDetails, getMyDocuments, getMyInvoiceDetails, getMyOrderDetails, getQuotationForCart, type MyDocumentRow, type MyInvoiceDetails, type MyOrderDetails } from "@/lib/client-odoo";
 
 const PAGE_SIZE = 30;
@@ -13,43 +16,55 @@ const GROUPED_PAGE_SIZE = 200;
 
 type GroupBy = "none" | "customer" | "status" | "month" | "invoice";
 
-function groupLabel(row: MyDocumentRow, groupBy: GroupBy, isOrders: boolean) {
-    if (groupBy === "customer") return row.customer || "No customer";
+type Fmt = ReturnType<typeof useFmt>;
+
+function groupLabel(row: MyDocumentRow, groupBy: GroupBy, isOrders: boolean, fmt: Fmt) {
+    const { t } = fmt;
+    if (groupBy === "customer") return row.customer || t("docs.noCustomer");
     if (groupBy === "month") {
         const date = new Date(row.date);
-        return Number.isNaN(date.getTime()) ? "No date" : date.toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+        return Number.isNaN(date.getTime()) ? t("docs.noDate") : fmt.formatDate(date, { month: "long", year: "numeric" });
     }
-    if (groupBy === "invoice") return row.invoiceState === "invoiced" ? "Invoiced" : row.invoiceState === "partial" ? "Partly invoiced" : row.invoiceState === "none" ? "Not invoiced" : "Not a sales order yet";
-    return (isOrders ? row.state : row.paymentState || row.state) || "No status";
+    if (groupBy === "invoice") return row.invoiceState === "invoiced" ? t("docs.invoiced") : row.invoiceState === "partial" ? t("docs.partlyInvoiced") : row.invoiceState === "none" ? t("docs.notInvoiced") : t("docs.notSalesOrderYet");
+    const state = isOrders ? row.state : row.paymentState || row.state;
+    return state ? translateState(state, t) : t("docs.noStatus");
 }
 
 type StatusFilter = "all" | "quotation" | "confirmed" | "cancelled";
 
-const STATUS_FILTERS: Array<{ key: StatusFilter; label: string }> = [
-    { key: "quotation", label: "Quotations" },
-    { key: "confirmed", label: "Confirmed orders" },
-    { key: "cancelled", label: "Cancelled" },
-    { key: "all", label: "All" },
+const STATUS_FILTERS: Array<{ key: StatusFilter; label: MessageKey }> = [
+    { key: "quotation", label: "docs.filterQuotations" },
+    { key: "confirmed", label: "docs.filterConfirmed" },
+    { key: "cancelled", label: "docs.filterCancelled" },
+    { key: "all", label: "docs.filterAll" },
 ];
 
 // Colour per Odoo state: quotations amber/blue, confirmed green, locked slate, cancelled red.
 const STATE_STYLES: Record<string, { badge: string; bar: string }> = {
-    draft: { badge: "bg-amber-100 text-amber-800", bar: "border-l-amber-400" },
-    sent: { badge: "bg-sky-100 text-sky-800", bar: "border-l-sky-400" },
-    sale: { badge: "bg-emerald-100 text-emerald-800", bar: "border-l-emerald-500" },
-    done: { badge: "bg-slate-200 text-slate-700", bar: "border-l-slate-400" },
-    cancel: { badge: "bg-red-100 text-red-700", bar: "border-l-red-400" },
-    posted: { badge: "bg-(--chip) text-(--ink)", bar: "border-l-transparent" },
+    draft: { badge: "bg-amber-100 text-amber-800", bar: "border-s-amber-400" },
+    sent: { badge: "bg-sky-100 text-sky-800", bar: "border-s-sky-400" },
+    sale: { badge: "bg-emerald-100 text-emerald-800", bar: "border-s-emerald-500" },
+    done: { badge: "bg-slate-200 text-slate-700", bar: "border-s-slate-400" },
+    cancel: { badge: "bg-red-100 text-red-700", bar: "border-s-red-400" },
+    posted: { badge: "bg-(--chip) text-(--ink)", bar: "border-s-transparent" },
 };
 
-function formatDate(value: string) {
-    if (!value) return "-";
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? "-" : date.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-}
-
-function formatAmount(value: number, currency: string) {
-    return `${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${currency ? ` ${currency}` : ""}`;
+/** Language-aware formatting for this screen: dates, plain numbers and money (always Western digits). */
+function useFmt() {
+    const { t, tn, formatNumber, formatDate: formatLocalDate } = useI18n();
+    return {
+        t,
+        tn,
+        formatNumber,
+        formatDate: formatLocalDate,
+        date: (value: string) => {
+            if (!value) return "-";
+            const date = new Date(value);
+            return Number.isNaN(date.getTime()) ? "-" : formatLocalDate(date, { day: "numeric", month: "short", year: "numeric" });
+        },
+        amount: (value: number, currency: string) =>
+            `${formatNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${currency ? ` ${currency}` : ""}`,
+    };
 }
 
 /** The signed-in user's own sales orders or invoices, as a searchable, paged list. */
@@ -64,6 +79,8 @@ export function MyDocuments({
     /** Orders only: opens My Invoices filtered by the given order number. */
     onShowInvoices?: (orderName: string) => void;
 }) {
+    const fmt = useFmt();
+    const { t, tn } = fmt;
     const [search, setSearch] = useState(initialSearch);
     const [sort, setSort] = useState<{ key: string; dir: "asc" | "desc" } | null>(null);
     const [groupBy, setGroupBy] = useState<GroupBy>("none");
@@ -77,7 +94,7 @@ export function MyDocuments({
     const [error, setError] = useState<string | null>(null);
     const isOrders = kind !== "invoices";
     const pageSize = groupBy === "none" ? PAGE_SIZE : GROUPED_PAGE_SIZE;
-    const noun = kind === "quotations" ? "quotation" : kind === "orders" ? "order" : "invoice";
+    const countKey = kind === "quotations" ? "docs.quotationCount" : kind === "orders" ? "docs.orderCount" : "docs.invoiceCount";
 
     useEffect(() => {
         let stale = false;
@@ -91,7 +108,7 @@ export function MyDocuments({
                     setTotalCount(data.totalCount);
                 })
                 .catch((loadError) => {
-                    if (!stale) setError(loadError instanceof Error ? loadError.message : "Failed to load.");
+                    if (!stale) setError(loadError instanceof Error ? loadError.message : t("docs.loadFailed"));
                 })
                 .finally(() => {
                     if (!stale) setLoading(false);
@@ -101,6 +118,7 @@ export function MyDocuments({
             stale = true;
             window.clearTimeout(timer);
         };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [kind, status, search, page, sort, pageSize]);
 
     function changeSort(key: string) {
@@ -115,7 +133,7 @@ export function MyDocuments({
         if (groupBy === "none") return [{ key: "all", label: "", rows, total: 0, currency: "" }];
         const map = new Map<string, { key: string; label: string; rows: MyDocumentRow[]; total: number; currency: string }>();
         for (const row of rows) {
-            const label = groupLabel(row, groupBy, isOrders);
+            const label = groupLabel(row, groupBy, isOrders, fmt);
             const group = map.get(label) ?? { key: label, label, rows: [], total: 0, currency: row.currencyCode };
             group.rows.push(row);
             group.total += row.amountTotal;
@@ -125,21 +143,21 @@ export function MyDocuments({
     })();
 
     const renderRow = (row: MyDocumentRow) => (
-                            <tr key={row.id} className={`border-t border-l-4 border-(--line)/70 ${(STATE_STYLES[row.stateCode] ?? STATE_STYLES.posted).bar}`}>
+                            <tr key={row.id} className={`border-t border-s-4 border-(--line)/70 ${(STATE_STYLES[row.stateCode] ?? STATE_STYLES.posted).bar}`}>
                                 <td className="whitespace-nowrap px-3 py-2.5 font-semibold">
                                     <button
                                         type="button"
                                         onClick={() => (isOrders ? setOpenOrder({ id: row.id, name: row.name }) : setOpenInvoice({ id: row.id, name: row.name }))}
                                         className="text-(--brand) underline-offset-2 hover:underline"
-                                        title="Open the details"
+                                        title={t("docs.openDetails")}
                                     >
                                         {row.name}
                                     </button>
-                                    {row.isCredit ? <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">Credit note</span> : null}
+                                    {row.isCredit ? <span className="ms-2 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">{t("docs.creditNote")}</span> : null}
                                 </td>
                                 <td className="px-3 py-2.5">{row.customer || "-"}</td>
-                                <td className="whitespace-nowrap px-3 py-2.5">{formatDate(row.date)}</td>
-                                {isOrders ? null : <td className="whitespace-nowrap px-3 py-2.5">{formatDate(row.dueDate)}</td>}
+                                <td className="whitespace-nowrap px-3 py-2.5">{fmt.date(row.date)}</td>
+                                {isOrders ? null : <td className="whitespace-nowrap px-3 py-2.5">{fmt.date(row.dueDate)}</td>}
                                 <td className="whitespace-nowrap px-3 py-2.5">
                                     <span
                                         className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
@@ -152,26 +170,26 @@ export function MyDocuments({
                                                     : "bg-red-100 text-red-700"
                                         }`}
                                     >
-                                        {isOrders ? row.state : row.paymentState || row.state}
+                                        {translateState(isOrders ? row.state : row.paymentState || row.state, t)}
                                     </span>
                                     {isOrders && row.stateCode !== "cancel" ? (
                                         row.locked ? (
-                                            <span className="ml-1.5 inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-0.5 text-xs font-medium text-slate-700" title="This order is locked">
+                                            <span className="ms-1.5 inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-0.5 text-xs font-medium text-slate-700" title={t("docs.lockedTitle")}>
                                                 <Lock className="h-3 w-3" aria-hidden="true" />
-                                                Locked
+                                                {t("docs.lockedBadge")}
                                             </span>
                                         ) : (
-                                            <span className="ml-1.5 inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-xs font-medium text-(--ink-soft) ring-1 ring-inset ring-(--line)" title="This order is not locked">
+                                            <span className="ms-1.5 inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-xs font-medium text-(--ink-soft) ring-1 ring-inset ring-(--line)" title={t("docs.unlockedTitle")}>
                                                 <LockOpen className="h-3 w-3" aria-hidden="true" />
-                                                Unlocked
+                                                {t("docs.unlockedBadge")}
                                             </span>
                                         )
                                     ) : null}
                                     {isOrders ? <InvoiceTag state={row.invoiceState} count={row.invoiceCount} onClick={onShowInvoices ? () => onShowInvoices(row.name) : undefined} /> : null}
                                 </td>
-                                <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{formatAmount(row.amountTotal, row.currencyCode)}</td>
+                                <td className="whitespace-nowrap px-3 py-2.5 text-end tabular-nums">{fmt.amount(row.amountTotal, row.currencyCode)}</td>
                                 {isOrders ? null : (
-                                    <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{formatAmount(row.amountResidual ?? 0, row.currencyCode)}</td>
+                                    <td className="whitespace-nowrap px-3 py-2.5 text-end tabular-nums">{fmt.amount(row.amountResidual ?? 0, row.currencyCode)}</td>
                                 )}
                             </tr>
     );
@@ -180,14 +198,14 @@ export function MyDocuments({
         <div className="mt-6 rounded-2xl border border-(--line) bg-(--card) p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                    <h2 className="font-display text-xl">{isOrders ? "My Sales Orders" : "My Invoices"}</h2>
+                    <h2 className="font-display text-xl">{isOrders ? t("docs.titleOrders") : t("docs.titleInvoices")}</h2>
                     <p className="mt-1 text-sm text-(--ink-soft)">
-                        {isOrders ? "Your quotations and sales orders, newest first. Colours show the status." : "Posted invoices and credit notes where you are the salesperson, newest first."}
+                        {isOrders ? t("docs.hintOrders") : t("docs.hintInvoices")}
                     </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                 <label className="flex items-center gap-2 text-xs text-(--ink-soft)">
-                    Group by
+                    {t("docs.groupBy")}
                     <select
                         value={groupBy}
                         onChange={(event) => {
@@ -196,30 +214,30 @@ export function MyDocuments({
                         }}
                         className="rounded-xl border border-(--line) bg-white px-2.5 py-2 text-sm text-(--ink)"
                     >
-                        <option value="none">No grouping</option>
-                        <option value="customer">Customer</option>
-                        <option value="status">{isOrders ? "Status" : "Payment status"}</option>
-                        <option value="month">Month</option>
-                        {isOrders ? <option value="invoice">Invoiced or not</option> : null}
+                        <option value="none">{t("docs.noGrouping")}</option>
+                        <option value="customer">{t("docs.groupCustomer")}</option>
+                        <option value="status">{isOrders ? t("docs.groupStatus") : t("docs.groupPaymentStatus")}</option>
+                        <option value="month">{t("docs.groupMonth")}</option>
+                        {isOrders ? <option value="invoice">{t("docs.groupInvoiced")}</option> : null}
                     </select>
                 </label>
                 <div className="relative">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)" aria-hidden="true" />
+                    <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)" aria-hidden="true" />
                     <input
                         value={search}
                         onChange={(event) => {
                             setSearch(event.target.value);
                             setPage(1);
                         }}
-                        placeholder={isOrders ? `${noun[0].toUpperCase()}${noun.slice(1)} number or customer` : "Invoice, sales order or customer"}
-                        className="w-64 rounded-xl border border-(--line) bg-white py-2 pl-9 pr-3 text-sm"
+                        placeholder={kind === "invoices" ? t("docs.searchInvoices") : kind === "quotations" ? t("docs.searchQuotations") : t("docs.searchOrders")}
+                        className="w-64 rounded-xl border border-(--line) bg-white py-2 ps-9 pe-3 text-sm"
                     />
                 </div>
                 </div>
             </div>
 
             {isOrders ? (
-                <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Status">
+                <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label={t("common.status")}>
                     {STATUS_FILTERS.map((item) => (
                         <button
                             key={item.key}
@@ -233,7 +251,7 @@ export function MyDocuments({
                                 status === item.key ? "border-(--brand) bg-[rgba(229,26,39,0.08)] text-(--brand)" : "border-(--line) bg-white text-(--ink-soft) hover:bg-(--chip)"
                             }`}
                         >
-                            {item.label}
+                            {t(item.label)}
                         </button>
                     ))}
                 </div>
@@ -242,16 +260,16 @@ export function MyDocuments({
             {error ? <p className="mt-4 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
 
             <div className={`mt-4 overflow-x-auto rounded-xl border border-(--line) transition-opacity ${loading ? "opacity-60" : ""}`}>
-                <table className="min-w-full border-collapse text-left text-sm">
+                <table className="min-w-full border-collapse text-start text-sm">
                     <thead className="bg-(--chip) text-xs text-(--ink-soft)">
                         <tr>
-                            <SortHead label={noun[0].toUpperCase() + noun.slice(1)} sortKey="name" sort={sort} onSort={changeSort} />
-                            <SortHead label="Customer" sortKey="customer" sort={sort} onSort={changeSort} />
-                            <SortHead label="Date" sortKey="date" sort={sort} onSort={changeSort} />
-                            {isOrders ? null : <SortHead label="Due" sortKey="dueDate" sort={sort} onSort={changeSort} />}
-                            <SortHead label="Status" sortKey="status" sort={sort} onSort={changeSort} />
-                            <SortHead label="Total" sortKey="total" sort={sort} onSort={changeSort} right />
-                            {isOrders ? null : <SortHead label="Due amount" sortKey="due" sort={sort} onSort={changeSort} right />}
+                            <SortHead label={t(kind === "quotations" ? "docs.colQuotation" : kind === "orders" ? "docs.colOrder" : "docs.colInvoice")} sortKey="name" sort={sort} onSort={changeSort} />
+                            <SortHead label={t("common.customer")} sortKey="customer" sort={sort} onSort={changeSort} />
+                            <SortHead label={t("common.date")} sortKey="date" sort={sort} onSort={changeSort} />
+                            {isOrders ? null : <SortHead label={t("docs.colDue")} sortKey="dueDate" sort={sort} onSort={changeSort} />}
+                            <SortHead label={t("common.status")} sortKey="status" sort={sort} onSort={changeSort} />
+                            <SortHead label={t("docs.colTotal")} sortKey="total" sort={sort} onSort={changeSort} right />
+                            {isOrders ? null : <SortHead label={t("docs.colDueAmount")} sortKey="due" sort={sort} onSort={changeSort} right />}
                         </tr>
                     </thead>
                     <tbody>
@@ -261,8 +279,8 @@ export function MyDocuments({
                                     <tr className="border-t border-(--line) bg-(--chip)">
                                         <td colSpan={isOrders ? 5 : 7} className="px-3 py-2 text-xs font-semibold">
                                             {group.label}
-                                            <span className="ml-2 font-normal text-(--ink-soft)">
-                                                {group.rows.length} {noun}{group.rows.length === 1 ? "" : "s"} · {formatAmount(group.total, group.currency)}
+                                            <span className="ms-2 font-normal text-(--ink-soft)">
+                                                {tn(countKey, group.rows.length)} · {fmt.amount(group.total, group.currency)}
                                             </span>
                                         </td>
                                     </tr>
@@ -273,7 +291,7 @@ export function MyDocuments({
                         {!loading && rows.length === 0 ? (
                             <tr>
                                 <td colSpan={isOrders ? 5 : 7} className="px-3 py-8 text-center text-(--ink-soft)">
-                                    {search ? "Nothing matches your search." : `You have no ${noun}s yet.`}
+                                    {search ? t("docs.emptySearch") : t(kind === "invoices" ? "docs.emptyInvoices" : kind === "quotations" ? "docs.emptyQuotations" : "docs.emptyOrders")}
                                 </td>
                             </tr>
                         ) : null}
@@ -282,15 +300,15 @@ export function MyDocuments({
             </div>
 
             <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-(--ink-soft)">
-                <span>{totalCount.toLocaleString("en-US")} {noun}{totalCount === 1 ? "" : "s"}</span>
+                <span>{tn(countKey, totalCount)}</span>
                 {pageCount > 1 ? (
                     <div className="flex items-center gap-2">
                         <button type="button" disabled={page <= 1 || loading} onClick={() => setPage(page - 1)} className="rounded-lg border border-(--line) bg-white px-2.5 py-1.5 font-medium text-(--ink) disabled:opacity-40">
-                            Prev
+                            {t("common.previous")}
                         </button>
-                        <span>Page {page} of {pageCount}</span>
+                        <span>{t("docs.pageOf", { page: fmt.formatNumber(page), pageCount: fmt.formatNumber(pageCount) })}</span>
                         <button type="button" disabled={page >= pageCount || loading} onClick={() => setPage(page + 1)} className="rounded-lg border border-(--line) bg-white px-2.5 py-1.5 font-medium text-(--ink) disabled:opacity-40">
-                            Next
+                            {t("common.next")}
                         </button>
                     </div>
                 ) : null}
@@ -302,10 +320,11 @@ export function MyDocuments({
 }
 
 function SortHead({ label, sortKey, sort, onSort, right = false }: { label: string; sortKey: string; sort: { key: string; dir: "asc" | "desc" } | null; onSort: (key: string) => void; right?: boolean }) {
+    const { t } = useI18n();
     const active = sort?.key === sortKey;
     return (
-        <th className={`px-3 py-2.5 font-medium ${right ? "text-right" : ""}`} aria-sort={active ? (sort?.dir === "asc" ? "ascending" : "descending") : "none"}>
-            <button type="button" onClick={() => onSort(sortKey)} className={`inline-flex items-center gap-1 hover:text-(--ink) ${active ? "text-(--ink)" : ""}`} title="Sort">
+        <th className={`px-3 py-2.5 font-medium ${right ? "text-end" : ""}`} aria-sort={active ? (sort?.dir === "asc" ? "ascending" : "descending") : "none"}>
+            <button type="button" onClick={() => onSort(sortKey)} className={`inline-flex items-center gap-1 hover:text-(--ink) ${active ? "text-(--ink)" : ""}`} title={t("docs.sort")}>
                 {label}
                 {active ? sort?.dir === "asc" ? <ArrowUp className="h-3 w-3" aria-hidden="true" /> : <ArrowDown className="h-3 w-3" aria-hidden="true" /> : <ChevronsUpDown className="h-3 w-3 opacity-40" aria-hidden="true" />}
             </button>
@@ -313,29 +332,27 @@ function SortHead({ label, sortKey, sort, onSort, right = false }: { label: stri
     );
 }
 
-function money(value: number, currency: string) {
-    return formatAmount(value, currency);
-}
-
 /** The lot of an order / invoice line with its year, e.g. "LOT-123 (2026)". */
 function LotChip({ name, year }: { name: string; year: string }) {
+    const { t } = useI18n();
     if (!name && !year) return null;
     return (
         <p className="mt-1 inline-block rounded-full bg-(--chip) px-2 py-0.5 text-[11px] font-medium text-(--ink-soft)">
-            Lot {name}
-            {year ? ` (${year})` : ""}
+            <bdi>{t("docs.lot", { name })}</bdi>
+            {year ? <bdi>{` (${year})`}</bdi> : null}
         </p>
     );
 }
 
 /** Whether a sales order is invoiced. Invoiced / partly invoiced can be clicked to open its invoices. */
-function InvoiceTag({ state, count, onClick, className = "ml-1.5" }: { state: "invoiced" | "partial" | "none" | ""; count: number; onClick?: () => void; className?: string }) {
+function InvoiceTag({ state, count, onClick, className = "ms-1.5" }: { state: "invoiced" | "partial" | "none" | ""; count: number; onClick?: () => void; className?: string }) {
+    const { t, formatNumber } = useI18n();
     if (!state) return null;
     if (state === "none") {
         return (
-            <span className={`${className} inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-xs font-medium text-(--ink-soft) ring-1 ring-inset ring-(--line)`} title="No posted invoice for this order yet">
+            <span className={`${className} inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-xs font-medium text-(--ink-soft) ring-1 ring-inset ring-(--line)`} title={t("docs.notInvoicedTitle")}>
                 <FileText className="h-3 w-3" aria-hidden="true" />
-                Not invoiced
+                {t("docs.notInvoiced")}
             </span>
         );
     }
@@ -345,11 +362,11 @@ function InvoiceTag({ state, count, onClick, className = "ml-1.5" }: { state: "i
             onClick={onClick}
             disabled={!onClick}
             className={`${className} inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${onClick ? "hover:underline" : ""} ${state === "invoiced" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}
-            title={onClick ? "Open the invoice in My Invoices" : undefined}
+            title={onClick ? t("docs.openInvoiceTitle") : undefined}
         >
             <FileText className="h-3 w-3" aria-hidden="true" />
-            {state === "invoiced" ? "Invoiced" : "Partly invoiced"}
-            {count > 1 ? ` (${count})` : ""}
+            {state === "invoiced" ? t("docs.invoiced") : t("docs.partlyInvoiced")}
+            {count > 1 ? ` (${formatNumber(count)})` : ""}
         </button>
     );
 }
@@ -389,6 +406,8 @@ export function OrderModal({
 }) {
     const router = useRouter();
     const { role } = useAuth();
+    const fmt = useFmt();
+    const { t } = fmt;
     const [openingCart, setOpeningCart] = useState(false);
     const [editError, setEditError] = useState<string | null>(null);
     const [confirming, setConfirming] = useState(false);
@@ -403,12 +422,12 @@ export function OrderModal({
                 if (!cancelled) setData(result.order);
             })
             .catch((loadError) => {
-                if (!cancelled) setError(loadError instanceof Error ? loadError.message : "Failed to load the order.");
+                if (!cancelled) setError(loadError instanceof Error ? loadError.message : t("docs.orderLoadFailed"));
             });
         return () => {
             cancelled = true;
         };
-    }, [order.id, anyOrder]);
+    }, [order.id, anyOrder, t]);
 
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
@@ -425,7 +444,7 @@ export function OrderModal({
             const result = await confirmMyOrder(order.id);
             setData(result.order);
         } catch (confirmFailure) {
-            setConfirmError(confirmFailure instanceof Error ? confirmFailure.message : "Failed to confirm the order.");
+            setConfirmError(confirmFailure instanceof Error ? confirmFailure.message : t("docs.confirmFailed"));
         } finally {
             setConfirming(false);
         }
@@ -440,7 +459,7 @@ export function OrderModal({
             router.push("/product-requests");
             onClose();
         } catch (failure) {
-            setEditError(failure instanceof Error ? failure.message : "Failed to open the quotation in the cart.");
+            setEditError(failure instanceof Error ? failure.message : t("docs.openCartFailed"));
             setOpeningCart(false);
         }
     }
@@ -456,29 +475,29 @@ export function OrderModal({
     const currency = data?.currencyCode ?? "";
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-            <div role="dialog" aria-modal="true" aria-label={`Order ${order.name}`} className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-(--line) bg-(--card) shadow-2xl">
+            <div role="dialog" aria-modal="true" aria-label={t("docs.orderAria", { name: order.name })} className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-(--line) bg-(--card) shadow-2xl">
                 <div className="flex items-start justify-between gap-3 border-b border-(--line) px-5 py-4">
                     <div className="flex flex-wrap items-center gap-3">
                         <h2 className="font-display text-xl">{order.name}</h2>
                         {data ? (
-                            <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${(STATE_STYLES[data.stateCode] ?? STATE_STYLES.posted).badge}`}>{data.state}</span>
+                            <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${(STATE_STYLES[data.stateCode] ?? STATE_STYLES.posted).badge}`}>{translateState(data.state, t)}</span>
                         ) : null}
                         {data && data.stateCode !== "cancel" ? (
                             data.locked ? (
                                 <span className="inline-flex items-center gap-1 rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-medium text-slate-700">
                                     <Lock className="h-3 w-3" aria-hidden="true" />
-                                    Locked
+                                    {t("docs.lockedBadge")}
                                 </span>
                             ) : (
                                 <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 text-xs font-medium text-(--ink-soft) ring-1 ring-inset ring-(--line)">
                                     <LockOpen className="h-3 w-3" aria-hidden="true" />
-                                    Unlocked
+                                    {t("docs.unlockedBadge")}
                                 </span>
                             )
                         ) : null}
                         {data ? <InvoiceTag state={data.invoiceState} count={data.invoiceCount} className="px-2.5" onClick={onShowInvoices ? () => onShowInvoices(order.name) : undefined} /> : null}
                     </div>
-                    <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1 text-(--ink-soft) hover:bg-(--chip)">
+                    <button type="button" onClick={onClose} aria-label={t("common.close")} className="rounded-lg p-1 text-(--ink-soft) hover:bg-(--chip)">
                         <X className="h-5 w-5" />
                     </button>
                 </div>
@@ -500,38 +519,38 @@ export function OrderModal({
 
                 <div className="overflow-y-auto px-5 py-4">
                     {error ? <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
-                    {!data && !error ? <p className="py-8 text-center text-sm text-(--ink-soft)">Loading...</p> : null}
+                    {!data && !error ? <p className="py-8 text-center text-sm text-(--ink-soft)">{t("common.loading")}</p> : null}
                     {data ? (
                         <>
                             <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-3">
-                                <Info label="Customer" value={data.customer} />
-                                <Info label="Order date" value={formatDate(data.date)} />
-                                <Info label="Valid until" value={data.validUntil ? formatDate(data.validUntil) : ""} />
-                                <Info label="Salesperson" value={data.salesperson} />
-                                <Info label="Sales team" value={data.team} />
-                                <Info label="Customer reference" value={data.customerRef} />
-                                <Info label="Payment terms" value={data.paymentTerms} />
-                                <Info label="Pricelist" value={data.pricelist} />
-                                <Info label="Company" value={data.companyName} />
+                                <Info label={t("common.customer")} value={data.customer} />
+                                <Info label={t("docs.orderDate")} value={fmt.date(data.date)} />
+                                <Info label={t("docs.validUntil")} value={data.validUntil ? fmt.date(data.validUntil) : ""} />
+                                <Info label={t("docs.salesperson")} value={data.salesperson} />
+                                <Info label={t("docs.salesTeam")} value={data.team} />
+                                <Info label={t("docs.customerRef")} value={data.customerRef} />
+                                <Info label={t("docs.paymentTerms")} value={data.paymentTerms} />
+                                <Info label={t("docs.pricelist")} value={data.pricelist} />
+                                <Info label={t("docs.company")} value={data.companyName} />
                             </dl>
 
                             <div className="mt-5 overflow-x-auto rounded-xl border border-(--line)">
-                                <table className="min-w-full border-collapse text-left text-sm">
+                                <table className="min-w-full border-collapse text-start text-sm">
                                     <thead className="bg-(--chip) text-xs text-(--ink-soft)">
                                         <tr>
-                                            <th className="px-3 py-2 font-medium">Product</th>
-                                            <th className="px-3 py-2 text-right font-medium">Qty</th>
-                                            <th className="px-3 py-2 text-right font-medium">Delivered</th>
-                                            <th className="px-3 py-2 text-right font-medium">Invoiced</th>
-                                            <th className="px-3 py-2 text-right font-medium">Unit price</th>
-                                            <th className="px-3 py-2 text-right font-medium">Disc. %</th>
-                                            <th className="px-3 py-2 text-right font-medium">Subtotal</th>
+                                            <th className="px-3 py-2 font-medium">{t("docs.lineProduct")}</th>
+                                            <th className="px-3 py-2 text-end font-medium">{t("docs.lineQty")}</th>
+                                            <th className="px-3 py-2 text-end font-medium">{t("docs.lineDelivered")}</th>
+                                            <th className="px-3 py-2 text-end font-medium">{t("docs.lineInvoiced")}</th>
+                                            <th className="px-3 py-2 text-end font-medium">{t("docs.lineUnitPrice")}</th>
+                                            <th className="px-3 py-2 text-end font-medium">{t("docs.lineDiscount")}</th>
+                                            <th className="px-3 py-2 text-end font-medium">{t("docs.lineSubtotal")}</th>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         {data.lines.length === 0 ? (
                                             <tr>
-                                                <td colSpan={7} className="px-3 py-6 text-center text-(--ink-soft)">This order has no lines.</td>
+                                                <td colSpan={7} className="px-3 py-6 text-center text-(--ink-soft)">{t("docs.noLinesOrder")}</td>
                                             </tr>
                                         ) : null}
                                         {data.lines.map((line) =>
@@ -556,22 +575,22 @@ export function OrderModal({
                                                             </p>
                                                         ) : null}
                                                     </td>
-                                                    <td className="px-3 py-2 text-right tabular-nums">
-                                                        {line.quantity.toLocaleString("en-US", { maximumFractionDigits: 2 })}
+                                                    <td className="px-3 py-2 text-end tabular-nums">
+                                                        {fmt.formatNumber(line.quantity, { maximumFractionDigits: 2 })}
                                                     </td>
-                                                    <td className="px-3 py-2 text-right tabular-nums">{line.delivered === null ? "-" : line.delivered.toLocaleString("en-US", { maximumFractionDigits: 2 })}</td>
-                                                    <td className="px-3 py-2 text-right tabular-nums">{line.invoiced === null ? "-" : line.invoiced.toLocaleString("en-US", { maximumFractionDigits: 2 })}</td>
-                                                    <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
-                                                        {money(line.priceUnit, "")}
+                                                    <td className="px-3 py-2 text-end tabular-nums">{line.delivered === null ? "-" : fmt.formatNumber(line.delivered, { maximumFractionDigits: 2 })}</td>
+                                                    <td className="px-3 py-2 text-end tabular-nums">{line.invoiced === null ? "-" : fmt.formatNumber(line.invoiced, { maximumFractionDigits: 2 })}</td>
+                                                    <td className="whitespace-nowrap px-3 py-2 text-end tabular-nums">
+                                                        {fmt.amount(line.priceUnit, "")}
                                                     </td>
-                                                    <td className="px-3 py-2 text-right tabular-nums">
+                                                    <td className="px-3 py-2 text-end tabular-nums">
                                                         {line.discount ? (
-                                                            line.discount.toLocaleString("en-US", { maximumFractionDigits: 2 })
+                                                            fmt.formatNumber(line.discount, { maximumFractionDigits: 2 })
                                                         ) : (
                                                             "-"
                                                         )}
                                                     </td>
-                                                    <td className="whitespace-nowrap px-3 py-2 text-right font-medium tabular-nums">{money(line.subtotal, "")}</td>
+                                                    <td className="whitespace-nowrap px-3 py-2 text-end font-medium tabular-nums">{fmt.amount(line.subtotal, "")}</td>
                                                 </tr>
                                             )
                                         )}
@@ -582,23 +601,23 @@ export function OrderModal({
                             <div className="mt-4 flex justify-end">
                                 <dl className="w-full max-w-xs space-y-1 text-sm">
                                     <div className="flex justify-between gap-6">
-                                        <dt className="text-(--ink-soft)">Untaxed amount</dt>
-                                        <dd className="tabular-nums">{money(data.amountUntaxed, currency)}</dd>
+                                        <dt className="text-(--ink-soft)">{t("docs.untaxed")}</dt>
+                                        <dd className="tabular-nums">{fmt.amount(data.amountUntaxed, currency)}</dd>
                                     </div>
                                     <div className="flex justify-between gap-6">
-                                        <dt className="text-(--ink-soft)">Taxes</dt>
-                                        <dd className="tabular-nums">{money(data.amountTax, currency)}</dd>
+                                        <dt className="text-(--ink-soft)">{t("docs.taxes")}</dt>
+                                        <dd className="tabular-nums">{fmt.amount(data.amountTax, currency)}</dd>
                                     </div>
                                     <div className="flex justify-between gap-6 border-t border-(--line) pt-1.5 text-base font-semibold">
-                                        <dt>Total</dt>
-                                        <dd className="tabular-nums">{money(data.amountTotal, currency)}</dd>
+                                        <dt>{t("docs.colTotal")}</dt>
+                                        <dd className="tabular-nums">{fmt.amount(data.amountTotal, currency)}</dd>
                                     </div>
                                 </dl>
                             </div>
 
                             {data.note ? (
                                 <div className="mt-4 rounded-xl bg-(--chip) px-3 py-2 text-sm">
-                                    <span className="text-xs uppercase tracking-wide text-(--ink-soft)">Terms and notes</span>
+                                    <span className="text-xs uppercase tracking-wide text-(--ink-soft)">{t("docs.termsNotes")}</span>
                                     <p className="mt-0.5 whitespace-pre-line">{data.note}</p>
                                 </div>
                             ) : null}
@@ -609,19 +628,19 @@ export function OrderModal({
                 {(canConfirm || canEdit) && data && (isEditable || confirmError) ? (
                     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-(--line) bg-(--chip)/40 px-5 py-3">
                         <p className={`text-sm ${confirmError || editError ? "text-red-600" : "text-(--ink-soft)"}`}>
-                            {editError ?? confirmError ?? (data.locked ? "This order is locked, so it can't be edited or confirmed." : isQuotation ? "This is still a quotation. Edit it in the cart, or confirm it to turn it into a sales order." : "This order is confirmed. You can still edit it in the cart while it is unlocked.")}
+                            {editError ?? confirmError ?? (data.locked ? t("docs.noteLocked") : isQuotation ? t("docs.noteQuotation") : t("docs.noteConfirmed"))}
                         </p>
                         {isEditable && !data.locked ? (
                             <div className="flex items-center gap-2">
                                 {canEdit ? (
                                     <button type="button" onClick={() => void editInCart()} disabled={openingCart || confirming} className="inline-flex items-center gap-1.5 rounded-xl border border-(--line) bg-white px-4 py-2.5 text-sm font-medium text-(--ink) hover:bg-(--chip) disabled:cursor-not-allowed disabled:opacity-70">
                                         <Pencil className="h-4 w-4" aria-hidden="true" />
-                                        {openingCart ? "Opening..." : "Edit in cart"}
+                                        {openingCart ? t("docs.opening") : t("docs.editInCart")}
                                     </button>
                                 ) : null}
                                 {canConfirm && isQuotation ? (
                                     <button type="button" onClick={() => void handleConfirm()} disabled={confirming || openingCart} className="rounded-xl bg-(--brand) px-4 py-2.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-70">
-                                        {confirming ? "Confirming..." : "Confirm Sales Order"}
+                                        {confirming ? t("docs.confirming") : t("docs.confirmOrder")}
                                     </button>
                                 ) : null}
                             </div>
@@ -634,6 +653,8 @@ export function OrderModal({
 }
 
 export function InvoiceModal({ invoice, onClose, load = getMyInvoiceDetails }: { invoice: { id: number; name: string }; onClose: () => void; load?: (id: number) => Promise<{ invoice: MyInvoiceDetails }> }) {
+    const fmt = useFmt();
+    const { t } = fmt;
     const [data, setData] = useState<MyInvoiceDetails | null>(null);
     const [error, setError] = useState<string | null>(null);
 
@@ -644,7 +665,7 @@ export function InvoiceModal({ invoice, onClose, load = getMyInvoiceDetails }: {
                 if (!cancelled) setData(result.invoice);
             })
             .catch((loadError) => {
-                if (!cancelled) setError(loadError instanceof Error ? loadError.message : "Failed to load the invoice.");
+                if (!cancelled) setError(loadError instanceof Error ? loadError.message : t("docs.invoiceLoadFailed"));
             });
         return () => {
             cancelled = true;
@@ -664,54 +685,54 @@ export function InvoiceModal({ invoice, onClose, load = getMyInvoiceDetails }: {
     const paid = data ? data.paymentState === "Paid" || data.paymentState === "In payment" : false;
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-            <div role="dialog" aria-modal="true" aria-label={`Invoice ${invoice.name}`} className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-(--line) bg-(--card) shadow-2xl">
+            <div role="dialog" aria-modal="true" aria-label={t("docs.invoiceAria", { name: invoice.name })} className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-(--line) bg-(--card) shadow-2xl">
                 <div className="flex items-start justify-between gap-3 border-b border-(--line) px-5 py-4">
                     <div className="flex flex-wrap items-center gap-3">
                         <h2 className="font-display text-xl">{invoice.name}</h2>
-                        {data?.isCredit ? <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">Credit note</span> : null}
+                        {data?.isCredit ? <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">{t("docs.creditNote")}</span> : null}
                         {data ? (
                             <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${paid ? "bg-emerald-100 text-emerald-800" : data.paymentState === "Partially paid" ? "bg-amber-100 text-amber-800" : "bg-red-100 text-red-700"}`}>
-                                {data.paymentState || data.state}
+                                {translateState(data.paymentState || data.state, t)}
                             </span>
                         ) : null}
                     </div>
-                    <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1 text-(--ink-soft) hover:bg-(--chip)">
+                    <button type="button" onClick={onClose} aria-label={t("common.close")} className="rounded-lg p-1 text-(--ink-soft) hover:bg-(--chip)">
                         <X className="h-5 w-5" />
                     </button>
                 </div>
 
                 <div className="overflow-y-auto px-5 py-4">
                     {error ? <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
-                    {!data && !error ? <p className="py-8 text-center text-sm text-(--ink-soft)">Loading...</p> : null}
+                    {!data && !error ? <p className="py-8 text-center text-sm text-(--ink-soft)">{t("common.loading")}</p> : null}
                     {data ? (
                         <>
                             <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-3">
-                                <Info label="Customer" value={data.customer} />
-                                <Info label="Invoice date" value={formatDate(data.date)} />
-                                <Info label="Due date" value={formatDate(data.dueDate)} />
-                                <Info label="Salesperson" value={data.salesperson} />
-                                <Info label="Sales team" value={data.team} />
-                                <Info label="Reference" value={data.reference} />
-                                <Info label="Source document" value={data.origin} />
-                                <Info label="Payment terms" value={data.paymentTerms} />
-                                <Info label="Company" value={data.companyName} />
+                                <Info label={t("common.customer")} value={data.customer} />
+                                <Info label={t("docs.invoiceDate")} value={fmt.date(data.date)} />
+                                <Info label={t("docs.dueDate")} value={fmt.date(data.dueDate)} />
+                                <Info label={t("docs.salesperson")} value={data.salesperson} />
+                                <Info label={t("docs.salesTeam")} value={data.team} />
+                                <Info label={t("docs.reference")} value={data.reference} />
+                                <Info label={t("docs.sourceDocument")} value={data.origin} />
+                                <Info label={t("docs.paymentTerms")} value={data.paymentTerms} />
+                                <Info label={t("docs.company")} value={data.companyName} />
                             </dl>
 
                             <div className="mt-5 overflow-x-auto rounded-xl border border-(--line)">
-                                <table className="min-w-full border-collapse text-left text-sm">
+                                <table className="min-w-full border-collapse text-start text-sm">
                                     <thead className="bg-(--chip) text-xs text-(--ink-soft)">
                                         <tr>
-                                            <th className="px-3 py-2 font-medium">Product</th>
-                                            <th className="px-3 py-2 text-right font-medium">Qty</th>
-                                            <th className="px-3 py-2 text-right font-medium">Unit price</th>
-                                            <th className="px-3 py-2 text-right font-medium">Disc. %</th>
-                                            <th className="px-3 py-2 text-right font-medium">Subtotal</th>
+                                            <th className="px-3 py-2 font-medium">{t("docs.lineProduct")}</th>
+                                            <th className="px-3 py-2 text-end font-medium">{t("docs.lineQty")}</th>
+                                            <th className="px-3 py-2 text-end font-medium">{t("docs.lineUnitPrice")}</th>
+                                            <th className="px-3 py-2 text-end font-medium">{t("docs.lineDiscount")}</th>
+                                            <th className="px-3 py-2 text-end font-medium">{t("docs.lineSubtotal")}</th>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         {data.lines.length === 0 ? (
                                             <tr>
-                                                <td colSpan={5} className="px-3 py-6 text-center text-(--ink-soft)">This invoice has no lines.</td>
+                                                <td colSpan={5} className="px-3 py-6 text-center text-(--ink-soft)">{t("docs.noLinesInvoice")}</td>
                                             </tr>
                                         ) : null}
                                         {data.lines.map((line) =>
@@ -730,10 +751,10 @@ export function InvoiceModal({ invoice, onClose, load = getMyInvoiceDetails }: {
                                                         ) : null}
                                                         <LotChip name={line.lotName} year={line.lotYear} />
                                                     </td>
-                                                    <td className="px-3 py-2 text-right tabular-nums">{line.quantity.toLocaleString("en-US", { maximumFractionDigits: 2 })}</td>
-                                                    <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{money(line.priceUnit, "")}</td>
-                                                    <td className="px-3 py-2 text-right tabular-nums">{line.discount ? line.discount.toLocaleString("en-US", { maximumFractionDigits: 2 }) : "-"}</td>
-                                                    <td className="whitespace-nowrap px-3 py-2 text-right font-medium tabular-nums">{money(line.subtotal, "")}</td>
+                                                    <td className="px-3 py-2 text-end tabular-nums">{fmt.formatNumber(line.quantity, { maximumFractionDigits: 2 })}</td>
+                                                    <td className="whitespace-nowrap px-3 py-2 text-end tabular-nums">{fmt.amount(line.priceUnit, "")}</td>
+                                                    <td className="px-3 py-2 text-end tabular-nums">{line.discount ? fmt.formatNumber(line.discount, { maximumFractionDigits: 2 }) : "-"}</td>
+                                                    <td className="whitespace-nowrap px-3 py-2 text-end font-medium tabular-nums">{fmt.amount(line.subtotal, "")}</td>
                                                 </tr>
                                             )
                                         )}
@@ -744,27 +765,27 @@ export function InvoiceModal({ invoice, onClose, load = getMyInvoiceDetails }: {
                             <div className="mt-4 flex justify-end">
                                 <dl className="w-full max-w-xs space-y-1 text-sm">
                                     <div className="flex justify-between gap-6">
-                                        <dt className="text-(--ink-soft)">Untaxed amount</dt>
-                                        <dd className="tabular-nums">{money(data.amountUntaxed, currency)}</dd>
+                                        <dt className="text-(--ink-soft)">{t("docs.untaxed")}</dt>
+                                        <dd className="tabular-nums">{fmt.amount(data.amountUntaxed, currency)}</dd>
                                     </div>
                                     <div className="flex justify-between gap-6">
-                                        <dt className="text-(--ink-soft)">Taxes</dt>
-                                        <dd className="tabular-nums">{money(data.amountTax, currency)}</dd>
+                                        <dt className="text-(--ink-soft)">{t("docs.taxes")}</dt>
+                                        <dd className="tabular-nums">{fmt.amount(data.amountTax, currency)}</dd>
                                     </div>
                                     <div className="flex justify-between gap-6 border-t border-(--line) pt-1.5 text-base font-semibold">
-                                        <dt>Total</dt>
-                                        <dd className="tabular-nums">{money(data.amountTotal, currency)}</dd>
+                                        <dt>{t("docs.colTotal")}</dt>
+                                        <dd className="tabular-nums">{fmt.amount(data.amountTotal, currency)}</dd>
                                     </div>
                                     <div className={`flex justify-between gap-6 font-medium ${data.amountResidual > 0 ? "text-red-700" : "text-emerald-700"}`}>
-                                        <dt>Amount due</dt>
-                                        <dd className="tabular-nums">{money(data.amountResidual, currency)}</dd>
+                                        <dt>{t("docs.amountDue")}</dt>
+                                        <dd className="tabular-nums">{fmt.amount(data.amountResidual, currency)}</dd>
                                     </div>
                                 </dl>
                             </div>
 
                             {data.note ? (
                                 <div className="mt-4 rounded-xl bg-(--chip) px-3 py-2 text-sm">
-                                    <span className="text-xs uppercase tracking-wide text-(--ink-soft)">Terms and notes</span>
+                                    <span className="text-xs uppercase tracking-wide text-(--ink-soft)">{t("docs.termsNotes")}</span>
                                     <p className="mt-0.5 whitespace-pre-line">{data.note}</p>
                                 </div>
                             ) : null}

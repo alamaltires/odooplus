@@ -7,6 +7,9 @@ import { getSalespersonMonthlyInvoices } from "@/lib/client-odoo";
 import { getAllSalesTargets } from "@/lib/firestore-settings";
 import { useAuth } from "@/lib/auth-context";
 import { SalesTargetRecord } from "@/types/odoo";
+import { useI18n } from "@/lib/i18n/provider";
+import type { MessageKey } from "@/lib/i18n/messages/en";
+import { getMonths } from "@/lib/i18n/format";
 
 // Each achieved lookup is a heavy Odoo invoice report, so run at most a few at a time
 // instead of firing one per salesperson at once (that froze the page and the server).
@@ -30,20 +33,6 @@ function runLimited<T>(task: () => Promise<T>): Promise<T> {
 }
 import { getDisplayCurrency } from "@/lib/display-currency";
 
-const months = [
-    { value: 1, label: "January" },
-    { value: 2, label: "February" },
-    { value: 3, label: "March" },
-    { value: 4, label: "April" },
-    { value: 5, label: "May" },
-    { value: 6, label: "June" },
-    { value: 7, label: "July" },
-    { value: 8, label: "August" },
-    { value: 9, label: "September" },
-    { value: 10, label: "October" },
-    { value: 11, label: "November" },
-    { value: 12, label: "December" },
-] as const;
 
 type SummaryRow = {
     id: string;
@@ -61,15 +50,15 @@ function formatCurrency(value: number) {
     return `${getDisplayCurrency()} ${value.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 }
 
-function achievementTone(achievedAmount: number, targetAmount: number) {
+function achievementTone(achievedAmount: number, targetAmount: number, t: (key: MessageKey) => string) {
     const ratio = targetAmount > 0 ? achievedAmount / targetAmount : 0;
     if (ratio >= 1) {
-        return { className: "text-emerald-600", Icon: ArrowUp, label: "Target met" };
+        return { className: "text-emerald-600", Icon: ArrowUp, label: t("sts.tone.met") };
     }
     if (ratio >= 0.5) {
-        return { className: "text-amber-600", Icon: ArrowRight, label: "On the way" };
+        return { className: "text-amber-600", Icon: ArrowRight, label: t("sts.tone.onWay") };
     }
-    return { className: "text-red-600", Icon: ArrowDown, label: "Behind target" };
+    return { className: "text-red-600", Icon: ArrowDown, label: t("sts.tone.behind") };
 }
 
 function percentTone(percent: number) {
@@ -85,7 +74,7 @@ function PercentBadge({ percent }: { percent: number }) {
 }
 
 function monthLabel(monthValue: number) {
-    return months.find((month) => month.value === monthValue)?.label ?? String(monthValue);
+    return getMonths().find((month) => month.value === monthValue)?.label ?? String(monthValue);
 }
 
 function buildRows(records: SalesTargetRecord[]) {
@@ -113,6 +102,7 @@ function buildRows(records: SalesTargetRecord[]) {
 }
 
 export default function SalesTargetsSummaryPage() {
+    const { t, tn } = useI18n();
     const { user, role, loading: authLoading } = useAuth();
     const canView = role === "admin" || role === "sales_manager";
     const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set());
@@ -142,14 +132,14 @@ export default function SalesTargetsSummaryPage() {
                 const items = await getAllSalesTargets();
                 setRecords(items);
             } catch (loadError) {
-                setError(loadError instanceof Error ? loadError.message : "Failed to load sales targets summary.");
+                setError(loadError instanceof Error ? loadError.message : t("sts.failedToLoadSales"));
             } finally {
                 setLoading(false);
             }
         }
 
         void loadTargets();
-    }, [user, canView]);
+    }, [user, canView, t]);
 
     const rows = useMemo(() => buildRows(records), [records]);
 
@@ -291,13 +281,13 @@ export default function SalesTargetsSummaryPage() {
                             ...previous,
                             [personKey]: {
                                 status: "error",
-                                error: fetchError instanceof Error ? fetchError.message : "Failed to load achieved amounts.",
+                                error: fetchError instanceof Error ? fetchError.message : t("sts.failedToLoadAchieved"),
                             },
                         }));
                     });
             }
         }
-    }, [expandedKeys, monthGroups]);
+    }, [expandedKeys, monthGroups, t]);
 
     function toggleGroup(key: string) {
         setExpandedKeys((previous) => {
@@ -312,19 +302,19 @@ export default function SalesTargetsSummaryPage() {
     }
 
     if (authLoading) {
-        return <p className="text-sm">Loading...</p>;
+        return <p className="text-sm">{t("sts.loading")}</p>;
     }
 
     if (!canView) {
         return (
             <section>
-                <h1 className="font-display text-3xl">Sales Targets Summary</h1>
+                <h1 className="font-display text-3xl">{t("sts.salesTargetsSummary")}</h1>
                 <p className="mt-2 text-sm text-(--ink-soft)">
-                    This page is only available to sales managers and admins.
+                    {t("sts.thisPageIsOnly")}
                 </p>
                 <Link href="/sales-targets" className="mt-3 inline-flex items-center gap-2 text-sm font-medium text-(--ink-soft)">
                     <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                    Back to Sales Targets
+                    {t("sts.backToSalesTargets")}
                 </Link>
             </section>
         );
@@ -339,11 +329,11 @@ export default function SalesTargetsSummaryPage() {
                         className="inline-flex items-center gap-2 text-sm font-medium text-(--ink-soft)"
                     >
                         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                        Back to Sales Targets
+                        {t("sts.backToSalesTargets")}
                     </Link>
-                    <h1 className="mt-3 font-display text-3xl">Sales Targets Summary</h1>
+                    <h1 className="mt-3 font-display text-3xl">{t("sts.salesTargetsSummary")}</h1>
                     <p className="mt-1 text-sm text-(--ink-soft)">
-                        Overview of all brand targets assigned to salespeople, with summed targets.
+                        {t("sts.overviewOfAllBrand")}
                     </p>
                 </div>
                 <Target className="h-8 w-8 text-(--brand)" aria-hidden="true" />
@@ -351,15 +341,15 @@ export default function SalesTargetsSummaryPage() {
 
             <div className="mt-5 grid gap-4 md:grid-cols-3">
                 <article className="rounded-2xl border border-(--line) bg-(--card) p-4">
-                    <p className="text-sm text-(--ink-soft)">Total Target Sum</p>
+                    <p className="text-sm text-(--ink-soft)">{t("sts.totalTargetSum")}</p>
                     <p className="mt-2 font-display text-3xl">{formatCurrency(totalTargetAmount)}</p>
                 </article>
                 <article className="rounded-2xl border border-(--line) bg-(--card) p-4">
-                    <p className="text-sm text-(--ink-soft)">Salespeople</p>
+                    <p className="text-sm text-(--ink-soft)">{t("sts.salespeople")}</p>
                     <p className="mt-2 font-display text-3xl">{totalSalespeople}</p>
                 </article>
                 <article className="rounded-2xl border border-(--line) bg-(--card) p-4">
-                    <p className="text-sm text-(--ink-soft)">Target Brands</p>
+                    <p className="text-sm text-(--ink-soft)">{t("sts.targetBrands")}</p>
                     <p className="mt-2 font-display text-3xl">{totalBrands}</p>
                 </article>
             </div>
@@ -367,27 +357,27 @@ export default function SalesTargetsSummaryPage() {
             <div className="mt-4 rounded-2xl border border-(--line) bg-(--card) p-4">
                 <label className="relative block">
                     <Search
-                        className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
+                        className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
                         aria-hidden="true"
                     />
                     <input
                         type="search"
                         value={search}
                         onChange={(event) => setSearch(event.target.value)}
-                        placeholder="Search salesperson, brand, month, year, or ID"
-                        className="w-full rounded-xl border border-(--line) bg-white py-2 pl-10 pr-4 text-sm"
+                        placeholder={t("sts.searchSalespersonBrandMonth")}
+                        className="w-full rounded-xl border border-(--line) bg-white py-2 ps-10 pe-4 text-sm"
                     />
                 </label>
                 {error ? <p className="mt-3 text-sm text-red-600">{error}</p> : null}
                 <p className="mt-2 text-xs text-(--ink-soft)">
-                    Showing {sortedRows.length} target row{sortedRows.length === 1 ? "" : "s"}.
+                    {tn("sts.showingRows", sortedRows.length)}
                 </p>
             </div>
 
-            {loading ? <p className="mt-4 text-sm">Loading sales targets summary...</p> : null}
+            {loading ? <p className="mt-4 text-sm">{t("sts.loadingSalesTargetsSummary")}</p> : null}
 
             {!loading && sortedRows.length === 0 ? (
-                <p className="mt-4 text-sm text-(--ink-soft)">No saved brand targets found.</p>
+                <p className="mt-4 text-sm text-(--ink-soft)">{t("sts.noSavedBrandTargets")}</p>
             ) : null}
 
             {!loading && monthGroups.length > 0 ? (
@@ -412,7 +402,7 @@ export default function SalesTargetsSummaryPage() {
                                 <button
                                     type="button"
                                     onClick={() => toggleGroup(group.key)}
-                                    className="flex w-full items-center justify-between gap-3 bg-(--chip) px-4 py-3 text-left"
+                                    className="flex w-full items-center justify-between gap-3 bg-(--chip) px-4 py-3 text-start"
                                     aria-expanded={isOpen}
                                 >
                                     <span className="flex items-center gap-2 font-medium">
@@ -424,16 +414,16 @@ export default function SalesTargetsSummaryPage() {
                                     </span>
                                     <span className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 text-sm text-(--ink-soft)">
                                         <span>
-                                            {group.rows.length} target{group.rows.length === 1 ? "" : "s"} ·{" "}
+                                            {tn("sts.nTargets", group.rows.length)} ·{" "}
                                             <span className="font-medium text-(--ink)">{formatCurrency(group.total)}</span>
                                         </span>
                                         {monthAchieved ? (
                                             <>
-                                                <span>· achieved <span className="font-medium text-(--ink)">{formatCurrency(monthAchieved.achieved)}</span></span>
+                                                <span>{t("sts.achieved")} <span className="font-medium text-(--ink)">{formatCurrency(monthAchieved.achieved)}</span></span>
                                                 <PercentBadge percent={monthAchieved.percent} />
                                             </>
                                         ) : isOpen ? (
-                                            <span className="text-xs">calculating achieved…</span>
+                                            <span className="text-xs">{t("sts.calculatingAchieved")}</span>
                                         ) : null}
                                     </span>
                                 </button>
@@ -452,7 +442,7 @@ export default function SalesTargetsSummaryPage() {
                                                     <button
                                                         type="button"
                                                         onClick={() => toggleGroup(personKey)}
-                                                        className="flex w-full items-center justify-between gap-3 px-4 py-2.5 pl-8 text-left hover:bg-(--chip)/60"
+                                                        className="flex w-full items-center justify-between gap-3 px-4 py-2.5 ps-8 text-start hover:bg-(--chip)/60"
                                                         aria-expanded={personOpen}
                                                     >
                                                         <span className="flex items-center gap-2 text-sm font-medium">
@@ -463,7 +453,7 @@ export default function SalesTargetsSummaryPage() {
                                                             {person.salespersonName}
                                                         </span>
                                                         <span className="text-sm text-(--ink-soft)">
-                                                            {person.rows.length} target{person.rows.length === 1 ? "" : "s"} ·{" "}
+                                                            {tn("sts.nTargets", person.rows.length)} ·{" "}
                                                             <span className="font-medium text-(--ink)">{formatCurrency(person.total)}</span>
                                                             {achievedState?.status === "ready" ? (
                                                                 <>
@@ -480,20 +470,20 @@ export default function SalesTargetsSummaryPage() {
                                                     </button>
                                                     {personOpen ? (
                                                         <div className="overflow-x-auto">
-                                                            <table className="min-w-full border-collapse text-left text-sm">
+                                                            <table className="min-w-full border-collapse text-start text-sm">
                                                                 <thead className="text-(--ink-soft)">
                                                                     <tr>
-                                                                        <th className="py-2 pl-14 pr-4 font-medium">Brand</th>
-                                                                        <th className="px-4 py-2 font-medium">Target Type</th>
-                                                                        <th className="px-4 py-2 font-medium">Target Amount</th>
-                                                                        <th className="px-4 py-2 font-medium">Achieved</th>
-                                                                        <th className="px-4 py-2 font-medium">Progress</th>
+                                                                        <th className="py-2 ps-14 pe-4 font-medium">{t("sts.brand")}</th>
+                                                                        <th className="px-4 py-2 font-medium">{t("sts.targetType")}</th>
+                                                                        <th className="px-4 py-2 font-medium">{t("sts.targetAmount")}</th>
+                                                                        <th className="px-4 py-2 font-medium">{t("sts.achieved2")}</th>
+                                                                        <th className="px-4 py-2 font-medium">{t("sts.progress")}</th>
                                                                     </tr>
                                                                 </thead>
                                                                 <tbody>
                                                                     {person.rows.map((row) => (
                                                                         <tr key={row.id} className="border-t border-(--line)">
-                                                                            <td className="py-2 pl-14 pr-4">{row.brandName}</td>
+                                                                            <td className="py-2 ps-14 pe-4">{row.brandName}</td>
                                                                             <td className="px-4 py-2">{row.isGeneral ? "General" : "Brand"}</td>
                                                                             <td className="px-4 py-2 font-medium text-(--ink)">{formatCurrency(row.targetAmount)}</td>
                                                                             {(() => {
@@ -504,7 +494,7 @@ export default function SalesTargetsSummaryPage() {
                                                                                                 {achievedState?.status === "loading" ? (
                                                                                                     "Loading..."
                                                                                                 ) : achievedState?.status === "error" ? (
-                                                                                                    <span className="text-red-600" title={achievedState.error}>Failed</span>
+                                                                                                    <span className="text-red-600" title={achievedState.error}>{t("sts.failed")}</span>
                                                                                                 ) : (
                                                                                                     "-"
                                                                                                 )}
@@ -514,7 +504,7 @@ export default function SalesTargetsSummaryPage() {
                                                                                     );
                                                                                 }
                                                                                 const value = achievedState.byRowId[row.id] ?? 0;
-                                                                                const tone = achievementTone(value, row.targetAmount);
+                                                                                const tone = achievementTone(value, row.targetAmount, t);
                                                                                 return (
                                                                                     <>
                                                                                         <td className={`px-4 py-2 font-medium ${tone.className}`} title={tone.label}>

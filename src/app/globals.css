@@ -32,6 +32,12 @@ body {
   font-family: var(--font-display), sans-serif;
 }
 
+/* Arabic: the Arabic face leads, Latin text (tyre sizes, brands, lots) falls back to the usual fonts. */
+html[lang="ar"] body,
+html[lang="ar"] .font-display {
+  font-family: var(--font-arabic), var(--font-body), sans-serif;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation-duration: 1ms !important;

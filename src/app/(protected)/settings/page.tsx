@@ -10,34 +10,38 @@ import { getCustomerTags, getPricelists, getPoTrackingPasswordStatus, getSalesTe
 import { OdooUserCredentials } from "@/types/odoo";
 import { setSandboxMode, useSandboxMode } from "@/lib/sandbox-mode";
 import { APP_DEFINITIONS, defaultAppHrefsForRole } from "@/lib/app-permissions";
-import { Select2, type Select2Option } from "@/components/select2";
+import { Select2 } from "@/components/select2";
 import { ActivityLogSection } from "@/components/activity-log-section";
 import { logActivity } from "@/lib/client-activity";
+import { useI18n } from "@/lib/i18n/provider";
+import type { MessageKey } from "@/lib/i18n/messages/en";
+import { NAV_LABEL_KEYS } from "@/lib/i18n/nav";
+import { LanguageSwitcher } from "@/components/language-switcher";
 
 type Role = "admin" | "purchase" | "salesperson" | "sales_manager" | "accountant" | "manager" | "store" | "customer_service" | "user";
 
-const ROLE_LABELS: Record<Role, string> = {
-    admin: "admin",
-    purchase: "purchase",
-    salesperson: "salesperson",
-    sales_manager: "sales manager",
-    accountant: "accountant",
-    manager: "manager",
-    store: "store",
-    customer_service: "customer service",
-    user: "user (sales orders only)",
+const ROLE_LABEL_KEYS: Record<Role, MessageKey> = {
+    admin: "settings.role.admin",
+    purchase: "settings.role.purchase",
+    salesperson: "settings.role.salesperson",
+    sales_manager: "settings.role.sales_manager",
+    accountant: "settings.role.accountant",
+    manager: "settings.role.manager",
+    store: "settings.role.store",
+    customer_service: "settings.role.customer_service",
+    user: "settings.role.user",
 };
 
-const ROLE_OPTIONS: Select2Option[] = [
-    { value: "purchase", label: "Purchase" },
-    { value: "salesperson", label: "Salesperson" },
-    { value: "sales_manager", label: "Sales Manager" },
-    { value: "accountant", label: "Accountant" },
-    { value: "manager", label: "Manager" },
-    { value: "store", label: "Store" },
-    { value: "customer_service", label: "Customer Service" },
-    { value: "user", label: "User (Fast Orders only)" },
-    { value: "admin", label: "Admin" },
+const ROLE_OPTIONS: Array<{ value: Role; label: MessageKey }> = [
+    { value: "purchase", label: "settings.roleOpt.purchase" },
+    { value: "salesperson", label: "settings.roleOpt.salesperson" },
+    { value: "sales_manager", label: "settings.roleOpt.sales_manager" },
+    { value: "accountant", label: "settings.roleOpt.accountant" },
+    { value: "manager", label: "settings.roleOpt.manager" },
+    { value: "store", label: "settings.roleOpt.store" },
+    { value: "customer_service", label: "settings.roleOpt.customer_service" },
+    { value: "user", label: "settings.roleOpt.user" },
+    { value: "admin", label: "settings.roleOpt.admin" },
 ];
 
 type UserRow = { id: string; email: string; role: Role; createdAt: string | null; enabledApps: string[] | null; salesTeamId: number | null; customerTags: { all: boolean; ids: number[] } | null; allowedPricelistIds: number[] | null; showAllDocuments: boolean; seeAllDocuments: boolean };
@@ -52,15 +56,16 @@ const initialSystemState = { url: "", db: "" };
 
 type SettingsTab = "login" | "connection" | "po" | "users" | "activity";
 
-const SETTINGS_TABS: Array<{ id: SettingsTab; label: string; icon: LucideIcon; adminOnly: boolean }> = [
-    { id: "users", label: "Users", icon: Users, adminOnly: true },
-    { id: "activity", label: "Activity Log", icon: History, adminOnly: true },
-    { id: "login", label: "My Odoo Login", icon: UserRound, adminOnly: false },
-    { id: "connection", label: "Odoo Connection", icon: Plug, adminOnly: true },
-    { id: "po", label: "PO Tracking Password", icon: KeyRound, adminOnly: true },
+const SETTINGS_TABS: Array<{ id: SettingsTab; label: MessageKey; icon: LucideIcon; adminOnly: boolean }> = [
+    { id: "users", label: "settings.tab.users", icon: Users, adminOnly: true },
+    { id: "activity", label: "settings.tab.activity", icon: History, adminOnly: true },
+    { id: "login", label: "settings.tab.login", icon: UserRound, adminOnly: false },
+    { id: "connection", label: "settings.tab.connection", icon: Plug, adminOnly: true },
+    { id: "po", label: "settings.tab.po", icon: KeyRound, adminOnly: true },
 ];
 
 export default function SettingsPage() {
+    const { t } = useI18n();
     const { user, role, impersonate } = useAuth();
     const router = useRouter();
     const [impersonatingId, setImpersonatingId] = useState<string | null>(null);
@@ -132,11 +137,11 @@ export default function SettingsPage() {
         const auth = getAuth();
         const current = auth.currentUser;
         if (!current) {
-            throw new Error("User not authenticated");
+            throw new Error(t("settings.userNotAuthenticated"));
         }
 
         return current.getIdToken();
-    }, []);
+    }, [t]);
 
     const loadUsers = useCallback(async () => {
         setUsersLoading(true);
@@ -156,16 +161,16 @@ export default function SettingsPage() {
             };
 
             if (!response.ok || result.error) {
-                throw new Error(result.error ?? "Failed to load users.");
+                throw new Error(result.error ?? t("settings.failedToLoadUsers"));
             }
 
             setUsers(result.users ?? []);
         } catch (error) {
-            setUsersMessage(error instanceof Error ? error.message : "Failed to load users.");
+            setUsersMessage(error instanceof Error ? error.message : t("settings.failedToLoadUsers"));
         } finally {
             setUsersLoading(false);
         }
-    }, [getBearerToken]);
+    }, [getBearerToken, t]);
 
     useEffect(() => {
         if (!user || loadedTabs.current.has(tab)) return;
@@ -178,7 +183,7 @@ export default function SettingsPage() {
                 .then((saved) => {
                     if (saved) setValues(saved);
                 })
-                .catch((error) => setMessage(error instanceof Error ? `Failed to load settings: ${error.message}` : "Failed to load settings."))
+                .catch((error) => setMessage(error instanceof Error ? t("settings.loadFailedWith", { error: error.message }) : t("settings.failedToLoadSettings")))
                 .finally(() => setLoading(false));
         } else if (tab === "connection") {
             setSystemLoading(true);
@@ -191,7 +196,7 @@ export default function SettingsPage() {
                         setSandboxSaved(true);
                     }
                 })
-                .catch((error) => setSystemMessage(error instanceof Error ? error.message : "Failed to load system settings."))
+                .catch((error) => setSystemMessage(error instanceof Error ? error.message : t("settings.failedToLoadSystem")))
                 .finally(() => setSystemLoading(false));
         } else if (tab === "po") {
             getPoTrackingPasswordStatus()
@@ -206,7 +211,7 @@ export default function SettingsPage() {
                 void loadUsers();
             }
         }
-    }, [tab, user, role, loadUsers]);
+    }, [tab, user, role, loadUsers, t]);
 
     async function handleSubmit(event: FormEvent) {
         event.preventDefault();
@@ -220,9 +225,9 @@ export default function SettingsPage() {
         try {
             await saveOdooSettings(user.uid, values);
             void logActivity({ action: "Changed their own Odoo login", category: "settings", detail: values.username });
-            setMessage("Settings saved successfully.");
+            setMessage(t("settings.msg.saved"));
         } catch (error) {
-            setMessage(error instanceof Error ? error.message : "Failed to save settings.");
+            setMessage(error instanceof Error ? error.message : t("settings.failedToSaveSettings"));
         } finally {
             setSaving(false);
         }
@@ -236,9 +241,9 @@ export default function SettingsPage() {
 
         try {
             await saveSystemOdooSettings(systemValues);
-            setSystemMessage("System Odoo connection saved successfully.");
+            setSystemMessage(t("settings.msg.systemSaved"));
         } catch (error) {
-            setSystemMessage(error instanceof Error ? error.message : "Failed to save system settings.");
+            setSystemMessage(error instanceof Error ? error.message : t("settings.failedToSaveSystem"));
         } finally {
             setSystemSaving(false);
         }
@@ -251,9 +256,9 @@ export default function SettingsPage() {
         try {
             await saveSandboxOdooSettings(sandboxValues);
             setSandboxSaved(true);
-            setSandboxMessage("Sandbox connection saved.");
+            setSandboxMessage(t("settings.msg.sandboxSaved"));
         } catch (error) {
-            setSandboxMessage(error instanceof Error ? error.message : "Failed to save the sandbox settings.");
+            setSandboxMessage(error instanceof Error ? error.message : t("settings.failedToSaveThe"));
         } finally {
             setSandboxSaving(false);
         }
@@ -272,9 +277,9 @@ export default function SettingsPage() {
             const result = await savePoTrackingPassword(clear ? "" : poPassword);
             setPoPasswordSet(result.isSet);
             setPoPassword("");
-            setPoPasswordMessage(result.isSet ? "PO Tracking update password saved." : "Password removed — PO Tracking updates are no longer protected.");
+            setPoPasswordMessage(result.isSet ? t("settings.poTrackingUpdatePassword2") : t("settings.passwordRemovedPoTracking"));
         } catch (error) {
-            setPoPasswordMessage(error instanceof Error ? error.message : "Failed to save the password.");
+            setPoPasswordMessage(error instanceof Error ? error.message : t("settings.failedToSaveThe2"));
         } finally {
             setPoPasswordSaving(false);
         }
@@ -298,14 +303,14 @@ export default function SettingsPage() {
 
             const result = (await response.json()) as { error?: string };
             if (!response.ok || result.error) {
-                throw new Error(result.error ?? "Failed to create user.");
+                throw new Error(result.error ?? t("settings.failedToCreateUser"));
             }
 
-            setUsersMessage("User created successfully.");
+            setUsersMessage(t("settings.msg.userCreated"));
             setNewUser({ email: "", password: "", role: "purchase" });
             await loadUsers();
         } catch (error) {
-            setUsersMessage(error instanceof Error ? error.message : "Failed to create user.");
+            setUsersMessage(error instanceof Error ? error.message : t("settings.failedToCreateUser"));
         } finally {
             setCreatingUser(false);
         }
@@ -325,7 +330,7 @@ export default function SettingsPage() {
         setPricelistsError(null);
         getPricelists({ all: true })
             .then((data) => setPricelistOptions(data.pricelists.map((list) => ({ id: list.id, name: list.currency ? `${list.name} (${list.currency})` : list.name }))))
-            .catch((loadError) => setPricelistsError(loadError instanceof Error ? loadError.message : "Failed to load pricelists."))
+            .catch((loadError) => setPricelistsError(loadError instanceof Error ? loadError.message : t("settings.failedToLoadPricelists")))
             .finally(() => setPricelistsLoading(false));
         setTagsLoading(true);
         setTagsError(null);
@@ -337,7 +342,7 @@ export default function SettingsPage() {
                     setTagIds(data.tags.filter((tag) => tag.name.trim().toLowerCase() === "customer act").map((tag) => tag.id));
                 }
             })
-            .catch((loadError) => setTagsError(loadError instanceof Error ? loadError.message : "Failed to load customer tags."))
+            .catch((loadError) => setTagsError(loadError instanceof Error ? loadError.message : t("settings.failedToLoadCustomer")))
             .finally(() => setTagsLoading(false));
 
         if (target.role === "sales_manager") {
@@ -346,7 +351,7 @@ export default function SettingsPage() {
             getSalesTeams()
                 .then((data) => setSalesTeams(data.teams))
                 .catch((loadError) =>
-                    setSalesTeamsError(loadError instanceof Error ? loadError.message : "Failed to load sales teams.")
+                    setSalesTeamsError(loadError instanceof Error ? loadError.message : t("settings.failedToLoadSales"))
                 )
                 .finally(() => setSalesTeamsLoading(false));
         }
@@ -386,13 +391,13 @@ export default function SettingsPage() {
 
             const result = (await response.json()) as { error?: string };
             if (!response.ok || result.error) {
-                throw new Error(result.error ?? "Failed to update permissions.");
+                throw new Error(result.error ?? t("settings.failedToUpdatePermissions"));
             }
 
             setPermissionsUser(null);
             await loadUsers();
         } catch (error) {
-            setPermissionsError(error instanceof Error ? error.message : "Failed to update permissions.");
+            setPermissionsError(error instanceof Error ? error.message : t("settings.failedToUpdatePermissions"));
         } finally {
             setPermissionsSaving(false);
         }
@@ -428,13 +433,13 @@ export default function SettingsPage() {
 
             const result = (await response.json()) as { error?: string };
             if (!response.ok || result.error) {
-                throw new Error(result.error ?? "Failed to update user.");
+                throw new Error(result.error ?? t("settings.failedToUpdateUser"));
             }
 
             setEditingUser(null);
             await loadUsers();
         } catch (error) {
-            setEditError(error instanceof Error ? error.message : "Failed to update user.");
+            setEditError(error instanceof Error ? error.message : t("settings.failedToUpdateUser"));
         } finally {
             setEditSaving(false);
         }
@@ -457,13 +462,13 @@ export default function SettingsPage() {
 
             const result = (await response.json()) as { error?: string };
             if (!response.ok || result.error) {
-                throw new Error(result.error ?? "Failed to delete user.");
+                throw new Error(result.error ?? t("settings.failedToDeleteUser"));
             }
 
             setDeletingUser(null);
             await loadUsers();
         } catch (error) {
-            setDeleteError(error instanceof Error ? error.message : "Failed to delete user.");
+            setDeleteError(error instanceof Error ? error.message : t("settings.failedToDeleteUser"));
         } finally {
             setDeleteSaving(false);
         }
@@ -471,7 +476,7 @@ export default function SettingsPage() {
 
     return (
         <section className="max-w-5xl space-y-6">
-            <nav className="flex flex-wrap gap-1 rounded-2xl border border-(--line) bg-(--card) p-1.5" aria-label="Settings sections" role="tablist">
+            <nav className="flex flex-wrap gap-1 rounded-2xl border border-(--line) bg-(--card) p-1.5" aria-label={t("settings.settingsSections")} role="tablist">
                 {SETTINGS_TABS.filter((item) => !item.adminOnly || role === "admin").map((item) => {
                     const Icon = item.icon;
                     const active = tab === item.id;
@@ -485,7 +490,7 @@ export default function SettingsPage() {
                             className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition ${active ? "bg-(--brand) text-white shadow-sm" : "text-(--ink-soft) hover:bg-(--chip) hover:text-(--ink)"}`}
                         >
                             <Icon className="h-4 w-4" aria-hidden="true" />
-                            {item.label}
+                            {t(item.label)}
                         </button>
                     );
                 })}
@@ -493,15 +498,14 @@ export default function SettingsPage() {
 
             {role === "admin" && tab === "connection" ? (
                 <article className="rounded-3xl border border-(--line) bg-(--card) p-6">
-                    <h1 className="font-display text-2xl">System Odoo Connection</h1>
+                    <h1 className="font-display text-2xl">{t("settings.systemOdooConnection")}</h1>
                     <p className="mt-1 text-sm text-(--ink-soft)">
-                        The Odoo URL and Database are shared by every user in this app — set them once here. Each
-                        user still logs in with their own username and password below.
+                        {t("settings.theOdooUrlAnd")}
                     </p>
 
                     <form onSubmit={handleSystemSubmit} className="mt-6 grid gap-4 sm:grid-cols-2">
                         <label className="sm:col-span-2">
-                            <span className="mb-1 block text-sm text-(--ink-soft)">Odoo URL</span>
+                            <span className="mb-1 block text-sm text-(--ink-soft)">{t("settings.odooUrl")}</span>
                             <input
                                 value={systemValues.url}
                                 onChange={(event) => setSystemValues((prev) => ({ ...prev, url: event.target.value }))}
@@ -513,7 +517,7 @@ export default function SettingsPage() {
                         </label>
 
                         <label className="sm:col-span-2">
-                            <span className="mb-1 block text-sm text-(--ink-soft)">Database</span>
+                            <span className="mb-1 block text-sm text-(--ink-soft)">{t("settings.database")}</span>
                             <input
                                 value={systemValues.db}
                                 onChange={(event) => setSystemValues((prev) => ({ ...prev, db: event.target.value }))}
@@ -528,7 +532,7 @@ export default function SettingsPage() {
                             disabled={systemSaving || systemLoading}
                             className="sm:col-span-2 rounded-xl bg-(--brand) px-4 py-2.5 font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                         >
-                            {systemSaving ? "Saving..." : "Save System Settings"}
+                            {systemSaving ? t("settings.saving") : t("settings.saveSystemSettings")}
                         </button>
                     </form>
 
@@ -539,17 +543,14 @@ export default function SettingsPage() {
 
             {role === "admin" && tab === "connection" ? (
                 <article className="mt-6 rounded-3xl border border-violet-200 bg-(--card) p-6">
-                    <h2 className="font-display text-2xl">Sandbox Odoo</h2>
+                    <h2 className="font-display text-2xl">{t("settings.sandboxOdoo")}</h2>
                     <p className="mt-1 text-sm text-(--ink-soft)">
-                        A test Odoo (for example an odoo.sh staging branch) you can switch to for testing. It is a switch
-                        in <strong>this browser only</strong> — other users keep working on the live system, and it only
-                        works for admins. Accounts sign in to the sandbox with the same Odoo username and password they
-                        already saved, and you can also use it while logged in as another user.
+                        {t("settings.aTestOdooFor")} <strong>{t("settings.thisBrowserOnly")}</strong> {t("settings.otherUsersKeepWorking")}
                     </p>
 
                     <form onSubmit={handleSandboxSubmit} className="mt-4 grid gap-4 sm:grid-cols-2">
                         <label className="sm:col-span-2">
-                            <span className="mb-1 block text-sm text-(--ink-soft)">Sandbox Odoo URL</span>
+                            <span className="mb-1 block text-sm text-(--ink-soft)">{t("settings.sandboxOdooUrl")}</span>
                             <input
                                 value={sandboxValues.url}
                                 onChange={(event) => setSandboxValues((prev) => ({ ...prev, url: event.target.value }))}
@@ -559,7 +560,7 @@ export default function SettingsPage() {
                             />
                         </label>
                         <label className="sm:col-span-2">
-                            <span className="mb-1 block text-sm text-(--ink-soft)">Sandbox Database</span>
+                            <span className="mb-1 block text-sm text-(--ink-soft)">{t("settings.sandboxDatabase")}</span>
                             <input
                                 value={sandboxValues.db}
                                 onChange={(event) => setSandboxValues((prev) => ({ ...prev, db: event.target.value }))}
@@ -572,7 +573,7 @@ export default function SettingsPage() {
                             disabled={sandboxSaving}
                             className="sm:col-span-2 rounded-xl border border-violet-300 bg-violet-50 px-4 py-2.5 font-medium text-violet-800 disabled:cursor-not-allowed disabled:opacity-70"
                         >
-                            {sandboxSaving ? "Saving..." : "Save Sandbox Settings"}
+                            {sandboxSaving ? t("settings.saving") : t("settings.saveSandboxSettings")}
                         </button>
                     </form>
                     {sandboxMessage ? <p className="mt-3 text-sm text-(--ink-soft)">{sandboxMessage}</p> : null}
@@ -580,10 +581,10 @@ export default function SettingsPage() {
                     <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-violet-50 px-4 py-3">
                         <div>
                             <p className="text-sm font-medium">
-                                This browser is using: {sandboxOn ? "the Sandbox Odoo" : "the live Odoo"}
+                                {sandboxOn ? t("settings.usingSandbox") : t("settings.usingLive")}
                             </p>
                             <p className="text-xs text-(--ink-soft)">
-                                {sandboxSaved ? "Switching reloads the page." : "Save the sandbox URL and database first."}
+                                {sandboxSaved ? t("settings.switchingReloadsThePage") : t("settings.saveTheSandboxUrl")}
                             </p>
                         </div>
                         <button
@@ -592,7 +593,7 @@ export default function SettingsPage() {
                             onClick={() => toggleSandbox(!sandboxOn)}
                             className={`rounded-xl px-4 py-2.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-60 ${sandboxOn ? "bg-slate-700" : "bg-violet-600"}`}
                         >
-                            {sandboxOn ? "Switch back to live" : "Use sandbox in this browser"}
+                            {sandboxOn ? t("settings.switchBackToLive") : t("settings.useSandboxInThis")}
                         </button>
                     </div>
                 </article>
@@ -600,10 +601,9 @@ export default function SettingsPage() {
 
             {role === "admin" && tab === "po" ? (
                 <article className="rounded-3xl border border-(--line) bg-(--card) p-6">
-                    <h2 className="font-display text-2xl">PO Tracking Update Password</h2>
+                    <h2 className="font-display text-2xl">{t("settings.poTrackingUpdatePassword")}</h2>
                     <p className="mt-1 text-sm text-(--ink-soft)">
-                        Updating shipment tracking uses paid API requests. Set a password that users must enter before
-                        they can update. {poPasswordSet ? "A password is currently set." : "No password is set, so anyone can update."}
+                        {t("settings.poPasswordIntro")} {poPasswordSet ? t("settings.aPasswordIsCurrently") : t("settings.noPasswordIsSet")}
                     </p>
                     <form
                         onSubmit={(event) => {
@@ -616,7 +616,7 @@ export default function SettingsPage() {
                             type="password"
                             value={poPassword}
                             onChange={(event) => setPoPassword(event.target.value)}
-                            placeholder={poPasswordSet ? "New password" : "Password"}
+                            placeholder={poPasswordSet ? t("settings.newPassword") : t("settings.password.placeholder")}
                             autoComplete="new-password"
                             className="min-w-60 flex-1 rounded-xl border border-(--line) bg-white px-4 py-2.5"
                         />
@@ -625,7 +625,7 @@ export default function SettingsPage() {
                             disabled={poPasswordSaving || !poPassword}
                             className="rounded-xl bg-(--brand) px-4 py-2.5 font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                         >
-                            {poPasswordSaving ? "Saving..." : poPasswordSet ? "Change password" : "Set password"}
+                            {poPasswordSaving ? t("settings.saving") : poPasswordSet ? t("settings.changePassword") : t("settings.setPassword")}
                         </button>
                         {poPasswordSet ? (
                             <button
@@ -634,7 +634,7 @@ export default function SettingsPage() {
                                 disabled={poPasswordSaving}
                                 className="rounded-xl border border-(--line) bg-white px-4 py-2.5 font-medium disabled:opacity-70"
                             >
-                                Remove password
+                                {t("settings.removePassword")}
                             </button>
                         ) : null}
                     </form>
@@ -644,20 +644,20 @@ export default function SettingsPage() {
 
             {tab === "login" ? (
             <article className="rounded-3xl border border-(--line) bg-(--card) p-6">
-                <h1 className="font-display text-2xl">Your Odoo Login</h1>
+                <h1 className="font-display text-2xl">{t("settings.yourOdooLogin")}</h1>
                 <p className="mt-1 text-sm text-(--ink-soft)">
-                    This app connects to Odoo as you, so you see exactly what your Odoo access rights allow. Enter
-                    your real Odoo email and password below &mdash; this is separate from your OdooPlus sign-in, so
-                    the two don&apos;t need to match. If your Odoo user has two-factor authentication enabled, use an
-                    Odoo API key as the password instead. The URL and Database are configured system-wide by an
-                    admin.
+                    {t("settings.loginIntro")}
                 </p>
 
-                {loading ? <p className="mt-4 text-sm text-(--ink-soft)">Loading your saved login...</p> : null}
+                <div className="mt-4 max-w-xs">
+                    <LanguageSwitcher />
+                </div>
+
+                {loading ? <p className="mt-4 text-sm text-(--ink-soft)">{t("settings.loadingYourSavedLogin")}</p> : null}
 
                 <form onSubmit={handleSubmit} className="mt-6 grid gap-4 sm:grid-cols-2">
                     <label>
-                        <span className="mb-1 block text-sm text-(--ink-soft)">Username</span>
+                        <span className="mb-1 block text-sm text-(--ink-soft)">{t("settings.username")}</span>
                         <input
                             value={values.username}
                             onChange={(event) =>
@@ -669,7 +669,7 @@ export default function SettingsPage() {
                     </label>
 
                     <label>
-                        <span className="mb-1 block text-sm text-(--ink-soft)">Password</span>
+                        <span className="mb-1 block text-sm text-(--ink-soft)">{t("settings.password")}</span>
                         <input
                             type="password"
                             value={values.password}
@@ -686,7 +686,7 @@ export default function SettingsPage() {
                         disabled={saving}
                         className="sm:col-span-2 rounded-xl bg-(--brand) px-4 py-2.5 font-medium text-white"
                     >
-                        {saving ? "Saving..." : "Save Settings"}
+                        {saving ? t("settings.saving") : t("settings.saveSettings")}
                     </button>
                 </form>
 
@@ -696,17 +696,12 @@ export default function SettingsPage() {
 
             {role === "admin" && tab === "users" ? (
                 <article className="rounded-3xl border border-(--line) bg-(--card) p-6">
-                    <h2 className="font-display text-2xl">User Management</h2>
-                    <p className="mt-1 text-sm text-(--ink-soft)">
-                        Create app accounts with any email and password you like &mdash; these sign people into
-                        OdooPlus only and are unrelated to Odoo. Each person then connects their own account to Odoo
-                        by entering their real Odoo email and password under &quot;Your Odoo Login&quot; in Settings,
-                        so they see exactly what their own Odoo access rights allow.
-                    </p>
+                    <h2 className="font-display text-2xl">{t("settings.userManagement")}</h2>
+                    <p className="mt-1 text-sm text-(--ink-soft)">{t("rx.settingspagetsx700")}</p>
 
                     <form onSubmit={handleCreateUser} className="mt-5 grid gap-4 md:grid-cols-4">
                         <label className="md:col-span-2">
-                            <span className="mb-1 block text-sm text-(--ink-soft)">Email</span>
+                            <span className="mb-1 block text-sm text-(--ink-soft)">{t("settings.email")}</span>
                             <input
                                 type="email"
                                 value={newUser.email}
@@ -716,7 +711,7 @@ export default function SettingsPage() {
                             />
                         </label>
                         <label>
-                            <span className="mb-1 block text-sm text-(--ink-soft)">Password</span>
+                            <span className="mb-1 block text-sm text-(--ink-soft)">{t("settings.password")}</span>
                             <input
                                 type="password"
                                 value={newUser.password}
@@ -727,11 +722,11 @@ export default function SettingsPage() {
                             />
                         </label>
                         <label>
-                            <span className="mb-1 block text-sm text-(--ink-soft)">Role</span>
+                            <span className="mb-1 block text-sm text-(--ink-soft)">{t("settings.role")}</span>
                             <Select2
                                 value={newUser.role}
                                 onChange={(next) => setNewUser((prev) => ({ ...prev, role: next as Role }))}
-                                options={ROLE_OPTIONS}
+                                options={ROLE_OPTIONS.map((option) => ({ value: option.value, label: t(option.label) }))}
                             />
                         </label>
 
@@ -740,27 +735,27 @@ export default function SettingsPage() {
                             disabled={creatingUser}
                             className="md:col-span-4 rounded-xl bg-(--brand) px-4 py-2.5 font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                         >
-                            {creatingUser ? "Creating user..." : "Add User"}
+                            {creatingUser ? t("settings.creatingUser") : t("settings.addUser")}
                         </button>
                     </form>
 
                     {usersMessage ? <p className="mt-4 text-sm text-(--ink-soft)">{usersMessage}</p> : null}
 
                     <div className="mt-5 overflow-hidden rounded-xl border border-(--line)">
-                        <table className="w-full border-collapse text-left text-sm">
+                        <table className="w-full border-collapse text-start text-sm">
                             <thead className="bg-(--chip) text-(--ink-soft)">
                                 <tr>
-                                    <th className="px-4 py-3 font-medium">Email</th>
-                                    <th className="px-4 py-3 font-medium">Role</th>
-                                    <th className="px-4 py-3 font-medium">Created At</th>
-                                    <th className="px-4 py-3 font-medium">Actions</th>
+                                    <th className="px-4 py-3 font-medium">{t("settings.email")}</th>
+                                    <th className="px-4 py-3 font-medium">{t("settings.role")}</th>
+                                    <th className="px-4 py-3 font-medium">{t("settings.createdAt")}</th>
+                                    <th className="px-4 py-3 font-medium">{t("settings.actions")}</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {users.map((item) => (
                                     <tr key={item.id} className="border-t border-(--line)">
                                         <td className="px-4 py-3">{item.email || "-"}</td>
-                                        <td className="px-4 py-3 uppercase">{ROLE_LABELS[item.role] ?? item.role}</td>
+                                        <td className="px-4 py-3 uppercase">{t(ROLE_LABEL_KEYS[item.role] ?? "settings.role.user")}</td>
                                         <td className="px-4 py-3">{item.createdAt ? item.createdAt.slice(0, 10) : "-"}</td>
                                         <td className="px-4 py-3">
                                             <div className="flex items-center gap-1.5">
@@ -771,11 +766,11 @@ export default function SettingsPage() {
                                                         setUsersMessage(null);
                                                         impersonate(item.id)
                                                             .then(() => router.push("/dashboard"))
-                                                            .catch((error) => setUsersMessage(error instanceof Error ? error.message : "Failed to log in as user."))
+                                                            .catch((error) => setUsersMessage(error instanceof Error ? error.message : t("settings.failedToLogIn")))
                                                             .finally(() => setImpersonatingId(null));
                                                     }}
                                                     disabled={item.id === user?.uid || item.role === "admin" || impersonatingId !== null}
-                                                    title={item.role === "admin" ? "Cannot log in as another admin" : "Log in as this user"}
+                                                    title={item.role === "admin" ? t("settings.cannotLogInAs") : t("settings.logInAsThis")}
                                                     className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-(--line) bg-white text-amber-600 hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-40"
                                                 >
                                                     <UserCheck className="h-4 w-4" aria-hidden="true" />
@@ -783,7 +778,7 @@ export default function SettingsPage() {
                                                 <button
                                                     type="button"
                                                     onClick={() => openPermissions(item)}
-                                                    title={item.role === "admin" ? "Customer tags (admins always have access to every app)" : "Manage app permissions"}
+                                                    title={item.role === "admin" ? t("settings.customerTagsAdminsAlways") : t("settings.manageAppPermissions")}
                                                     className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-(--line) bg-white text-(--brand) hover:bg-(--chip) disabled:cursor-not-allowed disabled:opacity-40"
                                                 >
                                                     <Shield className="h-4 w-4" aria-hidden="true" />
@@ -791,7 +786,7 @@ export default function SettingsPage() {
                                                 <button
                                                     type="button"
                                                     onClick={() => openEdit(item)}
-                                                    title="Edit user"
+                                                    title={t("settings.editUser")}
                                                     className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-(--line) bg-white text-(--ink) hover:bg-(--chip)"
                                                 >
                                                     <Pencil className="h-4 w-4" aria-hidden="true" />
@@ -803,7 +798,7 @@ export default function SettingsPage() {
                                                         setDeleteError(null);
                                                     }}
                                                     disabled={item.id === user?.uid}
-                                                    title={item.id === user?.uid ? "You cannot delete your own account" : "Delete user"}
+                                                    title={item.id === user?.uid ? t("settings.youCannotDeleteYour") : t("settings.deleteUser2")}
                                                     className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-(--line) bg-white text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"
                                                 >
                                                     <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -815,14 +810,14 @@ export default function SettingsPage() {
                                 {!usersLoading && users.length === 0 ? (
                                     <tr>
                                         <td className="px-4 py-3 text-(--ink-soft)" colSpan={4}>
-                                            No users found in Firestore users collection.
+                                            {t("settings.noUsersFoundIn")}
                                         </td>
                                     </tr>
                                 ) : null}
                                 {usersLoading ? (
                                     <tr>
                                         <td className="px-4 py-3 text-(--ink-soft)" colSpan={4}>
-                                            Loading users...
+                                            {t("settings.loadingUsers")}
                                         </td>
                                     </tr>
                                 ) : null}
@@ -904,6 +899,7 @@ function ModalShell({
     onClose: () => void;
     children: ReactNode;
 }) {
+    const { t } = useI18n();
     useEffect(() => {
         function onKeyDown(event: KeyboardEvent) {
             if (event.key === "Escape") {
@@ -931,7 +927,7 @@ function ModalShell({
                     <button
                         type="button"
                         onClick={onClose}
-                        aria-label="Close"
+                        aria-label={t("settings.close")}
                         className="cursor-pointer rounded-lg p-1 text-(--ink-soft) hover:bg-(--chip)"
                     >
                         <X className="h-5 w-5" aria-hidden="true" />
@@ -1004,18 +1000,18 @@ function PermissionsModal({
     onReset: () => void;
     onClose: () => void;
 }) {
+    const { t } = useI18n();
     const isAdmin = target.role === "admin";
     const isOverride = target.enabledApps !== null;
 
     return (
-        <ModalShell title="App Permissions" subtitle={target.email} onClose={onClose}>
+        <ModalShell title={t("settings.appPermissions")} subtitle={target.email} onClose={onClose}>
             <p className="text-sm text-(--ink-soft)">
                 {isAdmin ? (
-                    <>Admins always have access to every app. You can still limit which customers {target.email} sees below.</>
+                    <>{t("settings.adminAllApps", { email: target.email })}</>
                 ) : (
                     <>
-                        Choose which apps {target.email} can access. This overrides the default apps for the{" "}
-                        <span className="font-medium">{ROLE_LABELS[target.role] ?? target.role}</span> role.
+                        {t("settings.chooseApps", { email: target.email, role: t(ROLE_LABEL_KEYS[target.role] ?? "settings.role.user") })}
                     </>
                 )}
             </p>
@@ -1033,7 +1029,7 @@ function PermissionsModal({
                             onChange={() => onToggle(app.href)}
                             className="h-4 w-4 rounded border-(--line)"
                         />
-                        <span className="text-sm">{app.label}</span>
+                        <span className="text-sm">{NAV_LABEL_KEYS[app.href] ? t(NAV_LABEL_KEYS[app.href]) : app.label}</span>
                     </label>
                 ))}
             </div>
@@ -1056,10 +1052,9 @@ function PermissionsModal({
                     className="mt-0.5 h-4 w-4 rounded border-(--line)"
                 />
                 <span className="text-sm">
-                    <span className="font-medium">See all documents</span>
+                    <span className="font-medium">{t("settings.seeAllDocuments")}</span>
                     <span className="mt-0.5 block text-xs text-(--ink-soft)">
-                        For customer service. On: every sales order, quotation and invoice of every salesperson, assigned or not, whatever the customer tags.
-                        Off: the usual limits below apply.
+                        {t("settings.forCustomerServiceOn")}
                     </span>
                 </span>
             </label>
@@ -1072,18 +1067,17 @@ function PermissionsModal({
                     className="mt-0.5 h-4 w-4 rounded border-(--line)"
                 />
                 <span className="text-sm">
-                    <span className="font-medium">Include unassigned customers&apos; documents</span>
+                    <span className="font-medium">{t("settings.includeUnassigned")}</span>
                     <span className="mt-0.5 block text-xs text-(--ink-soft)">
-                        For salesperson accounts. Off: only customers assigned to this user (and their orders, quotations and invoices).
-                        On: also customers with no assigned salesperson. Both are limited to the customer tags above.
+                        {t("settings.forSalespersonAccountsOff")}
                     </span>
                 </span>
             </label>
 
             <TagMultiSelect
-                label="Allowed pricelists"
-                allLabel="All pricelists"
-                defaultLabel="All pricelists (no limit)"
+                label={t("settings.allowedPricelists")}
+                allLabel={t("settings.allPricelists")}
+                defaultLabel={t("settings.allPricelistsNoLimit")}
                 noun="pricelists"
                 hideAll
                 tags={pricelists}
@@ -1097,20 +1091,18 @@ function PermissionsModal({
 
             {target.role === "sales_manager" ? (
                 <div className="mt-4">
-                    <span className="mb-1 block text-sm font-medium">Sales Team</span>
+                    <span className="mb-1 block text-sm font-medium">{t("settings.salesTeam")}</span>
                     <Select2
                         value={salesTeamId}
                         onChange={onSalesTeamChange}
                         options={[
-                            { value: "", label: "All salespeople (no team)" },
+                            { value: "", label: t("settings.allSalespeople") },
                             ...salesTeams.map((team) => ({ value: String(team.id), label: team.name })),
                         ]}
                         loading={salesTeamsLoading}
-                        placeholder="All salespeople (no team)"
+                        placeholder={t("settings.allSalespeopleNoTeam")}
                     />
-                    <p className="mt-1 text-xs text-(--ink-soft)">
-                        When a team is selected, this manager only sees that team&apos;s members in the Salesperson lists.
-                    </p>
+                    <p className="mt-1 text-xs text-(--ink-soft)">{t("rx.settingspagetsx1110")}</p>
                     {salesTeamsError ? <p className="mt-1 text-xs text-red-600">{salesTeamsError}</p> : null}
                 </div>
             ) : null}
@@ -1124,16 +1116,16 @@ function PermissionsModal({
                     disabled={saving}
                     className="rounded-xl bg-(--brand) px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                 >
-                    {saving ? "Saving..." : "Save Permissions"}
+                    {saving ? t("settings.saving") : t("settings.savePermissions")}
                 </button>
                 <button
                     type="button"
                     onClick={onReset}
                     disabled={saving || !isOverride || isAdmin}
-                    title={isOverride ? "Revert to the role's default apps" : "Already using role defaults"}
+                    title={isOverride ? t("settings.revertToTheRole") : t("settings.alreadyUsingRoleDefaults")}
                     className="rounded-xl border border-(--line) bg-white px-4 py-2 text-sm font-medium text-(--ink) disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                    Reset to Role Default
+                    {t("settings.resetToRoleDefault")}
                 </button>
             </div>
         </ModalShell>
@@ -1148,16 +1140,16 @@ function TagMultiSelect({
     onAll,
     selected,
     onSelected,
-    label = "Customer tags",
-    allLabel = "All customers",
-    defaultLabel = "Default (Customer ACT)",
+    label: labelProp,
+    allLabel: allLabelProp,
+    defaultLabel: defaultLabelProp,
     noun = "tags",
     hideAll = false,
 }: {
     label?: string;
     allLabel?: string;
     defaultLabel?: string;
-    noun?: string;
+    noun?: "tags" | "pricelists";
     /** No "all" checkbox: an empty selection already means everything. */
     hideAll?: boolean;
     tags: CustomerTag[];
@@ -1168,6 +1160,10 @@ function TagMultiSelect({
     selected: number[];
     onSelected: (value: number[]) => void;
 }) {
+    const { t, tn } = useI18n();
+    const label = labelProp ?? t("settings.customerTags");
+    const allLabel = allLabelProp ?? t("settings.allCustomers");
+    const defaultLabel = defaultLabelProp ?? t("settings.defaultCustomerAct");
     const [open, setOpen] = useState(false);
     const [search, setSearch] = useState("");
     const rootRef = useRef<HTMLDivElement>(null);
@@ -1201,7 +1197,7 @@ function TagMultiSelect({
                     type="button"
                     onClick={() => setOpen((current) => !current)}
                     aria-expanded={open}
-                    className="flex min-h-10 w-full items-center justify-between gap-2 rounded-xl border border-(--line) bg-white px-3 py-1.5 text-left text-sm"
+                    className="flex min-h-10 w-full items-center justify-between gap-2 rounded-xl border border-(--line) bg-white px-3 py-1.5 text-start text-sm"
                 >
                     <span className="flex min-w-0 flex-wrap gap-1">
                         {all ? (
@@ -1213,7 +1209,7 @@ function TagMultiSelect({
                                 </span>
                             ))
                         ) : (
-                            <span className="text-(--ink-soft)">{loading ? `Loading ${noun}...` : defaultLabel}</span>
+                            <span className="text-(--ink-soft)">{loading ? t(`settings.ms.${noun}.loading` as MessageKey) : defaultLabel}</span>
                         )}
                     </span>
                     <ChevronDown className={`h-4 w-4 shrink-0 text-(--ink-soft) transition ${open ? "rotate-180" : ""}`} />
@@ -1223,7 +1219,7 @@ function TagMultiSelect({
                         {hideAll ? null : (
                             <label className="flex cursor-pointer items-center gap-2.5 border-b border-(--line) px-3 py-2 hover:bg-(--chip)">
                                 <input type="checkbox" checked={all} onChange={(event) => onAll(event.target.checked)} className="h-4 w-4 rounded border-(--line)" />
-                                <span className="text-sm font-medium">All customers (every tag)</span>
+                                <span className="text-sm font-medium">{t("settings.allCustomersEveryTag")}</span>
                             </label>
                         )}
                         {all ? null : (
@@ -1231,13 +1227,13 @@ function TagMultiSelect({
                                 <input
                                     value={search}
                                     onChange={(event) => setSearch(event.target.value)}
-                                    placeholder={`Search ${noun}...`}
+                                    placeholder={t(`settings.ms.${noun}.search` as MessageKey)}
                                     className="w-full border-b border-(--line) bg-transparent px-3 py-2 text-sm outline-none"
                                     autoFocus
                                 />
                                 <div className="max-h-52 overflow-y-auto p-1.5">
-                                    {loading ? <p className="px-2 py-1.5 text-sm text-(--ink-soft)">Loading {noun}...</p> : null}
-                                    {!loading && shown.length === 0 ? <p className="px-2 py-1.5 text-sm text-(--ink-soft)">No {noun} found.</p> : null}
+                                    {loading ? <p className="px-2 py-1.5 text-sm text-(--ink-soft)">{t(`settings.ms.${noun}.loading` as MessageKey)}</p> : null}
+                                    {!loading && shown.length === 0 ? <p className="px-2 py-1.5 text-sm text-(--ink-soft)">{t(`settings.ms.${noun}.none` as MessageKey)}</p> : null}
                                     {shown.map((tag) => (
                                         <label key={tag.id} className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-(--chip)">
                                             <input type="checkbox" checked={selected.includes(tag.id)} onChange={() => toggle(tag.id)} className="h-4 w-4 rounded border-(--line)" />
@@ -1249,7 +1245,7 @@ function TagMultiSelect({
                         )}
                         <div className="flex justify-end border-t border-(--line) px-3 py-1.5">
                             <button type="button" onClick={() => setOpen(false)} className="text-sm font-medium text-(--brand)">
-                                Done
+                                {t("settings.done")}
                             </button>
                         </div>
                     </div>
@@ -1258,13 +1254,13 @@ function TagMultiSelect({
             <p className="mt-1 text-xs text-(--ink-soft)">
                 {hideAll
                     ? selected.length > 0
-                        ? `This user can only use the ${selected.length} selected pricelist${selected.length === 1 ? "" : "s"} in the Price List Request.`
-                        : "Nothing selected: this user can use every pricelist."
+                        ? tn("settings.pricelistLimit", selected.length)
+                        : t("settings.nothingSelectedThisUser")
                     : all
-                    ? "This user sees all customers."
+                    ? t("settings.thisUserSeesAll")
                     : selected.length > 0
-                      ? `This user sees customers with any of the ${selected.length} selected tag${selected.length === 1 ? "" : "s"}.`
-                      : "Nothing selected: this user sees only the default \"Customer ACT\" tag."}
+                      ? tn("settings.tagLimit", selected.length)
+                      : t("settings.nothingSelectedTag")}
             </p>
             {error ? <p className="mt-1 text-xs text-red-600">{error}</p> : null}
         </div>
@@ -1288,11 +1284,12 @@ function EditUserModal({
     onSubmit: (event: FormEvent) => void;
     onClose: () => void;
 }) {
+    const { t } = useI18n();
     return (
-        <ModalShell title="Edit User" subtitle={target.email} onClose={onClose}>
+        <ModalShell title={t("settings.editUser2")} subtitle={target.email} onClose={onClose}>
             <form onSubmit={onSubmit} className="space-y-4">
                 <label className="block">
-                    <span className="mb-1 block text-sm text-(--ink-soft)">Email</span>
+                    <span className="mb-1 block text-sm text-(--ink-soft)">{t("settings.email")}</span>
                     <input
                         type="email"
                         value={form.email}
@@ -1303,22 +1300,22 @@ function EditUserModal({
                 </label>
 
                 <label className="block">
-                    <span className="mb-1 block text-sm text-(--ink-soft)">Role</span>
+                    <span className="mb-1 block text-sm text-(--ink-soft)">{t("settings.role")}</span>
                     <Select2
                         value={form.role}
                         onChange={(next) => onChange({ ...form, role: next as Role })}
-                        options={ROLE_OPTIONS}
+                        options={ROLE_OPTIONS.map((option) => ({ value: option.value, label: t(option.label) }))}
                     />
                 </label>
 
                 <label className="block">
-                    <span className="mb-1 block text-sm text-(--ink-soft)">New Password (optional)</span>
+                    <span className="mb-1 block text-sm text-(--ink-soft)">{t("settings.newPasswordOptional")}</span>
                     <input
                         type="password"
                         value={form.password}
                         onChange={(event) => onChange({ ...form, password: event.target.value })}
                         minLength={6}
-                        placeholder="Leave blank to keep current password"
+                        placeholder={t("settings.leaveBlankToKeep")}
                         className="w-full rounded-xl border border-(--line) bg-white px-4 py-2.5"
                     />
                 </label>
@@ -1330,7 +1327,7 @@ function EditUserModal({
                     disabled={saving}
                     className="w-full rounded-xl bg-(--brand) px-4 py-2.5 font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                 >
-                    {saving ? "Saving..." : "Save Changes"}
+                    {saving ? t("settings.saving") : t("settings.saveChanges")}
                 </button>
             </form>
         </ModalShell>
@@ -1350,11 +1347,11 @@ function DeleteUserModal({
     onConfirm: () => void;
     onClose: () => void;
 }) {
+    const { t } = useI18n();
     return (
-        <ModalShell title="Delete User" onClose={onClose}>
+        <ModalShell title={t("settings.deleteUser")} onClose={onClose}>
             <p className="text-sm">
-                Are you sure you want to delete <span className="font-medium">{target.email}</span>? This removes
-                their login and profile permanently and cannot be undone.
+                {t("settings.confirmDelete", { email: target.email })}
             </p>
 
             {error ? <p className="mt-3 text-sm text-red-600">{error}</p> : null}
@@ -1366,7 +1363,7 @@ function DeleteUserModal({
                     disabled={saving}
                     className="rounded-xl bg-red-600 px-4 py-2 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-70"
                 >
-                    {saving ? "Deleting..." : "Delete User"}
+                    {saving ? t("settings.deleting") : t("settings.deleteUser")}
                 </button>
                 <button
                     type="button"
@@ -1374,7 +1371,7 @@ function DeleteUserModal({
                     disabled={saving}
                     className="rounded-xl border border-(--line) bg-white px-4 py-2 text-sm font-medium text-(--ink)"
                 >
-                    Cancel
+                    {t("settings.cancel")}
                 </button>
             </div>
         </ModalShell>

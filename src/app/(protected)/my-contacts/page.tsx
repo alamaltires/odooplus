@@ -5,23 +5,25 @@ import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, FileText, LayoutGrid, List, Mail, MapPin, Phone, Search, UserRound, X } from "lucide-react";
 import { getMyContacts } from "@/lib/client-odoo";
 import { OdooContact } from "@/types/odoo";
+import { useI18n } from "@/lib/i18n/provider";
+import type { MessageKey } from "@/lib/i18n/messages/en";
 
 type ViewMode = "grid" | "list";
 type GroupBy = "none" | "company" | "tag" | "city" | "salesperson";
 
-const GROUP_OPTIONS: Array<{ value: GroupBy; label: string }> = [
-    { value: "none", label: "No grouping" },
-    { value: "company", label: "Group by Company" },
-    { value: "tag", label: "Group by Tag" },
-    { value: "city", label: "Group by City" },
-    { value: "salesperson", label: "Group by Salesperson" },
+const GROUP_OPTIONS: Array<{ value: GroupBy; label: MessageKey }> = [
+    { value: "none", label: "contacts.g.none" },
+    { value: "company", label: "contacts.g.company" },
+    { value: "tag", label: "contacts.g.tag" },
+    { value: "city", label: "contacts.g.city" },
+    { value: "salesperson", label: "contacts.g.salesperson" },
 ];
-const EMPTY_GROUP_LABEL: Record<GroupBy, string> = {
-    none: "",
-    company: "No company",
-    tag: "No tag",
-    city: "No city",
-    salesperson: "No salesperson",
+const EMPTY_GROUP_LABEL: Record<GroupBy, MessageKey | null> = {
+    none: null,
+    company: "contacts.no.company",
+    tag: "contacts.no.tag",
+    city: "contacts.no.city",
+    salesperson: "contacts.no.salesperson",
 };
 
 /** The group(s) a contact belongs to; a contact with several tags shows under each. */
@@ -67,13 +69,14 @@ function Avatar({ contact, size }: { contact: OdooContact; size: "sm" | "lg" }) 
 }
 
 function ReportButton({ customerId }: { customerId: number }) {
+    const { t } = useI18n();
     return (
         <Link
             href={`/customers/${customerId}`}
             className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-(--brand) px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:opacity-90"
         >
             <FileText className="h-3.5 w-3.5" />
-            Customer Report
+            {t("contacts.customerReport")}
         </Link>
     );
 }
@@ -96,13 +99,14 @@ function Detail({ icon: Icon, value, href }: { icon: typeof Mail; value: string;
 }
 
 function ContactCard({ contact }: { contact: OdooContact }) {
+    const { t } = useI18n();
     return (
         <article className="group flex flex-col gap-4 rounded-3xl border border-(--line) bg-(--card) p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
             <div className="flex items-center gap-3">
                 <Avatar contact={contact} size="lg" />
                 <div className="min-w-0">
                     <h2 className="truncate text-base font-semibold text-(--ink)">{contact.customerName}</h2>
-                    {contact.salespersonName !== "-" && <p className="truncate text-xs text-(--ink-soft)">Salesperson: {contact.salespersonName}</p>}
+                    {contact.salespersonName !== "-" && <p className="truncate text-xs text-(--ink-soft)">{t("contacts.salespersonLabel", { name: contact.salespersonName })}</p>}
                 </div>
             </div>
             <div className="flex min-h-14 flex-col gap-1.5">
@@ -144,6 +148,7 @@ function addressOf(contact: OdooContact) {
 }
 
 export default function MyContactsPage() {
+    const { t } = useI18n();
     const [contacts, setContacts] = useState<OdooContact[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
@@ -171,7 +176,7 @@ export default function MyContactsPage() {
                 if (!cancelled) setContacts(data.contacts);
             })
             .catch((err) => {
-                if (!cancelled) setError(err instanceof Error ? err.message : "Failed to load contacts");
+                if (!cancelled) setError(err instanceof Error ? err.message : t("contacts.failedToLoadContacts"));
             })
             .finally(() => {
                 if (!cancelled) setLoading(false);
@@ -179,7 +184,7 @@ export default function MyContactsPage() {
         return () => {
             cancelled = true;
         };
-    }, []);
+    }, [t]);
 
     function changeView(next: ViewMode) {
         setView(next);
@@ -216,10 +221,10 @@ export default function MyContactsPage() {
             .sort(([a], [b]) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)))
             .map(([key, contacts]) => ({
                 key,
-                label: key || EMPTY_GROUP_LABEL[groupBy],
+                label: key || (EMPTY_GROUP_LABEL[groupBy] ? t(EMPTY_GROUP_LABEL[groupBy]!) : ""),
                 contacts,
             }));
-    }, [filtered, groupBy]);
+    }, [filtered, groupBy, t]);
 
     function toggleGroup(key: string) {
         setCollapsed((previous) => {
@@ -234,27 +239,27 @@ export default function MyContactsPage() {
         <div className="mx-auto w-full max-w-7xl space-y-6 p-4 md:p-8">
             <header className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
                 <div>
-                    <h1 className="text-2xl font-semibold text-(--ink)">My Contacts</h1>
+                    <h1 className="text-2xl font-semibold text-(--ink)">{t("contacts.myContacts")}</h1>
                     <p className="mt-1 text-sm text-(--ink-soft)">
-                        {loading ? "Loading contacts..." : `${filtered.length} of ${contacts.length} contacts you can access`}
+                        {loading ? t("contacts.loadingContacts") : t("contacts.accessCount", { shown: filtered.length, total: contacts.length })}
                     </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
                     <div className="relative w-full md:w-80">
-                        <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)" />
+                        <Search className="pointer-events-none absolute start-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)" />
                         <input
                             type="search"
                             value={query}
                             onChange={(event) => setQuery(event.target.value)}
-                            placeholder="Search name, phone, email, city..."
-                            className="w-full rounded-full border border-(--line) bg-(--card) py-2.5 pr-9 pl-10 text-sm outline-none focus:border-(--brand)"
+                            placeholder={t("contacts.searchNamePhoneEmail")}
+                            className="w-full rounded-full border border-(--line) bg-(--card) py-2.5 pe-9 ps-10 text-sm outline-none focus:border-(--brand)"
                         />
                         {query && (
                             <button
                                 type="button"
                                 onClick={() => setQuery("")}
-                                aria-label="Clear search"
-                                className="absolute right-3 top-1/2 -translate-y-1/2 text-(--ink-soft) hover:text-(--ink)"
+                                aria-label={t("contacts.clearSearch")}
+                                className="absolute end-3 top-1/2 -translate-y-1/2 text-(--ink-soft) hover:text-(--ink)"
                             >
                                 <X className="h-4 w-4" />
                             </button>
@@ -266,20 +271,20 @@ export default function MyContactsPage() {
                             setGroupBy(event.target.value as GroupBy);
                             setCollapsed(new Set());
                         }}
-                        aria-label="Group contacts"
+                        aria-label={t("contacts.groupContacts")}
                         className="shrink-0 rounded-full border border-(--line) bg-(--card) px-4 py-2.5 text-sm outline-none focus:border-(--brand)"
                     >
                         {GROUP_OPTIONS.map((option) => (
                             <option key={option.value} value={option.value}>
-                                {option.label}
+                                {t(option.label)}
                             </option>
                         ))}
                     </select>
                     <div className="inline-flex shrink-0 rounded-full border border-(--line) bg-(--card) p-1">
                         {(
                             [
-                                ["grid", LayoutGrid, "Grid view"],
-                                ["list", List, "List view"],
+                                ["grid", LayoutGrid, t("contacts.gridView")],
+                                ["list", List, t("contacts.listView")],
                             ] as const
                         ).map(([mode, Icon, label]) => (
                             <button
@@ -308,7 +313,7 @@ export default function MyContactsPage() {
             ) : filtered.length === 0 ? (
                 <div className="flex flex-col items-center gap-2 rounded-3xl border border-dashed border-(--line) bg-(--card) py-16 text-(--ink-soft)">
                     <UserRound className="h-8 w-8" />
-                    <p className="text-sm">{contacts.length === 0 ? "No contacts are available for your account." : "No contacts match your search."}</p>
+                    <p className="text-sm">{contacts.length === 0 ? t("contacts.noneAvailable") : t("contacts.noneMatch")}</p>
                 </div>
             ) : (
                 <div className="space-y-6">
@@ -321,11 +326,11 @@ export default function MyContactsPage() {
                                         type="button"
                                         onClick={() => toggleGroup(group.key)}
                                         aria-expanded={!isCollapsed}
-                                        className="flex w-full items-center gap-2 rounded-2xl bg-(--chip) px-4 py-2.5 text-left text-sm font-semibold text-(--ink)"
+                                        className="flex w-full items-center gap-2 rounded-2xl bg-(--chip) px-4 py-2.5 text-start text-sm font-semibold text-(--ink)"
                                     >
                                         <ChevronDown className={`h-4 w-4 shrink-0 transition-transform ${isCollapsed ? "-rotate-90" : ""}`} />
                                         <span className="truncate">{group.label}</span>
-                                        <span className="ml-auto rounded-full bg-(--card) px-2.5 py-0.5 text-xs font-medium text-(--ink-soft)">
+                                        <span className="ms-auto rounded-full bg-(--card) px-2.5 py-0.5 text-xs font-medium text-(--ink-soft)">
                                             {group.contacts.length}
                                         </span>
                                     </button>

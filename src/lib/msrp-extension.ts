@@ -1,4 +1,5 @@
 import type { FetchText } from "@/lib/market-price";
+import { tg } from "@/lib/i18n/provider";
 
 type ExtensionReply = {
     source: "msrp-ext";
@@ -56,7 +57,7 @@ export const fetchViaExtension: FetchText = async (url, accept) => {
         const challenged = /just a moment|cf-chl|challenge-platform/i.test(text);
         throw new Error(
             challenged
-                ? "Cloudflare check — open this shop once in a normal tab, then retry"
+                ? tg("ext.cloudflare")
                 : `HTTP ${status}`
         );
     }

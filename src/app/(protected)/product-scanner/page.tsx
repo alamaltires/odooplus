@@ -5,33 +5,40 @@ import { AlertCircle, ChevronDown, ChevronLeft, ChevronRight, Download, RefreshC
 import { useAuth } from "@/lib/auth-context";
 import { getAgedStock, getAgedStockExplanation, type AgedStockExplanation, type AgedStockResponse, type AgedStockRow } from "@/lib/client-odoo";
 import { writeWorkbook } from "@/lib/client-activity";
+import { useI18n } from "@/lib/i18n/provider";
+import type { MessageKey } from "@/lib/i18n/messages/en";
+import { fmtNumber } from "@/lib/i18n/format";
 
 /** One scan fetches everything older than this; the age pills then filter instantly, without asking Odoo again. */
 const SCAN_BASE_DAYS = 90;
-const AGE_PILLS = [
-    { days: 90, label: "3 months+" },
-    { days: 180, label: "6 months+" },
-    { days: 270, label: "9 months+" },
-    { days: 365, label: "1 year+" },
+const AGE_PILLS: Array<{ days: number; label: MessageKey }> = [
+    { days: 90, label: "scan.pill.90" },
+    { days: 180, label: "scan.pill.180" },
+    { days: 270, label: "scan.pill.270" },
+    { days: 365, label: "scan.pill.365" },
 ];
+
+const BUCKET_KEYS: Record<number, MessageKey> = { 0: "scan.bucket.0", 91: "scan.bucket.91", 181: "scan.bucket.181", 366: "scan.bucket.366" };
+
+type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 const BUCKET_COLORS = ["bg-emerald-500", "bg-amber-400", "bg-orange-500", "bg-red-500"];
 const PAGE_SIZE = 25;
 
-function timeAgo(iso: string | null) {
+function timeAgo(iso: string | null, t: Translate) {
     if (!iso) return "";
     const minutes = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
-    if (minutes < 1) return "just now";
-    if (minutes < 60) return `${minutes} min ago`;
+    if (minutes < 1) return t("scan.ago.justNow");
+    if (minutes < 60) return t("scan.ago.min", { count: fmtNumber(minutes) });
     const hours = Math.round(minutes / 60);
-    if (hours < 24) return `${hours} h ago`;
-    return `${Math.round(hours / 24)} d ago`;
+    if (hours < 24) return t("scan.ago.hour", { count: fmtNumber(hours) });
+    return t("scan.ago.day", { count: fmtNumber(Math.round(hours / 24)) });
 }
 
-function ageText(days: number) {
-    if (days < 60) return `${days} days`;
-    if (days < 365) return `${Math.round(days / 30)} months`;
+function ageText(days: number, t: Translate) {
+    if (days < 60) return t("scan.age.days", { count: fmtNumber(days) });
+    if (days < 365) return t("scan.age.months", { count: fmtNumber(Math.round(days / 30)) });
     const years = days / 365;
-    return `${years.toFixed(1)} years`;
+    return t("scan.age.years", { count: fmtNumber(years, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) });
 }
 
 const ageTone = (days: number) => (days > 365 ? "bg-red-500" : days > 270 ? "bg-orange-500" : days > 180 ? "bg-amber-500" : "bg-yellow-400");
@@ -48,10 +55,11 @@ function Stat({ label, value, hint, tone }: { label: string; value: string; hint
     );
 }
 
-const fmtQty = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+const fmtQty = (value: number) => fmtNumber(value, { maximumFractionDigits: 2 });
 
 /** Shows which stock lines and receipts were counted to date one aged-stock row. */
 function ExplainModal({ row, minAgeDays, onClose }: { row: AgedStockRow; minAgeDays: number; onClose: () => void }) {
+    const { t } = useI18n();
     const [data, setData] = useState<AgedStockExplanation | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [now] = useState(() => Date.now());
@@ -63,7 +71,7 @@ function ExplainModal({ row, minAgeDays, onClose }: { row: AgedStockRow; minAgeD
                 if (!cancelled) setData(value);
             })
             .catch((loadError) => {
-                if (!cancelled) setError(loadError instanceof Error ? loadError.message : "Failed to load the details.");
+                if (!cancelled) setError(loadError instanceof Error ? loadError.message : t("scan.failedToLoadThe"));
             });
         const onKey = (event: KeyboardEvent) => {
             if (event.key === "Escape") onClose();
@@ -73,7 +81,7 @@ function ExplainModal({ row, minAgeDays, onClose }: { row: AgedStockRow; minAgeD
             cancelled = true;
             document.removeEventListener("keydown", onKey);
         };
-    }, [row, minAgeDays, onClose]);
+    }, [row, minAgeDays, onClose, t]);
 
     // The stock on hand here, split by the receipt it came from (whole units of each receipt), so the lines add up to the on-hand quantity.
     const layers = useMemo(() => {
@@ -91,7 +99,7 @@ function ExplainModal({ row, minAgeDays, onClose }: { row: AgedStockRow; minAgeD
         if (data.unexplainedQuantity > 1e-9) {
             items.push({
                 date: data.unexplainedDate || "-",
-                document: "Opening balance / correction",
+                document: t("scan.openingBalance"),
                 partner: "-",
                 quantity: data.unexplainedQuantity,
                 unitCost: null,
@@ -99,7 +107,7 @@ function ExplainModal({ row, minAgeDays, onClose }: { row: AgedStockRow; minAgeD
             });
         }
         return items;
-    }, [data, now]);
+    }, [data, now, t]);
     const agedQty = layers.filter((layer) => layer.ageDays >= (data?.minAgeDays ?? 0)).reduce((total, layer) => total + layer.quantity, 0);
     const totalQty = layers.reduce((total, layer) => total + layer.quantity, 0);
 
@@ -110,51 +118,51 @@ function ExplainModal({ row, minAgeDays, onClose }: { row: AgedStockRow; minAgeD
                     <div>
                         <p className="font-display text-xl leading-snug">{row.productName}</p>
                         <p className="mt-1 text-sm text-(--ink-soft)">
-                            {row.brand ? `${row.brand} · ` : ""}Lot: {row.lotName || "none"} · {row.warehouse}
+                            {row.brand ? `${row.brand} · ` : ""}{t("scan.lotLine", { lot: row.lotName || t("scan.lotNone") })} · {row.warehouse}
                         </p>
                     </div>
-                    <button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1.5 hover:bg-(--chip)">
+                    <button type="button" onClick={onClose} aria-label={t("scan.close")} className="rounded-lg p-1.5 hover:bg-(--chip)">
                         <X className="h-5 w-5" />
                     </button>
                 </div>
 
                 <div className="space-y-5 overflow-y-auto p-5 text-sm">
                     {error ? <p className="text-red-600">{error}</p> : null}
-                    {!data && !error ? <p className="text-(--ink-soft)">Loading the records...</p> : null}
+                    {!data && !error ? <p className="text-(--ink-soft)">{t("scan.loadingTheRecords")}</p> : null}
                     {data ? (
                         <>
                             <div className="grid grid-cols-3 gap-3">
                                 <div className="rounded-xl border border-(--line) p-3">
-                                    <p className="text-xs text-(--ink-soft)">On hand</p>
+                                    <p className="text-xs text-(--ink-soft)">{t("scan.onHand")}</p>
                                     <p className="mt-1 text-2xl font-semibold tabular-nums">{fmtQty(totalQty)}</p>
                                 </div>
                                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-3">
-                                    <p className="text-xs text-amber-800">Aged ({data.minAgeDays}+ days)</p>
+                                    <p className="text-xs text-amber-800">{t("scan.agedDays", { days: data.minAgeDays })}</p>
                                     <p className="mt-1 text-2xl font-semibold tabular-nums text-amber-900">{fmtQty(agedQty)}</p>
                                 </div>
                                 <div className="rounded-xl border border-(--line) p-3">
-                                    <p className="text-xs text-(--ink-soft)">Newer</p>
+                                    <p className="text-xs text-(--ink-soft)">{t("scan.newer")}</p>
                                     <p className="mt-1 text-2xl font-semibold tabular-nums">{fmtQty(totalQty - agedQty)}</p>
                                 </div>
                             </div>
 
                             <div className="overflow-x-auto rounded-xl border border-(--line)">
-                                <table className="w-full min-w-136 text-left">
+                                <table className="w-full min-w-136 text-start">
                                     <thead className="bg-(--chip) text-xs text-(--ink-soft)">
                                         <tr>
-                                            <th className="px-3 py-2 font-medium">Received</th>
-                                            <th className="px-3 py-2 font-medium">Document</th>
-                                            <th className="px-3 py-2 font-medium">Partner</th>
-                                            <th className="px-3 py-2 text-right font-medium">Qty</th>
-                                            <th className="px-3 py-2 text-right font-medium">Unit cost</th>
-                                            <th className="px-3 py-2 text-right font-medium">Age</th>
+                                            <th className="px-3 py-2 font-medium">{t("scan.received")}</th>
+                                            <th className="px-3 py-2 font-medium">{t("scan.document")}</th>
+                                            <th className="px-3 py-2 font-medium">{t("scan.partner")}</th>
+                                            <th className="px-3 py-2 text-end font-medium">{t("scan.qty")}</th>
+                                            <th className="px-3 py-2 text-end font-medium">{t("scan.unitCost")}</th>
+                                            <th className="px-3 py-2 text-end font-medium">{t("scan.age")}</th>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         {layers.length === 0 ? (
                                             <tr>
                                                 <td colSpan={6} className="px-3 py-4 text-center text-(--ink-soft)">
-                                                    No receipts were found for this stock.
+                                                    {t("scan.noReceiptsWereFound")}
                                                 </td>
                                             </tr>
                                         ) : null}
@@ -165,10 +173,10 @@ function ExplainModal({ row, minAgeDays, onClose }: { row: AgedStockRow; minAgeD
                                                     <td className="px-3 py-2 tabular-nums">{layer.date}</td>
                                                     <td className="px-3 py-2">{layer.document}</td>
                                                     <td className="px-3 py-2">{layer.partner}</td>
-                                                    <td className="px-3 py-2 text-right font-semibold tabular-nums">{fmtQty(layer.quantity)}</td>
-                                                    <td className="px-3 py-2 text-right tabular-nums">{layer.unitCost ? fmtQty(layer.unitCost) : "-"}</td>
-                                                    <td className="px-3 py-2 text-right">
-                                                        <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${aged ? ageBadge(layer.ageDays) : "bg-(--chip)"}`}>{ageText(layer.ageDays)}</span>
+                                                    <td className="px-3 py-2 text-end font-semibold tabular-nums">{fmtQty(layer.quantity)}</td>
+                                                    <td className="px-3 py-2 text-end tabular-nums">{layer.unitCost ? fmtQty(layer.unitCost) : "-"}</td>
+                                                    <td className="px-3 py-2 text-end">
+                                                        <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${aged ? ageBadge(layer.ageDays) : "bg-(--chip)"}`}>{ageText(layer.ageDays, t)}</span>
                                                     </td>
                                                 </tr>
                                             );
@@ -177,8 +185,8 @@ function ExplainModal({ row, minAgeDays, onClose }: { row: AgedStockRow; minAgeD
                                     {layers.length > 0 ? (
                                         <tfoot>
                                             <tr className="border-t border-(--line) bg-(--chip) font-semibold">
-                                                <td className="px-3 py-2" colSpan={3}>Total on hand</td>
-                                                <td className="px-3 py-2 text-right tabular-nums">{fmtQty(totalQty)}</td>
+                                                <td className="px-3 py-2" colSpan={3}>{t("scan.totalOnHand")}</td>
+                                                <td className="px-3 py-2 text-end tabular-nums">{fmtQty(totalQty)}</td>
                                                 <td colSpan={2} />
                                             </tr>
                                         </tfoot>
@@ -194,6 +202,7 @@ function ExplainModal({ row, minAgeDays, onClose }: { row: AgedStockRow; minAgeD
 }
 
 export default function ProductScannerPage() {
+    const { t, tn } = useI18n();
     const { user } = useAuth();
     const storageKey = user ? `aged-stock-v1-${user.uid}` : null;
 
@@ -238,11 +247,11 @@ export default function ProductScannerPage() {
                 }
             }
         } catch (scanError) {
-            setError(scanError instanceof Error ? scanError.message : "Failed to scan aged stock.");
+            setError(scanError instanceof Error ? scanError.message : t("scan.failedToScanAged"));
         } finally {
             setLoading(false);
         }
-    }, [storageKey]);
+    }, [storageKey, t]);
 
     // Everything below is worked out from the scan, so filters respond instantly.
     const aged = useMemo(() => (result ? result.rows.filter((row) => row.ageDays >= minAge) : []), [result, minAge]);
@@ -341,7 +350,7 @@ export default function ProductScannerPage() {
             XLSX.utils.book_append_sheet(workbook, worksheet, "Aged Stock");
             writeWorkbook(XLSX, workbook, `aged-stock-${minAge}d-${new Date().toISOString().slice(0, 10)}.xlsx`);
         } catch (exportError) {
-            setError(exportError instanceof Error ? exportError.message : "Failed to export Excel file.");
+            setError(exportError instanceof Error ? exportError.message : t("scan.failedToExportExcel"));
         } finally {
             setExporting(false);
         }
@@ -352,13 +361,13 @@ export default function ProductScannerPage() {
             {/* Header */}
             <div className="flex flex-wrap items-end justify-between gap-4 animate-[dash-rise_0.5s_ease-out_both]">
                 <div>
-                    <h1 className="font-display text-3xl">Aged Stock</h1>
+                    <h1 className="font-display text-3xl">{t("scan.agedStock")}</h1>
                     <p className="mt-1 max-w-xl text-sm text-(--ink-soft)">
-                        Stock that has been sitting in your warehouses the longest, counted from the date it arrived.
+                        {t("scan.stockThatHasBeen")}
                     </p>
                 </div>
                 <div className="flex items-center gap-3">
-                    {result ? <span className="text-xs text-(--ink-soft)">Scanned {timeAgo(result.scannedAt)}</span> : null}
+                    {result ? <span className="text-xs text-(--ink-soft)">{t("scan.scanned", { ago: timeAgo(result.scannedAt, t) })}</span> : null}
                     <button
                         type="button"
                         onClick={() => void scan()}
@@ -366,14 +375,14 @@ export default function ProductScannerPage() {
                         className="group inline-flex items-center gap-2 rounded-xl bg-(--brand) px-4 py-2.5 text-sm font-semibold text-white shadow-[0_8px_18px_rgba(229,26,39,0.28)] transition hover:-translate-y-0.5 disabled:translate-y-0 disabled:opacity-60 disabled:shadow-none"
                     >
                         <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : "transition group-hover:rotate-180"}`} />
-                        {loading ? "Scanning warehouses..." : result ? "Scan again" : "Scan warehouses"}
+                        {loading ? t("scan.scanningWarehouses2") : result ? t("scan.scanAgain") : t("scan.scanWarehouses")}
                     </button>
                 </div>
             </div>
 
             {loading ? (
-                <div className="mt-4 animate-[dash-rise_0.3s_ease-out_both]" role="progressbar" aria-label="Scanning warehouses">
-                    <p className="text-xs text-(--ink-soft)">Reading warehouse stock and the receipts still on hand...</p>
+                <div className="mt-4 animate-[dash-rise_0.3s_ease-out_both]" role="progressbar" aria-label={t("scan.scanningWarehouses")}>
+                    <p className="text-xs text-(--ink-soft)">{t("scan.readingWarehouseStockAnd")}</p>
                     <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-(--chip)">
                         <div className="h-full w-full rounded-full bg-[linear-gradient(90deg,var(--chip)_20%,var(--brand)_50%,var(--chip)_80%)] bg-[length:200%_100%] animate-[dash-shimmer_1.2s_linear_infinite]" />
                     </div>
@@ -390,12 +399,12 @@ export default function ProductScannerPage() {
             {!result && !loading ? (
                 <div className="mt-8 rounded-2xl border border-dashed border-(--line) bg-(--card) px-6 py-14 text-center animate-[dash-rise_0.5s_ease-out_both]">
                     <Warehouse className="mx-auto h-10 w-10 text-(--brand)" aria-hidden="true" />
-                    <p className="mt-3 font-display text-xl">Find your slow-moving stock</p>
+                    <p className="mt-3 font-display text-xl">{t("scan.findYourSlowMoving")}</p>
                     <p className="mx-auto mt-1 max-w-md text-sm text-(--ink-soft)">
-                        One scan reads every warehouse. After that you can switch between 3 months, 6 months and 1 year, or filter by warehouse and brand, instantly.
+                        {t("scan.oneScanReadsEvery")}
                     </p>
                     <button type="button" onClick={() => void scan()} className="mt-5 rounded-xl bg-(--brand) px-5 py-2.5 text-sm font-semibold text-white">
-                        Scan warehouses
+                        {t("scan.scanWarehouses")}
                     </button>
                 </div>
             ) : null}
@@ -412,7 +421,7 @@ export default function ProductScannerPage() {
                 <div className={`transition-opacity ${loading ? "opacity-50" : ""}`}>
                     {/* Age filter */}
                     <div className="mt-6 flex flex-wrap items-center gap-2">
-                        <span className="mr-1 text-sm font-medium">Older than</span>
+                        <span className="me-1 text-sm font-medium">{t("scan.olderThan")}</span>
                         {AGE_PILLS.map((pill) => (
                             <button
                                 key={pill.days}
@@ -425,7 +434,7 @@ export default function ProductScannerPage() {
                                     minAge === pill.days ? "border-(--brand) bg-(--brand) font-semibold text-white shadow-sm" : "border-(--line) bg-white hover:bg-(--chip)"
                                 }`}
                             >
-                                {pill.label}
+                                {t(pill.label)}
                             </button>
                         ))}
                     </div>
@@ -433,22 +442,22 @@ export default function ProductScannerPage() {
                     {/* Key figures */}
                     <div className="mt-4 grid gap-4 sm:grid-cols-3">
                         <Stat
-                            label={`Aged stock (${AGE_PILLS.find((pill) => pill.days === minAge)?.label.toLowerCase()})`}
-                            value={`${Math.round(agedUnits).toLocaleString("en-US")} units`}
-                            hint={`${result.totalUnits > 0 ? ((agedUnits / result.totalUnits) * 100).toFixed(1) : 0}% of ${Math.round(result.totalUnits).toLocaleString("en-US")} on hand · ${aged.length.toLocaleString("en-US")} lines`}
+                            label={t("scan.agedStockStat", { label: t(AGE_PILLS.find((pill) => pill.days === minAge)?.label ?? "scan.pill.90") })}
+                            value={`${fmtNumber(Math.round(agedUnits))} units`}
+                            hint={t("scan.ofOnHand", { percent: result.totalUnits > 0 ? fmtNumber((agedUnits / result.totalUnits) * 100, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : "0", total: fmtNumber(Math.round(result.totalUnits)), lines: fmtNumber(aged.length) })}
                             tone={agedUnits > 0 ? "text-red-600" : "text-emerald-600"}
                         />
-                        <Stat label="Oldest item" value={oldest ? ageText(oldest.ageDays) : "-"} hint={oldest ? `${oldest.productName}${oldest.brand ? ` · ${oldest.brand}` : ""}` : "Nothing this old"} />
+                        <Stat label={t("scan.oldestItem")} value={oldest ? ageText(oldest.ageDays, t) : "-"} hint={oldest ? `${oldest.productName}${oldest.brand ? ` · ${oldest.brand}` : ""}` : t("scan.nothingThisOld")} />
                         <Stat
-                            label="Most aged stock in"
+                            label={t("scan.mostAgedStockIn")}
                             value={warehouses[0]?.name ?? "-"}
-                            hint={warehouses[0] ? `${Math.round(warehouses[0].units).toLocaleString("en-US")} units aged here` : undefined}
+                            hint={warehouses[0] ? t("scan.unitsAgedHere", { count: fmtNumber(Math.round(warehouses[0].units)) }) : undefined}
                         />
                     </div>
 
                     {/* Age distribution */}
                     <div className="mt-4 rounded-2xl border border-(--line) bg-(--card) p-5 animate-[dash-rise_0.6s_ease-out_both]">
-                        <p className="text-sm font-medium">How old is everything on hand</p>
+                        <p className="text-sm font-medium">{t("scan.howOldIsEverything")}</p>
                         <div className="mt-3 flex h-4 overflow-hidden rounded-full bg-(--chip)">
                             {result.buckets.map((bucket, index) =>
                                 bucket.units > 0 ? (
@@ -456,7 +465,7 @@ export default function ProductScannerPage() {
                                         key={bucket.label}
                                         className={`${BUCKET_COLORS[index]} origin-left animate-[dash-bar_0.9s_ease-out_both] ${(result.buckets[index + 1]?.fromDays ?? Infinity) <= minAge ? "opacity-40" : ""}`}
                                         style={{ width: `${(bucket.units / Math.max(bucketTotal, 1)) * 100}%` }}
-                                        title={`${bucket.label}: ${Math.round(bucket.units).toLocaleString("en-US")} units`}
+                                        title={t("scan.unitsTitle", { label: t(BUCKET_KEYS[bucket.fromDays] ?? "scan.bucket.0"), count: fmtNumber(Math.round(bucket.units)) })}
                                     />
                                 ) : null
                             )}
@@ -465,14 +474,14 @@ export default function ProductScannerPage() {
                             {result.buckets.map((bucket, index) => (
                                 <li key={bucket.label} className="flex items-center gap-2">
                                     <span className={`h-2.5 w-2.5 rounded-full ${BUCKET_COLORS[index]}`} />
-                                    <span className="text-(--ink-soft)">{bucket.label}</span>
-                                    <span className="font-semibold tabular-nums">{Math.round(bucket.units).toLocaleString("en-US")}</span>
+                                    <span className="text-(--ink-soft)">{t(BUCKET_KEYS[bucket.fromDays] ?? "scan.bucket.0")}</span>
+                                    <span className="font-semibold tabular-nums">{fmtNumber(Math.round(bucket.units))}</span>
                                     <span className="text-xs text-(--ink-soft)">({bucketTotal > 0 ? Math.round((bucket.units / bucketTotal) * 100) : 0}%)</span>
                                 </li>
                             ))}
                         </ul>
                         {result.unknownAgeUnits > 0 ? (
-                            <p className="mt-2 text-xs text-(--ink-soft)">{Math.round(result.unknownAgeUnits).toLocaleString("en-US")} units have no incoming date in Odoo, so they are not aged.</p>
+                            <p className="mt-2 text-xs text-(--ink-soft)">{t("scan.noIncoming", { count: fmtNumber(Math.round(result.unknownAgeUnits)) })}</p>
                         ) : null}
                     </div>
 
@@ -485,7 +494,7 @@ export default function ProductScannerPage() {
                                     onClick={() => setWarehouse("")}
                                     className={`rounded-full border px-3 py-1 text-sm ${!warehouse ? "border-(--brand) bg-(--chip) font-medium" : "border-(--line) bg-white"}`}
                                 >
-                                    All warehouses
+                                    {t("scan.allWarehouses")}
                                 </button>
                                 {warehouses.map((wh) => (
                                     <button
@@ -497,7 +506,7 @@ export default function ProductScannerPage() {
                                         }}
                                         className={`rounded-full border px-3 py-1 text-sm ${warehouse === wh.name ? "border-(--brand) bg-(--chip) font-medium" : "border-(--line) bg-white"}`}
                                     >
-                                        {wh.name} <span className="text-xs text-(--ink-soft)">{Math.round(wh.units).toLocaleString("en-US")}</span>
+                                        {wh.name} <span className="text-xs text-(--ink-soft)">{fmtNumber(Math.round(wh.units))}</span>
                                     </button>
                                 ))}
                             </div>
@@ -505,15 +514,15 @@ export default function ProductScannerPage() {
 
                         <div className="flex flex-wrap items-center gap-3">
                             <label className="relative min-w-52 flex-1">
-                                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)" />
+                                <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)" />
                                 <input
                                     value={search}
                                     onChange={(event) => {
                                         setSearch(event.target.value);
                                         setPage(1);
                                     }}
-                                    placeholder="Search product, brand or lot"
-                                    className="w-full rounded-xl border border-(--line) bg-white py-2 pl-9 pr-3 text-sm"
+                                    placeholder={t("scan.searchProductBrandOr")}
+                                    className="w-full rounded-xl border border-(--line) bg-white py-2 ps-9 pe-3 text-sm"
                                 />
                             </label>
                             <select
@@ -524,7 +533,7 @@ export default function ProductScannerPage() {
                                 }}
                                 className="rounded-xl border border-(--line) bg-white px-3 py-2 text-sm"
                             >
-                                <option value="">All brands</option>
+                                <option value="">{t("scan.allBrands")}</option>
                                 {brands.map((name) => (
                                     <option key={name} value={name}>
                                         {name}
@@ -532,8 +541,8 @@ export default function ProductScannerPage() {
                                 ))}
                             </select>
                             <select value={sort} onChange={(event) => setSort(event.target.value as "age" | "quantity")} className="rounded-xl border border-(--line) bg-white px-3 py-2 text-sm">
-                                <option value="age">Oldest first</option>
-                                <option value="quantity">Largest quantity first</option>
+                                <option value="age">{t("scan.oldestFirst")}</option>
+                                <option value="quantity">{t("scan.largestQuantityFirst")}</option>
                             </select>
                             <button
                                 type="button"
@@ -542,33 +551,33 @@ export default function ProductScannerPage() {
                                 className="inline-flex items-center gap-2 rounded-xl border border-(--line) bg-white px-4 py-2 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
                             >
                                 <Download className="h-4 w-4" aria-hidden="true" />
-                                {exporting ? "Exporting..." : "Export"}
+                                {exporting ? t("scan.exporting") : t("scan.export")}
                             </button>
                         </div>
 
                         <p className="mt-3 text-sm text-(--ink-soft)">
-                            {rows.length.toLocaleString("en-US")} line{rows.length === 1 ? "" : "s"} · {Math.round(shownUnits).toLocaleString("en-US")} units
-                            {filtered ? " (filtered)" : ""}
-                            {result.truncated ? " · showing the oldest 5,000 lines" : ""}
+                            {tn("scan.lineCount", rows.length)}{t("scan.unitsShown", { count: fmtNumber(Math.round(shownUnits)) })}
+                            {filtered ? t("scan.filteredNote") : ""}
+                            {result.truncated ? t("scan.truncatedNote") : ""}
                         </p>
 
                         {rows.length === 0 ? (
                             <p className="mt-6 rounded-xl bg-(--chip) px-4 py-8 text-center text-sm text-(--ink-soft)">
-                                {filtered ? "Nothing matches these filters." : "No stock this old. Nice."}
+                                {filtered ? t("scan.nothingMatchesTheseFilters") : t("scan.noStockThisOld")}
                             </p>
                         ) : (
                             <div className="mt-3 overflow-x-auto">
-                                <table className="w-full min-w-240 border-collapse text-left text-sm">
+                                <table className="w-full min-w-240 border-collapse text-start text-sm">
                                     <thead className="text-xs uppercase tracking-wide text-(--ink-soft)">
                                         <tr className="border-b border-(--line)">
-                                            <th className="py-2 pr-3 font-medium">Product</th>
-                                            <th className="px-3 py-2 font-medium">Lot</th>
-                                            <th className="px-3 py-2 text-right font-medium">Lot cost</th>
-                                            <th className="px-3 py-2 font-medium">Warehouse</th>
-                                            <th className="px-3 py-2 text-right font-medium">Qty</th>
-                                            <th className="px-3 py-2 font-medium">Last receive</th>
-                                            <th className="px-3 py-2 font-medium">Oldest receive</th>
-                                            <th className="py-2 pl-3 font-medium">Age</th>
+                                            <th className="py-2 pe-3 font-medium">{t("scan.product")}</th>
+                                            <th className="px-3 py-2 font-medium">{t("scan.lot")}</th>
+                                            <th className="px-3 py-2 text-end font-medium">{t("scan.lotCost")}</th>
+                                            <th className="px-3 py-2 font-medium">{t("scan.warehouse")}</th>
+                                            <th className="px-3 py-2 text-end font-medium">{t("scan.qty")}</th>
+                                            <th className="px-3 py-2 font-medium">{t("scan.lastReceive")}</th>
+                                            <th className="px-3 py-2 font-medium">{t("scan.oldestReceive")}</th>
+                                            <th className="py-2 ps-3 font-medium">{t("scan.age")}</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -577,7 +586,7 @@ export default function ProductScannerPage() {
                                             const open = expanded.has(group.productId);
                                             const renderCells = (row: AgedStockRow, child: boolean, summary: boolean) => (
                                                 <>
-                                                    <td className={`py-3 pr-3 ${child ? "pl-7" : ""}`}>
+                                                    <td className={`py-3 pe-3 ${child ? "ps-7" : ""}`}>
                                                         {child ? null : (
                                                             <div className="flex items-start gap-2">
                                                                 {summary ? <ChevronDown className={`mt-1 h-4 w-4 shrink-0 text-(--ink-soft) transition ${open ? "" : "-rotate-90"}`} /> : null}
@@ -588,9 +597,9 @@ export default function ProductScannerPage() {
                                                             </div>
                                                         )}
                                                     </td>
-                                                    <td className="px-3 py-3 text-(--ink-soft)">{summary ? `${group.rows.length} lots / warehouses` : row.lotName || "-"}</td>
-                                                    <td className="px-3 py-3 text-right tabular-nums">
-                                                        {row.unitCost ? row.unitCost.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "-"}
+                                                    <td className="px-3 py-3 text-(--ink-soft)">{summary ? t("scan.lotsWarehouses", { count: group.rows.length }) : row.lotName || "-"}</td>
+                                                    <td className="px-3 py-3 text-end tabular-nums">
+                                                        {row.unitCost ? fmtNumber(row.unitCost, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "-"}
                                                     </td>
                                                     <td className="px-3 py-3">
                                                         <p>{row.warehouse}</p>
@@ -600,21 +609,21 @@ export default function ProductScannerPage() {
                                                             </p>
                                                         )}
                                                     </td>
-                                                    <td className="px-3 py-3 text-right font-semibold tabular-nums">{Math.round(row.quantity).toLocaleString("en-US")}</td>
+                                                    <td className="px-3 py-3 text-end font-semibold tabular-nums">{fmtNumber(Math.round(row.quantity))}</td>
                                                     <td className="px-3 py-3 tabular-nums">
                                                         <p>{row.lastReceivedDate || "-"}</p>
-                                                        {row.lastReceivedQty ? <p className="text-xs text-(--ink-soft)">{fmtQty(row.lastReceivedQty)} pcs</p> : null}
+                                                        {row.lastReceivedQty ? <p className="text-xs text-(--ink-soft)">{t("scan.pcs", { count: fmtQty(row.lastReceivedQty) })}</p> : null}
                                                     </td>
                                                     <td className="px-3 py-3 tabular-nums">
                                                         <p>{row.firstReceivedDate || "-"}</p>
-                                                        {row.firstReceivedQty ? <p className="text-xs text-(--ink-soft)">{fmtQty(row.firstReceivedQty)} pcs</p> : null}
+                                                        {row.firstReceivedQty ? <p className="text-xs text-(--ink-soft)">{t("scan.pcs", { count: fmtQty(row.firstReceivedQty) })}</p> : null}
                                                     </td>
-                                                    <td className="py-3 pl-3">
+                                                    <td className="py-3 ps-3">
                                                         <div className="flex items-center gap-3">
                                                             <div className="h-1.5 w-24 shrink-0 overflow-hidden rounded-full bg-(--chip)">
                                                                 <div className={`h-full rounded-full ${ageTone(row.ageDays)}`} style={{ width: `${Math.max(6, (row.ageDays / maxAge) * 100)}%` }} />
                                                             </div>
-                                                            <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${ageBadge(row.ageDays)}`}>{ageText(row.ageDays)}</span>
+                                                            <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${ageBadge(row.ageDays)}`}>{ageText(row.ageDays, t)}</span>
                                                         </div>
                                                     </td>
                                                 </>
@@ -661,15 +670,13 @@ export default function ProductScannerPage() {
 
                         {pageCount > 1 ? (
                             <div className="mt-4 flex items-center justify-between text-sm">
-                                <span className="text-(--ink-soft)">
-                                    Page {currentPage} of {pageCount}
-                                </span>
+                                <span className="text-(--ink-soft)">{t("rx.productscannerpagetsx673", { p1: currentPage, p2: pageCount })}</span>
                                 <div className="flex gap-2">
                                     <button type="button" onClick={() => setPage(currentPage - 1)} disabled={currentPage <= 1} className="inline-flex items-center gap-1 rounded-lg border border-(--line) bg-white px-3 py-1.5 disabled:opacity-40">
-                                        <ChevronLeft className="h-4 w-4" /> Previous
+                                        <ChevronLeft className="h-4 w-4" /> {t("scan.previous")}
                                     </button>
                                     <button type="button" onClick={() => setPage(currentPage + 1)} disabled={currentPage >= pageCount} className="inline-flex items-center gap-1 rounded-lg border border-(--line) bg-white px-3 py-1.5 disabled:opacity-40">
-                                        Next <ChevronRight className="h-4 w-4" />
+                                        {t("scan.next")} <ChevronRight className="h-4 w-4" />
                                     </button>
                                 </div>
                             </div>
