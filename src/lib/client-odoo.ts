@@ -226,6 +226,8 @@ export function searchPurchaseOrders(input: { query: string; limit?: number; off
 export function getProductsPerformanceReport(input: {
     purchaseOrderId?: number | null;
     productId?: number | null;
+    /** Up to 20 products at once. */
+    productIds?: number[];
     brandId?: number | null;
     categoryId?: number | null;
     categoryIds?: number[];
@@ -261,6 +263,13 @@ export function getProductsPerformanceReport(input: {
                 warehouseName: string;
                 quantity: number;
             }>;
+            unitCost?: number;
+            soldCost?: number;
+            soldMargin?: number;
+            soldMarginPercent?: number;
+            stockCost?: number;
+            stockSellValue?: number | null;
+            stockMargin?: number | null;
         }>;
         totals: {
             soldQty: number;
@@ -279,6 +288,10 @@ export function getProductsPerformanceReport(input: {
             expectedArrival: string;
             arrival: string;
             deliverTo: string;
+        } | null;
+        orderMargin: {
+            sold: { qty: number; sales: number; cost: number; margin: number; marginPercent: number };
+            stock: { qty: number; cost: number; pricedQty: number; pricedCost: number; sellValue: number; margin: number; marginPercent: number; unpricedQty: number; unpricedCost: number };
         } | null;
     }>("/api/odoo/products-performance", input);
 }
@@ -636,7 +649,7 @@ export function getMyContacts() {
     return post<{ contacts: OdooContact[] }>("/api/odoo/my-contacts", {});
 }
 
-export function getProducts(input?: { query?: string; limit?: number; offset?: number }) {
+export function getProducts(input?: { query?: string; limit?: number; offset?: number; /** Match the typed words against the product's "Search Name" as well as its name. */ bySearchName?: boolean }) {
     return post<{
         products: OdooProductOption[];
         totalCount: number;

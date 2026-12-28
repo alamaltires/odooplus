@@ -63,6 +63,19 @@ type ReportRow = {
     totalStock: number;
     stockValue: number;
     stockByWarehouse: WarehouseStock[];
+    /** Purchase order mode: measured at this order's own unit cost. */
+    unitCost?: number;
+    soldCost?: number;
+    soldMargin?: number;
+    soldMarginPercent?: number;
+    stockCost?: number;
+    stockSellValue?: number | null;
+    stockMargin?: number | null;
+};
+
+type OrderMargin = {
+    sold: { qty: number; sales: number; cost: number; margin: number; marginPercent: number };
+    stock: { qty: number; cost: number; pricedQty: number; pricedCost: number; sellValue: number; margin: number; marginPercent: number; unpricedQty: number; unpricedCost: number };
 };
 
 type PurchaseOrderDetails = {
@@ -84,6 +97,7 @@ type Report = {
     totals: { soldQty: number; salesValue: number; purchasedQty: number; purchaseValue: number; totalStock: number; stockValue: number };
     unconvertedCurrencyCodes: string[];
     purchaseOrderDetails: PurchaseOrderDetails | null;
+    orderMargin: OrderMargin | null;
 };
 
 type SortColumn =
@@ -147,6 +161,7 @@ function formatDateTime(value: string) {
 
 const SEARCH_PAGE_SIZE = 20;
 const MIN_SEARCH_QUERY_LENGTH = 3;
+const MAX_SELECTED_PRODUCTS = 20;
 const SCROLL_LOAD_MORE_THRESHOLD_PX = 48;
 
 function sanitizeFileName(value: string) {
@@ -217,7 +232,7 @@ export default function ProductsPerformancePage() {
     const [productLoadingMore, setProductLoadingMore] = useState(false);
     const [productOffset, setProductOffset] = useState(0);
     const [productHasMore, setProductHasMore] = useState(false);
-    const [selectedProduct, setSelectedProduct] = useState<ProductOption | null>(null);
+    const [selectedProducts, setSelectedProducts] = useState<ProductOption[]>([]);
 
     const [startDate, setStartDate] = useState(() => {
         const now = new Date();
@@ -414,7 +429,7 @@ export default function ProductsPerformancePage() {
 
         const debounceId = window.setTimeout(() => {
             setProductLoading(true);
-            getProducts({ query: trimmedQuery, limit: SEARCH_PAGE_SIZE, offset: 0 })
+            getProducts({ query: trimmedQuery, limit: SEARCH_PAGE_SIZE, offset: 0, bySearchName: true })
                 .then((data) => {
                     setProductResults(data.products);
                     setProductHasMore(data.hasMore);
@@ -437,7 +452,7 @@ export default function ProductsPerformancePage() {
         }
 
         setProductLoadingMore(true);
-        getProducts({ query: trimmedQuery, limit: SEARCH_PAGE_SIZE, offset: productOffset })
+        getProducts({ query: trimmedQuery, limit: SEARCH_PAGE_SIZE, offset: productOffset, bySearchName: true })
             .then((data) => {
                 setProductResults((current) => [...current, ...data.products]);
                 setProductHasMore(data.hasMore);
@@ -497,7 +512,7 @@ export default function ProductsPerformancePage() {
     // shouldn't be disabled just because the user never clicked a dropdown row.
     const hasAnyScanner = Boolean(
         selectedPurchaseOrder ||
-        selectedProduct ||
+        selectedProducts.length > 0 ||
         selectedBrand ||
         selectedCategories.length > 0 ||
         selectedOrigins.length > 0 ||
@@ -571,7 +586,7 @@ export default function ProductsPerformancePage() {
     const exportFileName = useMemo(() => {
         const parts = [
             selectedPurchaseOrder?.name,
-            selectedProduct?.name,
+            selectedProducts.length > 0 ? (selectedProducts.length === 1 ? selectedProducts[0].name : `${selectedProducts.length}-products`) : undefined,
             selectedBrand?.name,
             selectedCategories.length > 0 ? selectedCategories.map((category) => category.name).join("+") : undefined,
             selectedOrigins.length > 0 ? selectedOrigins.map((origin) => origin.name).join("+") : undefined,
@@ -581,7 +596,7 @@ export default function ProductsPerformancePage() {
         ].filter(Boolean);
         const scope = parts.join("-") || "products-performance";
         return `products-performance-${sanitizeFileName(scope)}-${startDate}-to-${endDate}`;
-    }, [endDate, selectedBrand?.name, selectedCategories, selectedOrigins, selectedRims, selectedWidths, selectedRatios, selectedProduct?.name, selectedPurchaseOrder?.name, startDate]);
+    }, [endDate, selectedBrand?.name, selectedCategories, selectedOrigins, selectedRims, selectedWidths, selectedRatios, selectedProducts, selectedPurchaseOrder?.name, startDate]);
 
     // Resolves a scanner field that was typed but never clicked: an exact
     // (case/whitespace-insensitive) name match against whatever's already
@@ -609,26 +624,23 @@ export default function ProductsPerformancePage() {
         }
     }
 
-    async function resolveProductSelection(): Promise<ProductOption | null> {
-        if (selectedProduct) {
-            return selectedProduct;
-        }
+    // The ticked products, plus one that was typed in full but never ticked.
+    async function resolveProductSelection(): Promise<ProductOption[]> {
         const trimmed = productQuery.trim();
-        if (!trimmed) {
-            return null;
+        if (!trimmed || selectedProducts.length >= MAX_SELECTED_PRODUCTS) {
+            return selectedProducts;
         }
 
-        const localMatch = resolveExactNameMatch(trimmed, productResults);
-        if (localMatch) {
-            return localMatch;
+        let typed = resolveExactNameMatch(trimmed, productResults);
+        if (!typed) {
+            try {
+                const data = await getProducts({ query: trimmed, limit: SEARCH_PAGE_SIZE, offset: 0, bySearchName: true });
+                typed = resolveExactNameMatch(trimmed, data.products);
+            } catch {
+                typed = null;
+            }
         }
-
-        try {
-            const data = await getProducts({ query: trimmed, limit: SEARCH_PAGE_SIZE, offset: 0 });
-            return resolveExactNameMatch(trimmed, data.products);
-        } catch {
-            return null;
-        }
+        return typed && !selectedProducts.some((product) => product.id === typed.id) ? [...selectedProducts, typed] : selectedProducts;
     }
 
     function resolveBrandSelection(): Brand | null {
@@ -644,14 +656,14 @@ export default function ProductsPerformancePage() {
     async function handleGenerate(event: FormEvent) {
         event.preventDefault();
 
-        const [resolvedPurchaseOrder, resolvedProduct] = await Promise.all([
+        const [resolvedPurchaseOrder, resolvedProducts] = await Promise.all([
             resolvePurchaseOrderSelection(),
             resolveProductSelection(),
         ]);
         const resolvedBrand = resolveBrandSelection();
         const resolvedCategories = resolveCategorySelection();
 
-        if (!resolvedPurchaseOrder && !resolvedProduct && !resolvedBrand && resolvedCategories.length === 0 && selectedOrigins.length === 0 && selectedRims.length === 0 && selectedWidths.length === 0 && selectedRatios.length === 0) {
+        if (!resolvedPurchaseOrder && resolvedProducts.length === 0 && !resolvedBrand && resolvedCategories.length === 0 && selectedOrigins.length === 0 && selectedRims.length === 0 && selectedWidths.length === 0 && selectedRatios.length === 0) {
             return;
         }
 
@@ -672,12 +684,10 @@ export default function ProductsPerformancePage() {
                 }
             }
         }
-        if (resolvedProduct !== selectedProduct) {
-            setSelectedProduct(resolvedProduct);
-            if (resolvedProduct) {
-                setProductQuery(resolvedProduct.name);
-            }
+        if (resolvedProducts.length !== selectedProducts.length) {
+            setSelectedProducts(resolvedProducts);
         }
+        setProductQuery("");
         if (resolvedBrand !== selectedBrand) {
             setSelectedBrand(resolvedBrand);
             if (resolvedBrand) {
@@ -697,7 +707,7 @@ export default function ProductsPerformancePage() {
         try {
             const data = await getProductsPerformanceReport({
                 purchaseOrderId: resolvedPurchaseOrder?.id,
-                productId: resolvedProduct?.id,
+                productIds: resolvedProducts.map((product) => product.id),
                 brandId: resolvedBrand?.id,
                 categoryIds: resolvedCategories.map((category) => category.id),
                 originIds: selectedOrigins.map((origin) => origin.id),
@@ -908,7 +918,7 @@ export default function ProductsPerformancePage() {
                     </label>
 
                     <label className="relative block">
-                        <span className="mb-2 block text-sm font-medium">Product</span>
+                        <span className="mb-2 block text-sm font-medium">Products</span>
                         <div className="relative">
                             <Search
                                 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-(--ink-soft)"
@@ -920,14 +930,13 @@ export default function ProductsPerformancePage() {
                                     setProductQuery(event.target.value);
                                     setProductMenuOpen(true);
                                     setProductActivated(true);
-                                    setSelectedProduct(null);
                                 }}
                                 onFocus={() => {
                                     setProductMenuOpen(true);
                                     setProductActivated(true);
                                 }}
                                 onBlur={() => window.setTimeout(() => setProductMenuOpen(false), 120)}
-                                placeholder="Search product by name"
+                                placeholder="Search by search name, e.g. 2155517 or 215/55R17 Austone"
                                 className="w-full rounded-xl border border-(--line) bg-white py-2 pl-10 pr-3"
                             />
                         </div>
@@ -947,27 +956,63 @@ export default function ProductsPerformancePage() {
                                     <li className="px-3 py-2 text-sm text-(--ink-soft)">No products found.</li>
                                 ) : (
                                     <>
-                                        {productResults.map((product) => (
-                                            <li key={product.id}>
-                                                <button
-                                                    type="button"
-                                                    onMouseDown={() => {
-                                                        setSelectedProduct(product);
-                                                        setProductQuery(product.name);
-                                                        setProductMenuOpen(false);
-                                                    }}
-                                                    className="w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-(--chip)"
-                                                >
-                                                    {product.name}
-                                                </button>
-                                            </li>
-                                        ))}
+                                        {productResults.map((product) => {
+                                            const picked = selectedProducts.some((item) => item.id === product.id);
+                                            const full = !picked && selectedProducts.length >= MAX_SELECTED_PRODUCTS;
+                                            return (
+                                                <li key={product.id}>
+                                                    <button
+                                                        type="button"
+                                                        disabled={full}
+                                                        onMouseDown={(event) => {
+                                                            // Keep the list open so several products can be ticked in a row.
+                                                            event.preventDefault();
+                                                            if (full) return;
+                                                            setSelectedProducts((current) =>
+                                                                picked ? current.filter((item) => item.id !== product.id) : [...current, product]
+                                                            );
+                                                        }}
+                                                        className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-(--chip) disabled:cursor-not-allowed disabled:opacity-50 ${picked ? "bg-(--chip) font-medium text-(--brand)" : ""}`}
+                                                    >
+                                                        <input type="checkbox" checked={picked} disabled={full} readOnly tabIndex={-1} className="h-4 w-4 shrink-0 rounded border-(--line)" />
+                                                        {product.name}
+                                                    </button>
+                                                </li>
+                                            );
+                                        })}
                                         {productLoadingMore ? (
                                             <li className="px-3 py-2 text-center text-xs text-(--ink-soft)">Loading more...</li>
                                         ) : null}
                                     </>
                                 )}
                             </ul>
+                        ) : null}
+                        {selectedProducts.length > 0 ? (
+                            <div className="mt-2">
+                                <div className="mb-1 flex items-center justify-between text-xs text-(--ink-soft)">
+                                    <span>
+                                        {selectedProducts.length} of {MAX_SELECTED_PRODUCTS} selected
+                                    </span>
+                                    <button type="button" onClick={() => setSelectedProducts([])} className="font-medium hover:text-(--brand)">
+                                        Clear all
+                                    </button>
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                    {selectedProducts.map((product) => (
+                                        <span key={product.id} className="inline-flex items-center gap-1 rounded-full border border-(--line) bg-(--chip) py-0.5 pl-2.5 pr-1 text-xs font-medium">
+                                            {product.name}
+                                            <button
+                                                type="button"
+                                                onClick={() => setSelectedProducts((current) => current.filter((item) => item.id !== product.id))}
+                                                className="rounded-full p-0.5 text-(--ink-soft) hover:bg-white hover:text-(--brand)"
+                                                aria-label={`Remove ${product.name}`}
+                                            >
+                                                <X className="h-3 w-3" aria-hidden="true" />
+                                            </button>
+                                        </span>
+                                    ))}
+                                </div>
+                            </div>
                         ) : null}
                     </label>
 
@@ -1489,43 +1534,62 @@ export default function ProductsPerformancePage() {
                     </div>
                     )}
 
-                    {report.purchaseOrderDetails ? (() => {
-                        const { salesValue, purchaseValue, stockValue } = report.totals;
-                        // Sales so far + what is still on the shelf (at cost) - what the order cost.
-                        const profit = salesValue + stockValue - purchaseValue;
-                        const recovered = purchaseValue > 0 ? (salesValue / purchaseValue) * 100 : 0;
-                        const profitable = profit > 0;
+                    {report.purchaseOrderDetails && report.orderMargin ? (() => {
+                        const { sold, stock } = report.orderMargin;
+                        const code = report.currencyCode;
+                        const tone = (value: number) => (value >= 0 ? "border-emerald-300 bg-emerald-50" : "border-red-300 bg-red-50");
+                        const text = (value: number) => (value >= 0 ? "text-emerald-700" : "text-red-700");
+                        const signed = (value: number) => `${value > 0 ? "+" : ""}${formatCurrency(value, code)}`;
                         return (
-                            <div className={`rounded-2xl border p-5 ${profitable ? "border-emerald-300 bg-emerald-50" : "border-red-300 bg-red-50"}`}>
-                                <div className="flex flex-wrap items-center justify-between gap-3">
-                                    <div>
-                                        <h2 className="font-display text-2xl">{report.purchaseOrderDetails.name}: {profitable ? "Profitable so far" : "Not profitable yet"}</h2>
-                                        <p className="mt-1 text-sm text-(--ink-soft)">
-                                            {report.startDate} → {report.endDate}. Sales orders delivered from this order's own lots, against what it cost and what is left of it in stock.
-                                        </p>
+                            <div className="space-y-3">
+                                <p className="text-sm text-(--ink-soft)">
+                                    {report.purchaseOrderDetails.name}, {report.startDate} → {report.endDate}. Everything is measured at this order&apos;s own cost per unit. Other purchases of the same products are not mixed in.
+                                </p>
+                                <div className="grid gap-4 lg:grid-cols-2">
+                                    <div className={`rounded-2xl border p-5 ${tone(sold.margin)}`}>
+                                        <p className="text-sm font-medium">Margin on sold products</p>
+                                        <p className={`mt-1 font-display text-3xl ${text(sold.margin)}`}>{signed(sold.margin)}</p>
+                                        <p className={`text-sm font-medium ${text(sold.margin)}`}>{sold.marginPercent.toFixed(1)}% of sales</p>
+                                        <dl className="mt-4 grid gap-3 sm:grid-cols-3">
+                                            <div>
+                                                <dt className="text-xs text-(--ink-soft)">Sold qty</dt>
+                                                <dd className="text-lg font-semibold tabular-nums">{formatNumber(sold.qty)}</dd>
+                                            </div>
+                                            <div>
+                                                <dt className="text-xs text-(--ink-soft)">Sales</dt>
+                                                <dd className="text-lg font-semibold tabular-nums">{formatCurrency(sold.sales, code)}</dd>
+                                            </div>
+                                            <div>
+                                                <dt className="text-xs text-(--ink-soft)">Cost of sold</dt>
+                                                <dd className="text-lg font-semibold tabular-nums">{formatCurrency(sold.cost, code)}</dd>
+                                            </div>
+                                        </dl>
                                     </div>
-                                    <p className={`font-display text-3xl ${profitable ? "text-emerald-700" : "text-red-700"}`}>
-                                        {profit > 0 ? "+" : ""}{formatCurrency(profit, report.currencyCode)}
-                                    </p>
+                                    <div className={`rounded-2xl border p-5 ${tone(stock.margin)}`}>
+                                        <p className="text-sm font-medium">Margin on remaining stock</p>
+                                        <p className={`mt-1 font-display text-3xl ${text(stock.margin)}`}>{signed(stock.margin)}</p>
+                                        <p className={`text-sm font-medium ${text(stock.margin)}`}>{stock.marginPercent.toFixed(1)}% at the price they sold for</p>
+                                        <dl className="mt-4 grid gap-3 sm:grid-cols-3">
+                                            <div>
+                                                <dt className="text-xs text-(--ink-soft)">Left in stock</dt>
+                                                <dd className="text-lg font-semibold tabular-nums">{formatNumber(stock.qty)}</dd>
+                                            </div>
+                                            <div>
+                                                <dt className="text-xs text-(--ink-soft)">Cost of remaining</dt>
+                                                <dd className="text-lg font-semibold tabular-nums">{formatCurrency(stock.cost, code)}</dd>
+                                            </div>
+                                            <div>
+                                                <dt className="text-xs text-(--ink-soft)">Worth at sold price</dt>
+                                                <dd className="text-lg font-semibold tabular-nums">{formatCurrency(stock.sellValue, code)}</dd>
+                                            </div>
+                                        </dl>
+                                        {stock.unpricedQty > 0 ? (
+                                            <p className="mt-3 text-xs text-(--ink-soft)">
+                                                {formatNumber(stock.unpricedQty)} units (cost {formatCurrency(stock.unpricedCost, code)}) are of products with no sale yet, so they have no price to estimate with and are left out of this margin.
+                                            </p>
+                                        ) : null}
+                                    </div>
                                 </div>
-                                <dl className="mt-4 grid gap-4 sm:grid-cols-4">
-                                    <div>
-                                        <dt className="text-xs text-(--ink-soft)">Order cost</dt>
-                                        <dd className="text-lg font-semibold tabular-nums">{formatCurrency(purchaseValue, report.currencyCode)}</dd>
-                                    </div>
-                                    <div>
-                                        <dt className="text-xs text-(--ink-soft)">Sales since received</dt>
-                                        <dd className="text-lg font-semibold tabular-nums">{formatCurrency(salesValue, report.currencyCode)}</dd>
-                                    </div>
-                                    <div>
-                                        <dt className="text-xs text-(--ink-soft)">Left in stock (at cost)</dt>
-                                        <dd className="text-lg font-semibold tabular-nums">{formatCurrency(stockValue, report.currencyCode)}</dd>
-                                    </div>
-                                    <div>
-                                        <dt className="text-xs text-(--ink-soft)">Cost recovered by sales</dt>
-                                        <dd className="text-lg font-semibold tabular-nums">{recovered.toFixed(1)}%</dd>
-                                    </div>
-                                </dl>
                             </div>
                         );
                     })() : null}

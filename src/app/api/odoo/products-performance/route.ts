@@ -9,6 +9,7 @@ export async function POST(request: Request) {
         const body = (await request.json()) as {
             purchaseOrderId?: number | null;
             productId?: number | null;
+            productIds?: number[];
             brandId?: number | null;
             categoryId?: number | null;
             categoryIds?: number[];

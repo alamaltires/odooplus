@@ -144,6 +144,33 @@ type ProductPerformanceRow = {
     totalStock: number;
     stockValue: number;
     stockByWarehouse: ProductPerformanceWarehouseStock[];
+    /** Purchase order mode only: everything below is measured at this order's own unit cost, never the product's blended cost. */
+    unitCost?: number;
+    soldCost?: number;
+    soldMargin?: number;
+    soldMarginPercent?: number;
+    /** What the units still in stock cost on this order. */
+    stockCost?: number;
+    /** Those units at the average price this order's sold units achieved (null when none of this product sold yet). */
+    stockSellValue?: number | null;
+    stockMargin?: number | null;
+};
+
+type ProductsPerformanceOrderMargin = {
+    sold: { qty: number; sales: number; cost: number; margin: number; marginPercent: number };
+    stock: {
+        qty: number;
+        cost: number;
+        /** Only the products that already sold: their remaining units at the price they sold for. */
+        pricedQty: number;
+        pricedCost: number;
+        sellValue: number;
+        margin: number;
+        marginPercent: number;
+        /** Remaining units of products that have no sale yet, so no price to estimate with. */
+        unpricedQty: number;
+        unpricedCost: number;
+    };
 };
 
 type ProductsPerformancePurchaseOrderDetails = {
@@ -172,6 +199,8 @@ type ProductsPerformanceReport = {
     };
     unconvertedCurrencyCodes: string[];
     purchaseOrderDetails: ProductsPerformancePurchaseOrderDetails | null;
+    /** Purchase order mode only: margin of what sold and of what is left, at this order's own cost. */
+    orderMargin: ProductsPerformanceOrderMargin | null;
 };
 
 type SalespersonOption = {
@@ -1928,6 +1957,8 @@ export async function getProducts(
         query?: string;
         limit?: number;
         offset?: number;
+        /** Each typed word must match the template's "Search Name" (normalised: no spaces, slashes or case) or the name. */
+        bySearchName?: boolean;
     }
 ): Promise<{ products: ProductOption[]; totalCount: number }> {
     const uid = await authenticate(credentials);
@@ -1936,7 +1967,18 @@ export async function getProducts(
     const offset = Number.isFinite(input?.offset) ? Math.max(0, Number(input?.offset)) : 0;
 
     const domain: unknown[] = [];
-    if (query) {
+    if (query && input?.bySearchName) {
+        for (const token of query.split(/\s+/).filter(Boolean)) {
+            const sizeMatch = token.match(/^(\d{3})\/?(\d{2})\s*[A-Za-z]?\s*(\d{2})$/);
+            const keyword = sizeMatch ? `${sizeMatch[1]}${sizeMatch[2]}${sizeMatch[3]}` : token.replace(/[\/\-_.]/g, "");
+            // Rim sizes like 22.5 may be stored with their dot, so that spelling is tried too.
+            const keepDot = token.includes(".") ? token.replace(/[\/\-_]/g, "") : "";
+            const clauses: unknown[][] = [["name", "ilike", token]];
+            if (keyword) clauses.push(["product_tmpl_id.second_name", "ilike", keyword]);
+            if (keepDot && keepDot !== keyword) clauses.push(["product_tmpl_id.second_name", "ilike", keepDot]);
+            domain.push(...Array(clauses.length - 1).fill("|"), ...clauses);
+        }
+    } else if (query) {
         domain.push(["name", "ilike", query]);
     }
 
@@ -7925,6 +7967,7 @@ function emptyProductsPerformanceReport(startDate: string, endDate: string): Pro
         totals: { soldQty: 0, salesValue: 0, purchasedQty: 0, purchaseValue: 0, totalStock: 0, stockValue: 0 },
         unconvertedCurrencyCodes: [],
         purchaseOrderDetails: null,
+        orderMargin: null,
     };
 }
 
@@ -7988,6 +8031,8 @@ export async function getProductsPerformanceReport(
     input: {
         purchaseOrderId?: number | null;
         productId?: number | null;
+        /** Up to 20 products at once. */
+        productIds?: number[];
         brandId?: number | null;
         categoryId?: number | null;
         categoryIds?: number[];
@@ -8014,8 +8059,9 @@ export async function getProductsPerformanceReport(
     // With a purchase order selected the report always runs on receiving + invoice dates, and starts on the day
     // this order was received (set below), so it measures this order's own result.
     const dateBasis = hasPurchaseOrder || input.dateBasis === "transaction" ? "transaction" : "order";
-    const productId = Number(input.productId);
-    const hasProduct = Number.isFinite(productId) && productId > 0;
+    const productIdList = Array.from(new Set([...(input.productIds ?? []), input.productId ?? 0].map(Number).filter((id) => Number.isFinite(id) && id > 0)));
+    if (productIdList.length > 20) throw new Error("Select up to 20 products at a time.");
+    const hasProduct = productIdList.length > 0;
     const brandId = Number(input.brandId);
     const hasBrand = Number.isFinite(brandId) && brandId > 0;
     const categoryIds = Array.from(
@@ -8148,7 +8194,7 @@ export async function getProductsPerformanceReport(
     }
 
     if (hasProduct) {
-        idSets.push(new Set([productId]));
+        idSets.push(new Set(productIdList));
     }
 
     if (hasBrand) {
@@ -8686,7 +8732,28 @@ export async function getProductsPerformanceReport(
 
             const lots = Array.from(lotNamesByProductId.get(id) ?? []).sort((a, b) => a.localeCompare(b));
 
+            // Purchase order mode: cost is this order's own unit cost (what it paid), not the product's blended
+            // cost, which mixes in every other purchase.
+            const orderUnitCost = hasPurchaseOrder && purchasedQty > 0 ? purchaseValue / purchasedQty : 0;
+            const orderFields = hasPurchaseOrder
+                ? (() => {
+                      const soldCost = soldQty * orderUnitCost;
+                      const stockCost = totalStock * orderUnitCost;
+                      const stockSellValue = soldQty > 0 && averageSellingPrice > 0 ? totalStock * averageSellingPrice : null;
+                      return {
+                          unitCost: Number(orderUnitCost.toFixed(2)),
+                          soldCost: Number(soldCost.toFixed(2)),
+                          soldMargin: Number((salesValue - soldCost).toFixed(2)),
+                          soldMarginPercent: salesValue > 0 ? Number((((salesValue - soldCost) / salesValue) * 100).toFixed(2)) : 0,
+                          stockCost: Number(stockCost.toFixed(2)),
+                          stockSellValue: stockSellValue === null ? null : Number(stockSellValue.toFixed(2)),
+                          stockMargin: stockSellValue === null ? null : Number((stockSellValue - stockCost).toFixed(2)),
+                      };
+                  })()
+                : {};
+
             return {
+                ...orderFields,
                 productId: id,
                 productName: info?.name ?? `Product #${id}`,
                 brandName: info?.brandName ?? "No Brand",
@@ -8699,7 +8766,7 @@ export async function getProductsPerformanceReport(
                 averagePurchasePrice,
                 purchaseValue,
                 totalStock,
-                stockValue: Number((stockValueByProductId.get(id) ?? 0).toFixed(2)),
+                stockValue: hasPurchaseOrder ? Number((totalStock * orderUnitCost).toFixed(2)) : Number((stockValueByProductId.get(id) ?? 0).toFixed(2)),
                 stockByWarehouse,
             };
         })
@@ -8718,6 +8785,34 @@ export async function getProductsPerformanceReport(
         { soldQty: 0, salesValue: 0, purchasedQty: 0, purchaseValue: 0, totalStock: 0, stockValue: 0 }
     );
 
+    const orderMargin: ProductsPerformanceOrderMargin | null = hasPurchaseOrder
+        ? (() => {
+              const sold = { qty: 0, sales: 0, cost: 0, margin: 0, marginPercent: 0 };
+              const stock = { qty: 0, cost: 0, pricedQty: 0, pricedCost: 0, sellValue: 0, margin: 0, marginPercent: 0, unpricedQty: 0, unpricedCost: 0 };
+              for (const row of rows) {
+                  sold.qty += row.soldQty;
+                  sold.sales += row.salesValue;
+                  sold.cost += row.soldCost ?? 0;
+                  stock.qty += row.totalStock;
+                  stock.cost += row.stockCost ?? 0;
+                  if (row.stockSellValue === null || row.stockSellValue === undefined) {
+                      stock.unpricedQty += row.totalStock;
+                      stock.unpricedCost += row.stockCost ?? 0;
+                  } else {
+                      stock.pricedQty += row.totalStock;
+                      stock.pricedCost += row.stockCost ?? 0;
+                      stock.sellValue += row.stockSellValue;
+                  }
+              }
+              sold.margin = sold.sales - sold.cost;
+              sold.marginPercent = sold.sales > 0 ? (sold.margin / sold.sales) * 100 : 0;
+              stock.margin = stock.sellValue - stock.pricedCost;
+              stock.marginPercent = stock.sellValue > 0 ? (stock.margin / stock.sellValue) * 100 : 0;
+              const round = <T extends Record<string, number>>(values: T) => Object.fromEntries(Object.entries(values).map(([key, value]) => [key, Number(value.toFixed(2))])) as T;
+              return { sold: round(sold), stock: round(stock) };
+          })()
+        : null;
+
     return {
         startDate,
         endDate,
@@ -8734,6 +8829,7 @@ export async function getProductsPerformanceReport(
         },
         unconvertedCurrencyCodes: Array.from(unconvertedCurrencyCodes),
         purchaseOrderDetails,
+        orderMargin,
     };
 }
 
