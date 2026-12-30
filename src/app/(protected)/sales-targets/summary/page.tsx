@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronDown, Search, Target } from "lucide-react";
-import { getSalespersonMonthlyInvoices } from "@/lib/client-odoo";
+import { getSalespeople, getSalespersonMonthlyInvoices } from "@/lib/client-odoo";
 import { getAllSalesTargets } from "@/lib/firestore-settings";
 import { useAuth } from "@/lib/auth-context";
 import { SalesTargetRecord } from "@/types/odoo";
@@ -130,7 +130,17 @@ export default function SalesTargetsSummaryPage() {
 
             try {
                 const items = await getAllSalesTargets();
-                setRecords(items);
+                // Targets of users who were deleted or deactivated in Odoo are
+                // skipped, so they don't show up as failed. If the active list
+                // can't be loaded, show everything rather than hide data.
+                let activeIds: Set<number> | null = null;
+                try {
+                    const { salespeople } = await getSalespeople();
+                    activeIds = new Set(salespeople.map((person) => person.id));
+                } catch {
+                    activeIds = null;
+                }
+                setRecords(activeIds ? items.filter((item) => activeIds.has(item.salespersonId)) : items);
             } catch (loadError) {
                 setError(loadError instanceof Error ? loadError.message : t("sts.failedToLoadSales"));
             } finally {
