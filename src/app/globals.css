@@ -188,3 +188,54 @@ html[lang="ar"] .font-display {
     display: none;
   }
 }
+
+/* Transit Orders Costing: container loading and delivery split animations */
+@keyframes tc-grow {
+  from {
+    transform: scaleX(0);
+    opacity: 0.35;
+  }
+  to {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+@keyframes tc-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-22px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes tc-drive {
+  from {
+    opacity: 0;
+    transform: translateX(-36px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes tc-bar {
+  from {
+    width: 0;
+  }
+}
+
+@keyframes tc-drive-rtl {
+  from {
+    opacity: 0;
+    transform: translateX(36px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}

@@ -4,11 +4,10 @@ export type DashboardCardId = "today" | "sales" | "receivables" | "pending" | "s
 
 /** `hrefs`: the card shows when the user can open at least one of these apps (empty = everyone). */
 export const DASHBOARD_CARDS: Array<{ id: DashboardCardId; title: string; hrefs: string[]; link?: string }> = [
-    { id: "today", title: "Today", hrefs: [], link: "/orders/pending" },
+    { id: "today", title: "Today", hrefs: [] },
     { id: "receivables", title: "Overdue receivables", hrefs: ["/payment-followup"], link: "/payment-followup" },
     { id: "sales", title: "Sales this month", hrefs: ["/sales-targets", "/salesperson-activity", "/customer-activity", "/margin-analytics"], link: "/salesperson-activity" },
-    { id: "pending", title: "Pending orders", hrefs: ["/orders/pending"], link: "/orders/pending" },
-    { id: "stock", title: "Stock on hand", hrefs: ["/products-performance", "/purchase-order", "/orders/pending", "/product-scanner"], link: "/product-scanner" },
+    { id: "stock", title: "Stock on hand", hrefs: ["/products-performance", "/purchase-order", "/product-scanner"], link: "/product-scanner" },
     { id: "topProducts", title: "Most sold products", hrefs: ["/products-performance", "/sales-targets", "/salesperson-activity", "/margin-analytics"], link: "/products-performance" },
     { id: "topBrands", title: "Most sold brands", hrefs: ["/products-performance", "/sales-targets", "/salesperson-activity", "/margin-analytics"], link: "/products-performance" },
 ];

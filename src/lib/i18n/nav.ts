@@ -4,7 +4,6 @@ import type { MessageKey } from "@/lib/i18n/messages/en";
 export const NAV_LABEL_KEYS: Record<string, MessageKey> = {
     "/dashboard": "nav.dashboard",
     "/my-contacts": "nav.myContacts",
-    "/orders/pending": "nav.pendingOrders",
     "/product-scanner": "nav.agedStock",
     "/product-requests": "nav.fastOrders",
     "/msrp-finder": "nav.msrpFinder",
@@ -18,6 +17,7 @@ export const NAV_LABEL_KEYS: Record<string, MessageKey> = {
     "/payment-followup": "nav.paymentFollowup",
     "/payment-tracking": "nav.paymentTracking",
     "/car-service": "nav.carService",
+    "/transit-orders": "nav.transitOrders",
     "/assistant": "nav.assistant",
     "/settings": "nav.settings",
 };

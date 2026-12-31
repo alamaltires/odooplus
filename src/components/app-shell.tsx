@@ -4,7 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useCallback, useRef, useState } from "react";
-import { Car, CalendarClock, ClipboardList, UserCheck, HandCoins, LayoutDashboard, LogOut, Menu, PackageSearch, Percent, Pin, PinOff, Ship, Sparkles, ScanSearch, Settings, ShoppingBasket, Tag, Target, TrendingUp, UserSearch, Users, BookUser, X, type LucideIcon } from "lucide-react";
+import { Car, CalendarClock, Container, UserCheck, HandCoins, LayoutDashboard, LogOut, Menu, PackageSearch, Percent, Pin, PinOff, Ship, Sparkles, ScanSearch, Settings, ShoppingBasket, Tag, Target, TrendingUp, UserSearch, Users, BookUser, X, type LucideIcon } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useSandboxMode } from "@/lib/sandbox-mode";
 import { CompanySelector } from "@/components/company-selector";
@@ -20,7 +20,6 @@ import { NAV_LABEL_KEYS } from "@/lib/i18n/nav";
 const ICONS: Record<string, LucideIcon> = {
     "/dashboard": LayoutDashboard,
     "/my-contacts": BookUser,
-    "/orders/pending": ClipboardList,
     "/product-scanner": ScanSearch,
     "/product-requests": PackageSearch,
     "/msrp-finder": Tag,
@@ -34,6 +33,7 @@ const ICONS: Record<string, LucideIcon> = {
     "/payment-followup": HandCoins,
     "/payment-tracking": CalendarClock,
     "/car-service": Car,
+    "/transit-orders": Container,
     "/assistant": Sparkles,
     "/settings": Settings,
 };
@@ -144,8 +144,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const isPathAllowed = useCallback((path: string) => {
         if (role === "admin") return true;
         if (visibleLinks.some((link) => path.startsWith(link.href))) return true;
-        // Allow sub-pages under /orders/ for roles that have access to /orders/pending
-        if (visibleLinks.some((link) => link.href === "/orders/pending") && path.startsWith("/orders/")) return true;
         // Customer report pages are linked from Salesperson Activity and Payment
         // Followup but aren't a sidebar entry of their own, so allow them for
         // anyone with access to either of those apps.
@@ -228,9 +226,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                                 lockedUntilLeave.current = true;
                                 clearHoverTimer();
                                 setExpanded(false);
-                            }
-                            if (link.href === "/orders/pending") {
-                                window.dispatchEvent(new Event("pending-orders-reset-to-first-page"));
                             }
                         }}
                         className={`group flex items-center rounded-xl py-2.5 text-sm font-medium transition-colors ${full ? "px-3.5" : "justify-center px-0"} ${active

@@ -14311,6 +14311,16 @@ async function resolveLotYearAndPattern(credentials: OdooCredentials, uid: numbe
         lotYear: find(["lot year"]),
         source: find(["source", "lot source", "stock source"]),
         realCostLot: find(["real cost lot"]),
+        // "Avg. Lot Cost": the average cost of the lot, kept by Odoo (found by its label, in any spelling).
+        avgLotCost:
+            find(["avg. lot cost", "avg lot cost", "average lot cost", "avg. lot cost.", "lot avg cost", "lot average cost"]) ??
+            ((): FieldHit | null => {
+                for (const [source, meta] of metas) {
+                    const name = Object.entries(meta).find(([, fieldMeta]) => /(avg|average).*lot.*cost|lot.*(avg|average).*cost/i.test(toDisplayString(fieldMeta?.string)))?.[0];
+                    if (name) return { source, field: name };
+                }
+                return null;
+            })(),
         kind: find(["product kind", "kind"]),
         pattern: find(["pattern", "tire pattern", "tread pattern"], "tire.pattern"),
         factoryCode:
@@ -14643,7 +14653,7 @@ export async function getPriceListRequest(credentials: OdooCredentials, input: P
     const productIds = matchedIds.slice(0, PRICE_LIST_MAX_PRODUCTS);
 
     const productFields = ["name", "tire_brand", "origin", "product_tmpl_id", "categ_id", "rim_diameter", "x_studio_product_custom_sku", ...(input.includeCost ? ["standard_price"] : [])];
-    const readHits = [resolved.lotYear, resolved.pattern, resolved.factoryCode, ...(input.includeCost ? [resolved.realCostLot, resolved.kind] : [])];
+    const readHits = [resolved.lotYear, resolved.pattern, resolved.factoryCode, ...(input.includeCost ? [resolved.avgLotCost, resolved.realCostLot, resolved.kind] : [])];
     for (const hit of readHits) if (hit?.source === "product") productFields.push(hit.field);
     const products = productIds.length > 0
         ? await readInBatches(credentials, uid, "product.product", productIds, Array.from(new Set(productFields.filter((field) => field === "name" || resolved.metas.product[field]))))
@@ -14825,6 +14835,13 @@ export async function getPriceListRequest(credentials: OdooCredentials, input: P
     // Cost: tyres use the lot's own cost ("Real Cost Lot"); everything else (or a lot without one) the product cost.
     // "Tyre" is read from the product kind field when the database has one, otherwise from having a tyre brand.
     const costOf = (product: Record<string, unknown>, entry: { quant: Record<string, unknown> } | null, lot: Record<string, unknown> | undefined) => {
+        // The "Lot Cost" column is Odoo's "Avg. Lot Cost" of the lot; only when the database has no such field does it fall back to the cost used before.
+        if (resolved.avgLotCost) {
+            const avgHit = resolved.avgLotCost;
+            const avgRecord = avgHit.source === "quant" ? entry?.quant : avgHit.source === "lot" ? lot : product;
+            const avgCost = Number(avgRecord?.[avgHit.field] ?? 0);
+            return Number.isFinite(avgCost) && avgCost > 0 ? avgCost : null;
+        }
         const productCost = Number(product.standard_price ?? 0);
         const kindText = resolved.kind ? valueOf(resolved.kind, entry?.quant, lot, product).toLowerCase() : "";
         const isTire = resolved.kind ? /t[iy]re/.test(kindText) : Boolean(getRelationalId(product.tire_brand));
@@ -16384,4 +16401,87 @@ export async function writeSaleOrderDetails(
         [[input.orderId], { client_order_ref: input.clientRef, note: `<p>${input.noteLines.map(escape).join("<br/>")}</p>` }],
         { context: { allowed_company_ids: [input.companyId], force_company: input.companyId } }
     );
+}
+
+
+// ---------- Transit Orders Costing ----------
+
+export type TransitProductInfo = { productId: number; name: string; cbm: number; weightKg: number; unitCost: number };
+
+async function readTransitProductInfo(credentials: OdooCredentials, uid: number, productIds: number[]): Promise<Map<number, TransitProductInfo>> {
+    const info = new Map<number, TransitProductInfo>();
+    const ids = Array.from(new Set(productIds.filter((id) => id > 0)));
+    if (ids.length === 0) return info;
+    // CBM lives in the custom field b2b_cbm_per_tire; the standard volume is only a fallback when it is empty.
+    const readFields = (fields: string[]) =>
+        executeKw<Array<Record<string, unknown>>>(credentials, uid, "product.product", "read", [ids], { fields, context: { active_test: false } });
+    const records = await readFields(["id", "display_name", "b2b_cbm_per_tire", "volume", "weight", "standard_price"]).catch(() =>
+        readFields(["id", "display_name", "volume", "weight", "standard_price"])
+    );
+    for (const record of records) {
+        const productId = Number(record.id);
+        info.set(productId, {
+            productId,
+            name: toDisplayString(record.display_name),
+            cbm: Number(record.b2b_cbm_per_tire ?? 0) || Number(record.volume ?? 0) || 0,
+            weightKg: Number(record.weight ?? 0) || 0,
+            unitCost: Number(record.standard_price ?? 0) || 0,
+        });
+    }
+    return info;
+}
+
+/** Products matching a search, with the volume (CBM), weight and cost Odoo holds for each. */
+export async function searchTransitProducts(credentials: OdooCredentials, query: string): Promise<TransitProductInfo[]> {
+    const uid = await authenticate(credentials);
+    const { products } = await getProducts(credentials, { query, limit: 25, bySearchName: true });
+    const info = await readTransitProductInfo(credentials, uid, products.map((product) => product.id));
+    return products.map((product) => info.get(product.id) ?? { productId: product.id, name: product.name, cbm: 0, weightKg: 0, unitCost: 0 });
+}
+
+/** A purchase order as it is: every line with its quantity and unit cost, plus each product's CBM and weight. */
+export async function getTransitPurchaseOrder(credentials: OdooCredentials, purchaseOrderId: number) {
+    const uid = await authenticate(credentials);
+    const orders = await executeKw<Array<Record<string, unknown>>>(credentials, uid, "purchase.order", "read", [[purchaseOrderId]], {
+        fields: ["name", "partner_id", "currency_id"],
+    });
+    const order = orders[0];
+    if (!order) throw new Error("Purchase order not found.");
+    const lineRecords = await executeKw<Array<Record<string, unknown>>>(
+        credentials,
+        uid,
+        "purchase.order.line",
+        "search_read",
+        [[["order_id", "=", purchaseOrderId], ["display_type", "=", false]]],
+        { fields: ["product_id", "name", "product_qty", "price_unit", "price_subtotal"], order: "sequence asc, id asc", limit: 2000 }
+    );
+    const info = await readTransitProductInfo(
+        credentials,
+        uid,
+        lineRecords.map((line) => getRelationalId(line.product_id) ?? 0)
+    );
+    const lines = lineRecords
+        .map((line) => {
+            const productId = getRelationalId(line.product_id) ?? 0;
+            const qty = Number(line.product_qty ?? 0) || 0;
+            const subtotal = Number(line.price_subtotal ?? 0);
+            const unitCost = qty > 0 && Number.isFinite(subtotal) && subtotal > 0 ? subtotal / qty : Number(line.price_unit ?? 0) || 0;
+            const product = info.get(productId);
+            return {
+                productId: productId || null,
+                name: product?.name || toDisplayString(line.name) || getRelationalName(line.product_id),
+                qty,
+                unitCost,
+                cbm: product?.cbm ?? 0,
+                weightKg: product?.weightKg ?? 0,
+            };
+        })
+        .filter((line) => line.qty > 0);
+    return {
+        id: purchaseOrderId,
+        name: toDisplayString(order.name),
+        vendorName: getRelationalName(order.partner_id),
+        currency: getRelationalName(order.currency_id),
+        lines,
+    };
 }

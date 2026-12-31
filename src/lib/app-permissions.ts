@@ -9,7 +9,6 @@ export type AppUserRole = "admin" | "purchase" | "salesperson" | "sales_manager"
 export const APP_DEFINITIONS: Array<{ href: string; label: string }> = [
     { href: "/dashboard", label: "Dashboard" },
     { href: "/my-contacts", label: "My Contacts" },
-    { href: "/orders/pending", label: "Pending Orders" },
     { href: "/product-scanner", label: "Aged Stock" },
     { href: "/product-requests", label: "Fast Orders" },
     { href: "/msrp-finder", label: "MSRP Finder" },
@@ -23,9 +22,16 @@ export const APP_DEFINITIONS: Array<{ href: string; label: string }> = [
     { href: "/payment-followup", label: "Payment Followup" },
     { href: "/payment-tracking", label: "Payment Tracking" },
     { href: "/car-service", label: "Car Service" },
+    { href: "/transit-orders", label: "Transit Orders Costing" },
     { href: "/assistant", label: "Assistant" },
     { href: "/settings", label: "Settings" },
 ];
+
+/**
+ * Pages switched off for everyone, admins included. The code and its data stay in the project so
+ * an app can be turned back on by removing it from this list and adding it to `APP_DEFINITIONS`.
+ */
+export const DISABLED_APP_PREFIXES = ["/orders/pending"];
 
 export const APP_HREFS = APP_DEFINITIONS.map((app) => app.href);
 
@@ -39,7 +45,7 @@ export function defaultAppHrefsForRole(role: AppUserRole): string[] {
         case "purchase":
             return [
                 "/my-contacts",
-                "/orders/pending",
+                "/transit-orders",
                 "/purchase-order",
                 "/po-tracking",
                 "/products-performance",
@@ -58,7 +64,7 @@ export function defaultAppHrefsForRole(role: AppUserRole): string[] {
         case "accountant":
             return ["/my-contacts", "/payment-followup", "/payment-tracking", "/customer-activity", "/margin-analytics", "/settings", "/product-requests"];
         case "store":
-            return ["/my-contacts", "/orders/pending", "/product-scanner", "/settings", "/product-requests"];
+            return ["/my-contacts", "/product-scanner", "/settings", "/product-requests"];
         case "customer_service":
             return ["/my-contacts", "/product-requests", "/payment-followup", "/settings"];
         case "user":
