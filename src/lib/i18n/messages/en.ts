@@ -3444,6 +3444,9 @@ const source = {
     "tc.extraFeesHint": "A one-off cost not in the list above. Type its name and amount, then press + to add it.",
     "tc.feeNamePh": "e.g. Port inspection",
     "tc.addFee": "Add this fee",
+
+    // Admin app permissions
+    "settings.adminAppsHint": "{email} is an admin and sees every app unless you untick some here. Settings always stays available. Use the reset button to give back every app.",
 };
 
 export type MessageKey = keyof typeof source;

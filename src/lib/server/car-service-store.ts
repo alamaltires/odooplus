@@ -37,7 +37,8 @@ export async function assertCarServiceAccess(userId: string): Promise<{ role: Ap
     const data = snapshot.data() ?? {};
     const role = (String(data.role ?? "user").toLowerCase() || "user") as AppUserRole;
     const enabled = Array.isArray(data.enabledApps) ? (data.enabledApps as string[]) : defaultAppHrefsForRole(role);
-    if (role !== "admin" && !enabled.includes(APP_HREF)) {
+    // An admin has every app unless an override was saved for them in Settings.
+    if (!enabled.includes(APP_HREF)) {
         throw new Error("You don't have access to Car Service.");
     }
     return { role, name: str(data.name) || str(data.email) || userId };

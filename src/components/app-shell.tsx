@@ -128,7 +128,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }, [pathname, loading, user]);
 
     const visibleLinks = useMemo(() => {
-        if (role === "admin") {
+        // An admin sees every app unless an override was saved for them in Settings.
+        if (role === "admin" && enabledApps === null) {
             return links;
         }
 
@@ -142,7 +143,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }, [role, enabledApps]);
 
     const isPathAllowed = useCallback((path: string) => {
-        if (role === "admin") return true;
+        if (role === "admin" && enabledApps === null) return true;
         if (visibleLinks.some((link) => path.startsWith(link.href))) return true;
         // Customer report pages are linked from Salesperson Activity and Payment
         // Followup but aren't a sidebar entry of their own, so allow them for
@@ -163,17 +164,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             return true;
         }
         return false;
-    }, [role, visibleLinks]);
+    }, [role, enabledApps, visibleLinks]);
 
     useEffect(() => {
-        if (loading || role === "admin" || visibleLinks.length === 0) {
+        if (loading || (role === "admin" && enabledApps === null) || visibleLinks.length === 0) {
             return;
         }
 
         if (!isPathAllowed(pathname)) {
             router.replace(visibleLinks[0].href);
         }
-    }, [loading, pathname, role, router, visibleLinks, isPathAllowed]);
+    }, [loading, pathname, role, enabledApps, router, visibleLinks, isPathAllowed]);
 
     const isAllowedPath = isPathAllowed(pathname);
 

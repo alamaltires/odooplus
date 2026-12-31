@@ -778,7 +778,7 @@ export default function SettingsPage() {
                                                 <button
                                                     type="button"
                                                     onClick={() => openPermissions(item)}
-                                                    title={item.role === "admin" ? t("settings.customerTagsAdminsAlways") : t("settings.manageAppPermissions")}
+                                                    title={t("settings.manageAppPermissions")}
                                                     className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-(--line) bg-white text-(--brand) hover:bg-(--chip) disabled:cursor-not-allowed disabled:opacity-40"
                                                 >
                                                     <Shield className="h-4 w-4" aria-hidden="true" />
@@ -857,7 +857,7 @@ export default function SettingsPage() {
                     salesTeamsError={salesTeamsError}
                     saving={permissionsSaving}
                     error={permissionsError}
-                    onSave={() => void savePermissions(permissionsUser.role === "admin" ? undefined : permissionsSelection)}
+                    onSave={() => void savePermissions(permissionsSelection)}
                     onReset={() => void savePermissions(null)}
                     onClose={() => setPermissionsUser(null)}
                 />
@@ -1008,7 +1008,7 @@ function PermissionsModal({
         <ModalShell title={t("settings.appPermissions")} subtitle={target.email} onClose={onClose}>
             <p className="text-sm text-(--ink-soft)">
                 {isAdmin ? (
-                    <>{t("settings.adminAllApps", { email: target.email })}</>
+                    <>{t("settings.adminAppsHint", { email: target.email })}</>
                 ) : (
                     <>
                         {t("settings.chooseApps", { email: target.email, role: t(ROLE_LABEL_KEYS[target.role] ?? "settings.role.user") })}
@@ -1024,8 +1024,7 @@ function PermissionsModal({
                     >
                         <input
                             type="checkbox"
-                            checked={isAdmin || selection.includes(app.href)}
-                            disabled={isAdmin}
+                            checked={selection.includes(app.href)}
                             onChange={() => onToggle(app.href)}
                             className="h-4 w-4 rounded border-(--line)"
                         />
@@ -1121,7 +1120,7 @@ function PermissionsModal({
                 <button
                     type="button"
                     onClick={onReset}
-                    disabled={saving || !isOverride || isAdmin}
+                    disabled={saving || !isOverride}
                     title={isOverride ? t("settings.revertToTheRole") : t("settings.alreadyUsingRoleDefaults")}
                     className="rounded-xl border border-(--line) bg-white px-4 py-2 text-sm font-medium text-(--ink) disabled:cursor-not-allowed disabled:opacity-50"
                 >

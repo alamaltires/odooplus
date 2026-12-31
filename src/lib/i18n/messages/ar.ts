@@ -3658,4 +3658,7 @@ export const ar: Messages & Record<string, string> = {
     "tc.extraFeesHint": "تكلفة لمرة واحدة غير موجودة في القائمة أعلاه. اكتب اسمها ومبلغها ثم اضغط + لإضافتها.",
     "tc.feeNamePh": "مثال: فحص الميناء",
     "tc.addFee": "إضافة هذا الرسم",
+
+    // Admin app permissions
+    "settings.adminAppsHint": "{email} مسؤول ويرى جميع التطبيقات ما لم تُلغِ تحديد بعضها هنا. تبقى الإعدادات متاحة دائمًا. استخدم زر إعادة التعيين لإرجاع جميع التطبيقات.",
 };
